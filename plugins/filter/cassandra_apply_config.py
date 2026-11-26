@@ -40,7 +40,7 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_permission
 from ansible_collections.community.cassandra.plugins.filter.cassandra_settings import DEFAULT_WHEN_ABSENT, BOOLS
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_prometheus as prometheus
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK, mask
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK
 
 # the order of the files in the view (the role's own); any other after them
 FILES = ("cassandra.yaml", "cassandra-env.sh", "jvm-server.options", "jvm8-server.options", "jvm11-server.options",

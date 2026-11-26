@@ -347,6 +347,6 @@ def test_emptying_a_nodes_host_vars_plans_exactly_its_differences(tmp_path):
         return dict((f, rendered[f]) for f in ("cassandra.yaml", "cassandra-env.sh", "jvm-server.options"))
     # (the nodes as apply_config wrote them from the import, against the files of the inventory aligned)
     plan = [Node(tmp_path, name, files=written(layout, name), targets=written(aligned, name)) for name in live]
-    rows = [" ".join(line.split()) for line in view(*plan)]
-    # n3 alone: its 2 settings from its value (Node) to the cluster's (Inventory); n1, n2: nothing
-    assert rows == ["Item Node Inventory", "cassandra.yaml on n3", "concurrent_reads 32 64", "concurrent_writes 48 32"]
+    # n3 alone: its 2 settings from its value (now) to the cluster's (inventory); n1, n2: nothing
+    assert view(*plan) == [("cassandra.yaml", "cassandra_concurrent_reads", "32", "64", "n3"),
+                           ("cassandra.yaml", "cassandra_concurrent_writes", "48", "32", "n3")]

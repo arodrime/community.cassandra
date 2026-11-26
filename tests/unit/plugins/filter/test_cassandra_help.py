@@ -753,7 +753,7 @@ def test_option_on_one_line():
             assert len(text) <= 70 and len(_option_text(text, default)) <= OPTION_ROOM, (op["name"], arg, text)
     line = [line for line in cassandra_help(MODEL, PLAYBOOKS, topic="add_node", cwd=CWD).splitlines()
             if "the hosts to add" in line][0]
-    assert line.index("the hosts to add") == rule_width(100 - 1) - OPTION_ROOM and line.endswith("(required)")
+    assert line.index("the hosts to add") == 98 - OPTION_ROOM and line.endswith("(required)")
 
 
 def test_every_operation_points_to_its_guide_section():

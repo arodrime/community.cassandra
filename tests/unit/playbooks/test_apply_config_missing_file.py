@@ -393,9 +393,9 @@ def test_other_jmx_rights_restart_the_node(tmp_path):
     assert facts["cassandra_apply_config_then"] == "restart"
     assert plan == ["n2  write + restart (jmxremote.access: read at start)", "n1  up to date"]
     for name in ("jmxremote.password", "jmxremote.access"):  # (the long value by its name, whole below)
-        assert view[view.index(name) + 1].split() == ["(whole", "file:", "secrets)", "whole_file_secrets_1", "written",
+        assert view[view.index(name) + 1].split() == ["(whole", "file:", "secrets)", "file_secrets_1", "written",
                                                       "group", "1"], view
-    assert view[view.index("whole_file_secrets_1") + 1] == "    other users or rights"
+    assert view[view.index("file_secrets_1") + 1] == "    other users or rights"
     assert not [line for line in view if "s3cret" in line or "ops " in line]  # no content shown
 
 

@@ -113,11 +113,13 @@ def test_status_with_a_node_down(tmp_path):
     assert ruled(output) == [
         CLUSTER,
         "",
+        "",
         "====",
         "",
         "1 NODE DOWN: node2 (dc1/rack_b)",
         SEEN,
         "  ring and inventory: the same 3 nodes",
+        "",
         "",
         "====",  # then the tables (a blank line each side of a rule)
         ""] + RING + [
@@ -130,6 +132,7 @@ def test_status_with_a_node_down(tmp_path):
         "",
         CUT,
         "",
+        "",
         "====",
     ]
     assert all(len(line) <= 80 for line in output.splitlines()), output
@@ -139,8 +142,8 @@ def test_status_all_up(tmp_path):
     rc, output = run(tmp_path, "status", False)
     assert rc == 0, output
     lines = ruled(output)
-    assert lines[:7] == [CLUSTER, "", "====", "", "ALL 3 NODES UP", SEEN, "  ring and inventory: the same 3 nodes"]
-    assert lines[-5:] == ["  dc1      3 nodes   3 up   load 260.6 MiB", "", CUT, "", "===="]
+    assert lines[:8] == [CLUSTER, "", "", "====", "", "ALL 3 NODES UP", SEEN, "  ring and inventory: the same 3 nodes"]
+    assert lines[-6:] == ["  dc1      3 nodes   3 up   load 260.6 MiB", "", CUT, "", "", "===="]
 
 
 def ruled(output):
@@ -158,12 +161,14 @@ def test_health_check_a_node_down(tmp_path, port):
     assert ruled(output) == [
         CLUSTER,
         "",
+        "",
         "====",  # a recap: heavy rules around it, a blank line each side of a rule
         "",
         "NOT HEALTHY  my_cluster  3 nodes checked, 1 problem",
         "  ring:  node2 10.100.100.4 (rack_b) DN   seen from node1..node3",
         "WAY OUT  start Cassandra on node2 (its server first if it is down); a node that",
         "  can't be recovered: replace_node",
+        "",
         "",
         "====",
     ]
@@ -173,8 +178,8 @@ def test_health_check_healthy(tmp_path, port):
     rc, output = run(tmp_path, "health_check", False, "-e", "cassandra_storage_port=%d" % port,
                      "-e", "cassandra_native_transport_port=%d" % port, "-e", "cassandra_clock_check=false")
     assert rc == 0, output
-    assert ruled(output) == [CLUSTER, "", "====", "", "HEALTHY  my_cluster  3 nodes  3 UN, schema agreed, no streams, ports open",
-                             "", "===="]
+    assert ruled(output) == [CLUSTER, "", "", "====", "", "HEALTHY  my_cluster  3 nodes  3 UN, schema agreed, no streams, ports open",
+                             "", "", "===="]
 
 
 def test_health_check_a_schema_disagreement(tmp_path, port):
@@ -188,11 +193,13 @@ def test_health_check_a_schema_disagreement(tmp_path, port):
     assert ruled(output) == [
         CLUSTER,
         "",
+        "",
         "====",
         "",
         "NOT HEALTHY  my_cluster  3 nodes checked, 1 problem",
         "  schema:  disagreement: The cluster has not reached consensus on the schema: 2 versions,"
         " 4d51f0a3-0298-3f7b-8fe6-b50ea5158af7 on 172.19.0.2; 54e17321-3f2e-37ca-9b08-d91ba7bdd369 on 172.19.0.3",
+        "",
         "",
         "====",
     ]
@@ -218,7 +225,7 @@ def test_health_check_a_disagreement_among_the_nodes_reached(tmp_path, port):
                      "-e", "cassandra_native_transport_port=%d" % port, "-e", "cassandra_clock_check=false",
                      "-e", "_cassandra_health_schema_interval=0", describecluster=described)
     assert rc != 0, output
-    assert ruled(output)[4:6] == [
+    assert ruled(output)[5:7] == [
         "NOT HEALTHY  my_cluster  3 nodes checked, 1 problem",
         "  schema:  disagreement: The cluster has not reached consensus on the schema: 2 versions,"
         " 25631fff-7ab7-3b7d-8360-c4340f95ea89 on 172.18.0.2; d03783d7-b468-3c1a-82f1-8e30b2edde8b on 172.18.0.3"

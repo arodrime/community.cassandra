@@ -109,9 +109,11 @@ def test_every_clock_in_sync(tmp_path, port):
         u"  node2  ok  chronyd, synchronised to 192.0.2.1, +3.0 ms (±0.7 ms)",
         u"  node3  ok  chronyd, synchronised to 192.0.2.1, -0.0 ms (±0.7 ms)",
         "",
+        "",
         "====",
         "",
         "HEALTHY  my_cluster  3 nodes  3 UN, schema agreed, no streams, ports open",
+        "",
         "",
         "====",
     ]
@@ -138,13 +140,14 @@ def test_a_clock_off_and_one_not_read_are_a_problem(tmp_path, port):
     assert lines[warning + 1] == "         the writes it stamped as coordinator carry future timestamps"
     assert all(len(line) <= 79 for line in lines[:warning + 8])
     verdict = lines.index("NOT HEALTHY  my_cluster  3 nodes checked, 1 problem")
-    assert lines[verdict - 3:verdict] == ["", "====", ""]
+    assert lines[verdict - 4:verdict] == ["", "", "====", ""]
     assert lines[verdict:] == [
         "NOT HEALTHY  my_cluster  3 nodes checked, 1 problem",
         "  clocks:  node2 OFF, node3 NOT READ (CLOCKS above says why)",
         "WAY OUT  bring the clocks in sync with sync_clocks (--check first shows what it",
         "  would do and changes nothing):",
         "  ansible-playbook -i hosts.ini community.cassandra.sync_clocks",
+        "",
         "",
         "====",
     ]

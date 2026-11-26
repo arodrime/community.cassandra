@@ -33,7 +33,7 @@ WAY_OUT = [
     "or add -e cassandra_hosts=<cluster> to the command.",
     "Nothing was changed.",
 ]
-GAP = ["", "----", ""]
+GAP = ["", "", "----", ""]
 NONE_NAMED = ["====", "", "REFUSED  no cluster named: this inventory has 2 clusters: billing, orders"] + GAP + WAY_OUT
 
 

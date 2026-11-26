@@ -336,9 +336,11 @@ def test_ops_callback_blocks_one_blank_line_apart(tmp_path):
     assert rules == [
         "Reset of node5:",
         "",
+        "",
         "====",  # the plan: a heavy rule above its title, a light one for each blank line inside
         "",
         "DECOMMISSION NODE  remove node7",
+        "",
         "",
         "----",
         "",
@@ -346,6 +348,7 @@ def test_ops_callback_blocks_one_blank_line_apart(tmp_path):
         "WARNING  not inside tmux or screen: if this SSH session drops, the run stops",
         "         (the operation itself goes on, unwatched; run it inside tmux or",
         "         screen)",
+        "",
         "",
         "----",  # above the question
         "",
@@ -356,14 +359,17 @@ def test_ops_callback_blocks_one_blank_line_apart(tmp_path):
         "[1/1] node7 decommission  LEAVING",  # each node's progress: its own block
         "[1/1] node7 decommission  DECOMMISSIONED",
         "",
+        "",
         "====",  # the recap: heavy rules around it
         "",
         "DONE  decommission_node",
+        "",
         "",
         "----",
         "",
         "TODO",
         "  1. delete node7 from the inventory",
+        "",
         "",
         "====",
     ], output
