@@ -356,7 +356,9 @@ def written(name):
             inline = next((m for e in _EXPRESSION.findall(line) for m in [_SWITCH.search(e)] if m), None)
             switch = inline or (None if own else _SWITCH.search(outer.strip() + " else"))
             variables = own or _variables(outer)[:1]
-            switch = (switch.group(2), bool(switch.group(1))) if switch and switch.group(2) == variables[0] else None
+            if re.match(r"^</[\w.:-]+>$", _EXPRESSION.sub("", _TAG.sub("", line)).strip()):
+                variables = []  # (a closing tag alone: the end of any element, no variable's line)
+            switch = (switch.group(2), bool(switch.group(1))) if switch and switch.group(2) in variables[:1] else None
             w = Written(line, variables, switch, keys)
             if w.size >= 3:
                 found.append(w)

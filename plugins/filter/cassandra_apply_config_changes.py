@@ -25,6 +25,7 @@ COLUMNS = (changes.NOW, changes.INVENTORY, "nodes")
 # the lines of a diff shown on screen (--diff), the rest in the .diff file
 DIFF_LINES = 20
 LAYOUT = "(comments, layout)"  # a file's lines that change no setting
+LOOSE = "(no variable)"  # lines of a file no variable writes, removed or added together (an XML element)
 HEADER = 'header "# Managed by Ansible"'
 _XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 
@@ -132,7 +133,24 @@ def _file_rows(name, node):
     moved = set(r[3][0][1] for r in rows if [m for m, t in r[3]] == ["-"]) & set(
         r[3][0][1] for r in rows if [m for m, t in r[3]] == ["+"])
     kept = [r for r in rows if not (len(r[3]) == 1 and r[3][0][1] in moved)]
-    return kept + ([(LAYOUT, "", "", [])] if removed or added or len(kept) < len(rows) else [])
+    return _loose(kept, yaml_file) + ([(LAYOUT, "", "", [])] if removed or added or len(kept) < len(rows) else [])
+
+
+def _loose(rows, yaml_file):
+    """The rows of whole lines no variable writes, removed (or added) one after the other: one row, each of its
+    lines with its own mark (a multi-line XML element: never its first line alone)."""
+    if yaml_file:
+        return rows
+    found = []
+    for row in rows:
+        whole = not row[0].startswith("cassandra_") and len(row[3]) == 1 and row[3][0][1] == row[0]
+        if whole and found and found[-1][0] == LOOSE and found[-1][3][-1][0] == row[3][0][0]:
+            found[-1] = found[-1][:3] + (found[-1][3] + row[3],)
+        elif whole:
+            found.append((LOOSE, row[1], row[2], list(row[3])))
+        else:
+            found.append(row)
+    return found
 
 
 def _sections(node):

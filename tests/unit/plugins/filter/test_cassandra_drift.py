@@ -14,7 +14,6 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_drift impo
     AREAS, BETWEEN_SHOWN, ELLIPSIS, FIXES_SHOWN, SCREEN_WIDTH, _cost_of, _grep_paths, cassandra_drift_screen,
     cassandra_drift_sections, cassandra_drift_sync, cassandra_drift_values, cassandra_drift_verdict)
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
-from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
 from ansible_collections.community.cassandra.tests.unit.helpers import golden_lines
 
 SECRET = "zorglub-s3cr3t"

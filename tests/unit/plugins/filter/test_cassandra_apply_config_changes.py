@@ -251,3 +251,27 @@ def test_the_warning_of_a_diff_file_not_written():
         assert "".join(line.strip() for line in lines[at:-1]) == "the file:" + path
         assert all(len(line) <= 79 for line in lines[at:]) and lines[-1] == \
             "  cassandra_run_report_dir can name another dir"
+
+
+def test_every_line_of_an_element_removed_or_added_has_its_mark(tmp_path):
+    # (owner, 2026-11-26) a 3-line element removed, a 2-line one added: each line its own - or +, never a first
+    # line marked and the others indented under it; in the table and in the diff
+    base = "<configuration>\n  <root level=\"INFO\"/>\n%s</configuration>\n"
+    old = '  <logger name="org.example.a" level="WARN">\n    <appender-ref ref="A"/>\n  </logger>\n'
+    new = '  <logger name="org.example.b"\n          level="INFO"/>\n'
+    node = Node(tmp_path, "n1", files={"logback.xml": base % old}, targets={"logback.xml": base % new})
+    lines = changes(node, show_diff=True)
+    at = lines.index("logback.xml")
+    assert lines[at + 1:at + 9] == [
+        "  (no variable)              absent   present    group 1",
+        '    + <logger name="org.example.b"',
+        '    + level="INFO"/>',
+        " ",
+        "  (no variable)              present  absent     group 1",
+        '    - <logger name="org.example.a" level="WARN">',
+        '    - <appender-ref ref="A"/>',
+        "    - </logger>"]
+    diff = lines[lines.index("--- logback.xml (now)"):]
+    assert [line for line in diff if line[:1] in "+-" and not line.startswith(("---", "+++"))] == [
+        '-  <logger name="org.example.a" level="WARN">', '-    <appender-ref ref="A"/>', "-  </logger>",
+        '+  <logger name="org.example.b"', '+          level="INFO"/>']
