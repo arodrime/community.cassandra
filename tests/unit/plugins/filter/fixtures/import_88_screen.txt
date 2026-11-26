@@ -64,107 +64,29 @@ IMPORT big_cluster  88 nodes
  
     group 1 (51)   dc2/r7    db071  db072  db073  db075
                              db076
-                   dc2/r8    db081  db082  db083  db084
-                             db085  db086
-                   dc2/r9    db091  db092  db093  db094
-                             db095  db096
-                   dc2/r20   db201  db202  db203  db204
-                             db205  db206
-                   dc2/r21   db211  db212  db213  db214
-                             db215  db216
-                   dc3/r10   db101  db102  db103
-                   dc3/r11   db111  db112  db113  db114
-                             db115  db116  db117  db118
-                             db119
-                   dc3/r12   db121  db122  db123  db124
-                             db125  db126  db127  db128
-                             db129
-                   dc3/r13   db130
-    group 2 (37)   dc1/r1    db11   db12   db13   db14
-                             db15   db16
-                   dc1/r2    db21   db22   db23   db24
-                             db25   db26
-                   dc1/r3    db31   db32   db33   db34
-                             db35   db36
-                   dc1/r4    db41   db42   db43   db44
-                             db45   db46
-                   dc1/r5    db51   db52   db53   db54
-                             db55   db56
-                   dc1/r6    db61   db62   db63   db64
-                             db65   db66
+                   dc2/r8    all 6 nodes
+                   dc2/r9    all 6 nodes
+                   dc2/r20   all 6 nodes
+                   dc2/r21   all 6 nodes
+                   dc3       all 22 nodes
+    group 2 (37)   dc1       all 36 nodes
                    dc2/r7    db074
-    group 3 (36)   dc1/r1    db11   db12   db13   db14
-                             db15   db16
-                   dc1/r2    db21   db22   db23   db24
-                             db25   db26
-                   dc1/r3    db31   db32   db33   db34
-                             db35   db36
-                   dc1/r4    db41   db42   db43   db44
-                             db45   db46
-                   dc1/r5    db51   db52   db53   db54
-                             db55   db56
-                   dc1/r6    db61   db62   db63   db64
-                             db65   db66
-    group 4 (30)   dc2/r7    db071  db072  db073  db074
-                             db075  db076
-                   dc2/r8    db081  db082  db083  db084
-                             db085  db086
-                   dc2/r9    db091  db092  db093  db094
-                             db095  db096
-                   dc2/r20   db201  db202  db203  db204
-                             db205  db206
-                   dc2/r21   db211  db212  db213  db214
-                             db215  db216
-    group 5 (22)   dc3/r10   db101  db102  db103
-                   dc3/r11   db111  db112  db113  db114
-                             db115  db116  db117  db118
-                             db119
-                   dc3/r12   db121  db122  db123  db124
-                             db125  db126  db127  db128
-                             db129
-                   dc3/r13   db130
-    group 6 (51)   dc2/r7    db071  db072  db073  db074
-                             db075  db076
-                   dc2/r8    db081  db082  db083  db084
-                             db085  db086
-                   dc2/r9    db091  db092  db093  db094
-                             db095  db096
-                   dc2/r20   db201  db202  db203  db204
-                             db205  db206
-                   dc2/r21   db211  db212  db213  db214
-                             db215  db216
+    group 3 (36)   dc1       all 36 nodes
+    group 4 (30)   dc2       all 30 nodes
+    group 5 (22)   dc3       all 22 nodes
+    group 6 (51)   dc2       all 30 nodes
                    dc3/r10   db101  db102  db103
                    dc3/r11   db112  db113  db114  db115
                              db116  db117  db118  db119
-                   dc3/r12   db121  db122  db123  db124
-                             db125  db126  db127  db128
-                             db129
+                   dc3/r12   all 9 nodes
                    dc3/r13   db130
     group 7  (1)   dc3/r11   db111
-    group 8 (52)   dc2/r7    db071  db072  db073  db074
-                             db075  db076
-                   dc2/r8    db081  db082  db083  db084
-                             db085  db086
-                   dc2/r9    db091  db092  db093  db094
-                             db095  db096
-                   dc2/r20   db201  db202  db203  db204
-                             db205  db206
-                   dc2/r21   db211  db212  db213  db214
-                             db215  db216
-                   dc3/r10   db101  db102  db103
-                   dc3/r11   db111  db112  db113  db114
-                             db115  db116  db117  db118
-                             db119
-                   dc3/r12   db121  db122  db123  db124
-                             db125  db126  db127  db128
-                             db129
-                   dc3/r13   db130
+    group 8 (52)   dc2       all 30 nodes
+                   dc3       all 22 nodes
     group 9 (21)   dc3/r10   db101  db102  db103
                    dc3/r11   db112  db113  db114  db115
                              db116  db117  db118  db119
-                   dc3/r12   db121  db122  db123  db124
-                             db125  db126  db127  db128
-                             db129
+                   dc3/r12   all 9 nodes
                    dc3/r13   db130
  
     password_1

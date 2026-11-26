@@ -44,6 +44,7 @@ WIDTH = 79
 HEAD = "variable / line in the file"
 NOW, INVENTORY = "now", "inventory"
 PER_LINE = 4  # node names per line in a group
+WHOLE_FROM = 25  # from this many nodes in the run, a group's whole DC or rack said by its name ("dc1  all 36 nodes")
 VALUE_MOST = 20  # a longer value is shown by a name, whole under the table
 NAME_MOST = 34  # a longer variable: its values on the next line
 GAP = "  "
@@ -79,10 +80,28 @@ class Groups(object):
         return "%s (%d)" % (self.label(members), len(set(members)))
 
     def _by_place(self, members):
-        found = {}
+        """[(place, its nodes in members)] by DC/rack; from WHOLE_FROM nodes in the run, a whole DC or rack (more
+        than PER_LINE nodes) by its name alone, its nodes counted: ("dc1", ["all 36 nodes"])."""
+        found, every = {}, {}
         for name in members:
             found.setdefault(self.places.get(name, ""), []).append(name)
-        return sorted(found.items(), key=lambda p: _natural(p[0]))
+        if len(self.everyone) < WHOLE_FROM:
+            return sorted(found.items(), key=lambda p: _natural(p[0]))
+        for name in self.everyone:
+            place = self.places.get(name, "")
+            for at in (place, place.split("/")[0] + "/"):
+                every.setdefault(at, set()).add(name)
+        whole = {}
+        for place, names in sorted(found.items(), key=lambda p: _natural(p[0])):
+            dc = place.split("/")[0] + "/"
+            if place and set(n for p, ns in found.items() if p.startswith(dc) for n in ns) == every[dc] and \
+                    len(every[dc]) > PER_LINE:
+                whole[dc[:-1]] = ["all %d nodes" % len(every[dc])]
+            elif place and set(names) == every[place] and len(names) > PER_LINE:
+                whole[place] = ["all %d nodes" % len(names)]
+            else:
+                whole[place] = names
+        return sorted(whole.items(), key=lambda p: _natural(p[0]))
 
     def lines(self, width=WIDTH, indent=""):
         """Each group: its label and count, then its nodes by DC/rack in fixed-width columns (PER_LINE a line at
@@ -93,7 +112,7 @@ class Groups(object):
         counts = ["(%d)" % len(s) for s in self.sets]
         head_room = max(len(h) for h in heads) + 1 + max(len(c) for c in counts)
         place_room = max([len(p) for p in self.places.values()] + [0])
-        cell = max(len(n) for s in self.sets for n in s) + 2
+        cell = max(len(n) for s in self.sets for n in s) + 2  # (a whole DC or rack: its words take more)
         lead = len(indent) + head_room + 3 + (place_room + 3 if place_room else 0)
         per_line = max(1, min(PER_LINE, (width - lead + 2) // cell))
         lines = []
@@ -103,7 +122,8 @@ class Groups(object):
                 start = first if at == 0 else " " * len(first)
                 if place_room:
                     start += place.ljust(place_room) + "   "
-                rows = [names[i:i + per_line] for i in range(0, len(names), per_line)]
+                rows = [names[i:i + per_line] for i in range(0, len(names), per_line)] if not names[0].startswith(
+                    "all ") else [names]
                 for i, row in enumerate(rows):
                     lines.append(((start if i == 0 else " " * lead) + "".join(n.ljust(cell) for n in row)).rstrip())
         return lines

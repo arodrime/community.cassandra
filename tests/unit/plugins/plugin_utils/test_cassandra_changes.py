@@ -32,6 +32,12 @@ def test_groups_each_set_once_all_and_fixed_columns_by_place():
     assert groups.lines(width=79) == ["group 1 (5)   cassandra-node-01.dc1.example.net"] + [
         "              cassandra-node-%02d.dc1.example.net" % i for i in range(2, 6)]
     assert changes.Groups(["a"]).lines() == []
+    # a large cluster: a whole DC or rack by its name, its nodes counted
+    everyone = ["n%02d" % i for i in range(1, 41)]
+    places = dict((n, "dc%d/r%d" % (1 if i < 20 else 2, i // 10)) for i, n in enumerate(everyone))
+    groups = changes.Groups(everyone, places)
+    groups.label(everyone[:20] + everyone[20:23])
+    assert groups.lines() == ["group 1 (23)   dc1      all 20 nodes", "               dc2/r2   n21  n22  n23"]
 
 
 def test_a_long_value_by_its_name_whole_below_the_tag_kept():
