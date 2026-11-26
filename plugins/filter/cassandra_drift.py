@@ -32,7 +32,7 @@ from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_impo
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_convergence import (
     HARDWARE, KINDS, VERSIONS, check_command, named_value, setting_kind, setting_items, then_text)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_report import (
-    ARROW_RIGHT, COLLECTION_DEFAULT, DASH, NOT_COUNTED, REPORT_WIDTH, aligned_rows, fill_text, named_groups,
+    COLLECTION_DEFAULT, DASH, NOT_COUNTED, REPORT_WIDTH, aligned_rows, fill_text, named_groups,
     report_sections, unbreakable, who_text)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_output import _same_sources, terminal_width
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build

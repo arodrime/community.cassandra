@@ -73,10 +73,13 @@ def test_preflight_one_line_per_warning_with_its_nodes():
     hostvars = {"node1": {"_cassandra_preflight_jvm": stack}, "node2": {"_cassandra_preflight_jvm": stack},
                 "node3": {"_cassandra_preflight_jvm": []}}
     variables = dict(WARN["vars"], ansible_play_hosts=["node1", "node2", "node3"], hostvars=hostvars)
-    assert render("{{ %s }}" % WARN["when"], **variables) is True
+    when = " and ".join("(%s)" % w for w in WARN["when"])
+    assert render("{{ %s }}" % when, **variables) is True
+    # (drift's compare: health_check says them, 2026-11-26)
+    assert render("{{ %s }}" % when, **dict(variables, _cassandra_apply_config_compare_only=True)) is False
     assert render(WARN["vars"]["_note"], **variables) == "WARNING  node1, node2: " + stack[0]
     hostvars = dict((h, {"_cassandra_preflight_jvm": []}) for h in hostvars)
-    assert render("{{ %s }}" % WARN["when"], **dict(variables, hostvars=hostvars)) is False
+    assert render("{{ %s }}" % when, **dict(variables, hostvars=hostvars)) is False
 
 
 def refused(**variables):

@@ -63,7 +63,7 @@ def test_an_unknown_id_is_said():
     lines = cassandra_suspicious_settings({"node4": {KEPT: ["auto_bootstrap", "heap_size"]}, "node5": {KEPT: "auto_bootstrap"}})
     assert lines == ["%s: no check is called auto_bootstrap (node4, node5); the ids are auto_bootstrap_false, replace_address,"
                      " heap_size, allow_all_authenticator, failure_policy_ignore, large_sizes, jmx_passwords_readable,"
-                     " medusa_secrets_readable" % KEPT]
+                     " medusa_secrets_readable, jvm_options" % KEPT]
     assert KEPT == "cassandra_settings_kept_on_purpose"
 
 

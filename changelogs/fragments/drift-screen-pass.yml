@@ -1,0 +1,11 @@
+minor_changes:
+  - >-
+    ``drift`` - the screen says the verdict, IN SYNC, BETWEEN NODES with the ``grep`` that finds where the
+    inventory sets each setting and the ``apply_config --check --diff`` to run after an edit, then OFF STOCK in a
+    line; OFF STOCK is a table (setting, value, default, nodes) with ``-e drift_details=true`` and in the report, and
+    no longer says what going back to the default costs nor counts the settings by area. WORTH A LOOK and the JVM
+    option warning are no longer drift's: ``health_check``'s SETTINGS TO REVIEW says them (FIXES stays in the
+    report).
+  - >-
+    ``health_check`` - SETTINGS TO REVIEW also says a JVM option worth a look for the node's Java (``jvm_options``:
+    ``-XX:-UseBiasedLocking`` on Java 17, a ``-Xss`` far from the usual range), as the plans of the operations do.

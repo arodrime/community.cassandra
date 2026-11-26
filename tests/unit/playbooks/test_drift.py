@@ -18,7 +18,8 @@ import yaml
 from ansible.plugins.loader import init_plugin_loader
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import cassandra_drift_sync
-from ansible_collections.community.cassandra.tests.unit.helpers import render_as_given as render, run_playbook, trusted
+from ansible_collections.community.cassandra.tests.unit.helpers import (
+    change_table, render_as_given as render, run_playbook, trusted)
 from ansible_collections.community.cassandra.tests.unit.task_files import find_play, find_task
 
 with warnings.catch_warnings():  # already done under ansible-test
@@ -97,7 +98,7 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
                  "NOT CHECKED  the nodes", "  -e drift_nodes=false: the inventory alone, no node contacted",
                  "BETWEEN NODES  prod  2 settings differ",
                  "OFF STOCK  7 settings not at the collection's default",
-                 "    move data by hand          1   data_dir",
+                 "  the list: -e drift_details=true, or the report",
                  "  kept by hand (cassandra_config_keep_files): logback.xml on db1 (1 node)"]:
         assert line in shown, (line, output)
     # (the change format: the settings split the nodes their own ways: a row per value, its group of nodes)
@@ -108,13 +109,11 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     assert max(len(line) for line in shown[shown.index("DRIFT  prod  3 nodes  not checked"):]
                if not line.startswith("Report: ") and "ansible-playbook " not in line and "grep -Rnw" not in line) <= 79, \
         output  # (a command whole)
-    # each setting's lines: in the report, and on the screen with -e drift_details=true
-    details = ["  cassandra_concurrent_reads   64 on all (3 nodes)", "      default: 32",
-               "      where: grep -Rnw cassandra_concurrent_reads %s %s %s" % tuple(
-                   tmp_path / "inventories" / p for p in ("prod.yml", "group_vars", "host_vars")),
-               "  cassandra_heap_size   8G on db1, db2 (2 nodes); 16G on db3 (1 node)", "      default: \"\"",
-               "  logback.xml   kept on db1 (1 node)"]
-    assert not set(details) & set(shown), output
+    # OFF STOCK's table: in the report, and on the screen with -e drift_details=true
+    rows = [("cassandra_concurrent_reads", "64", "32", "all"), ("cassandra_heap_size", "8G", '""', "db1, db2"),
+            ("cassandra_heap_size", "16G", '""', "db3")]
+    details = ["  logback.xml   kept on db1 (1 node)"]
+    assert not [line for line in shown if line.startswith(u"OFF STOCK \u2014")] and not set(details) & set(shown), output
     # cassandra_hints_dir resolves to its default: not off stock
     assert "cassandra_hints_dir" not in output
     assert SECRET not in output
@@ -128,11 +127,17 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     assert "\nOFF STOCK" in report and "\nBETWEEN NODES" in report and "\nNOT CHECKED" in report
     for line in details + [u"NOT CHECKED — the nodes (-e drift_nodes=false: the inventory alone, no node contacted)"]:
         assert line in report.splitlines(), (line, report)
+    lines = report.splitlines()
+    table = change_table(lines, lines.index(u"OFF STOCK \u2014 the settings not at the collection's default"))
+    assert set(rows) <= set(table), table
     assert SECRET not in report
     rc, output = run(tmp_path, "-e", "drift_nodes=false", "-e", "drift_details=true")
     assert rc == 0, output
     for line in details + ["OFF STOCK %s the settings not at the collection's default" % u"\u2014"]:
         assert line in output.splitlines(), (line, output)
+    lines = output.splitlines()
+    table = change_table(lines, lines.index(u"OFF STOCK \u2014 the settings not at the collection's default"))
+    assert set(rows) <= set(table), table
     assert not any(line.startswith("OFF STOCK  ") for line in output.splitlines())  # (the summary)
     # an unknown drift_ option is refused, as the collection's others
     rc, output = run(tmp_path, "-e", "drift_node=false")
@@ -290,7 +295,11 @@ def test_fixes_names_the_files_to_edit_and_writes_none(tmp_path):
     before = dict((p, (inv / p).read_text()) for p in FIX_VARS)
     rc, output = run(tmp_path, "-e", "drift_nodes=false")
     assert rc == 0, output
-    shown = output.splitlines()
+    # (FIXES: the report's, 2026-11-26; the screen: where each setting is set, then the check)
+    assert "    grep -Rnw cassandra_concurrent_compactors %s %s %s" % tuple(
+        tmp_path / "inventories" / p for p in ("prod.yml", "group_vars", "host_vars")) in output.splitlines(), output
+    with open(glob.glob(str(tmp_path / "reports" / "prod" / "drift-*.txt"))[0], encoding="utf-8") as f:
+        shown = f.read().splitlines()
     at = shown.index("FIXES  by hand: to give every node one value, edit where the inventory sets it")
     assert shown[at + 1:at + 4] == ["  cassandra_concurrent_compactors", "    4 on db1, db2",
                                     "    '' (default) on db3"], output
