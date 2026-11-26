@@ -91,7 +91,8 @@ def _spans(settings, size):
 
 
 def _file_rows(name, node):
-    """One node's changes in one file -> [(variable or key, now, inventory, [(mark, line)])]; its other changed
+    """One node's changes in one file -> [(variable or key, now, inventory, [(mark, line, its value in it)])]; its
+    other changed
     lines (comments, blank lines, a line moved, a line inside an XML comment) as one row, LAYOUT."""
     per_node, new_file, unread = ac._node_settings(name, [node])
     if new_file:
@@ -119,7 +120,10 @@ def _file_rows(name, node):
                 lines.difference_update(range(setting[1], span.get(setting[1], setting[1] + 1)))
         read = changes.variable_of(name, (a or b)[2] or "", key if yaml_file else None)
         now, inventory = ac._change(_value(key, a, read), _value(key, b, read))
-        lines = [(mark, _file_line(key, v, yaml_file)) for mark, v in (("-", a), ("+", b)) if v is not None]
+        # (each line with the value its column shows, when the line holds it: the table names both alike)
+        lines = [(mark, text, value if value and value in text else None)
+                 for mark, v, value in (("-", a, now), ("+", b, inventory)) if v is not None
+                 for text in [_file_line(key, v, yaml_file)]]
         name_of = read[0] or (key if yaml_file or (a or b)[2] is None else mask(key))
         # (a line of the file read whole, its value changed: its old line removed, its new one added, one row)
         other = next((r for r in rows if r[0] == name_of and read[0] and (r[2] == ac.ABSENT) != (inventory == ac.ABSENT)
@@ -130,8 +134,8 @@ def _file_rows(name, node):
         else:
             rows.append((name_of, now, inventory, lines))
     # (a line removed and added the same: at another place, no setting changes)
-    moved = set(r[3][0][1] for r in rows if [m for m, t in r[3]] == ["-"]) & set(
-        r[3][0][1] for r in rows if [m for m, t in r[3]] == ["+"])
+    moved = set(r[3][0][1] for r in rows if [line[0] for line in r[3]] == ["-"]) & set(
+        r[3][0][1] for r in rows if [line[0] for line in r[3]] == ["+"])
     kept = [r for r in rows if not (len(r[3]) == 1 and r[3][0][1] in moved)]
     return _loose(kept, yaml_file) + ([(LAYOUT, "", "", [])] if removed or added or len(kept) < len(rows) else [])
 

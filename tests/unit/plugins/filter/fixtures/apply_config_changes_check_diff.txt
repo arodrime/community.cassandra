@@ -14,8 +14,8 @@ logback.xml
   (comments, layout)                                            group 2
  
   cassandra_log_pattern           log_pattern_1  log_pattern_2  group 1
-    - log_pattern_line_1
-    + <pattern>%-5level [%thread] %date{ISO8601} %F:%L - %msg%n</pattern>
+    - <pattern>log_pattern_1</pattern>
+    + <pattern>log_pattern_2</pattern>
  
 group 1  (7)   dc1/rack3   n18  n19  n20  n21
                            n22  n23  n24
@@ -31,10 +31,6 @@ log_pattern_1
  
 log_pattern_2
     %-5level [%thread] %date{ISO8601} %F:%L - %msg%n
- 
-log_pattern_line_1
-    <pattern>%-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC}
-    %F:%L - %msg%n</pattern>
  
 same diff on group 1 (7)
 --- cassandra.yaml (now)

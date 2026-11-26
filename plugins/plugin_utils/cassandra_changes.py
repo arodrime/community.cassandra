@@ -133,8 +133,9 @@ class Groups(object):
 class Row(object):
     """A row of a change table: name (the variable, else what changes: a key, a file's owner; "": the next value of
     the row above), cells (a value per value column, as it is: table names the long ones), last (the last column: a
-    group, a place), lines [(mark, text)] the real lines of the file under it ("-": the node's, "+": the
-    inventory's, "": a line as is), variable (a long value's name is made of it: the name by default)."""
+    group, a place), lines [(mark, text) or (mark, text, value)] the real lines of the file under it ("-": the
+    node's, its value the first column's, "+": the inventory's, the second column's, "": a line as is; value: the
+    value in the text, said by its name there when its column says it by name), variable (a long value's name is made of it: the name by default)."""
 
     def __init__(self, name, cells, last="", lines=(), variable=None):
         self.name, self.cells, self.last, self.lines = str(name), [str(c) for c in cells], str(last), list(lines)
@@ -235,11 +236,24 @@ def table(columns, rows, named, width=WIDTH, indent="", plain=()):
             lines.append((lead + row.name.ljust(name_room) + GAP + values_of(cells[id(row)], row.last)).rstrip())
         else:
             lines += [lead + row.name, (" " * start + values_of(cells[id(row)], row.last)).rstrip()]
-        for mark, text in row.lines:
-            head = lead + "  " + (mark + " " if mark else "")
-            fits = len(head) + len(text) <= width
-            lines.append(head + (text if fits else named.name(row.variable + " line", text, most=VALUE_MOST)))
+        lines += _file_lines(row, cells[id(row)], lead, named, width)
     return lines
+
+
+def _file_lines(row, cells, lead, named, width):
+    """A row's lines of the file: a value its column says by name, by that name in the line too ("- <pattern>
+    log_pattern_1</pattern>": the whole value once, below the table); a line still longer than the width: every
+    line of the row by a name of its own, whole below. Never cut."""
+    shown = []
+    for line in row.lines:
+        mark, text, value = (tuple(line) + (None,))[:3]
+        side = {"-": 0, "+": 1}.get(mark)
+        if value and side is not None and side < len(cells) and cells[side] != row.cells[side]:
+            text = text.replace(value, TAGGED.match(cells[side]).group(1), 1)
+        shown.append((lead + "  " + (mark + " " if mark else ""), text))
+    if any(len(head) + len(text) > width for head, text in shown):
+        shown = [(head, named.name(row.variable + " line", text)) for head, text in shown]
+    return [head + text for head, text in shown]
 
 
 def screen(columns, rows, groups, named, width=WIDTH, indent="", plain=()):
