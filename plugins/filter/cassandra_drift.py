@@ -33,10 +33,11 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_import_con
     HARDWARE, KINDS, VERSIONS, check_command, named_value, setting_kind, setting_items, then_text)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_report import (
     ARROW_RIGHT, COLLECTION_DEFAULT, DASH, NOT_COUNTED, REPORT_WIDTH, aligned_rows, fill_text, named_groups,
-    node_list, report_sections, unbreakable, who_text)
+    report_sections, unbreakable, who_text)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious import how_to_keep, suspicious
 from ansible_collections.community.cassandra.plugins.filter.cassandra_output import _same_sources, terminal_width
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import block_title
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK
@@ -376,7 +377,7 @@ def _shown_values(item, at_default):
                 newest=item["key"] in VERSIONS and not running)  # (a running release: which is newest not known)
 
 
-def _between_lines(values, drift, nodes, cluster, everyone, who, width, commands, stock_of, room=None):
+def _between_lines(values, drift, nodes, cluster, everyone, width, commands, stock_of, room=None):
     """BETWEEN NODES' lines: the settings not the same on every node, import_cluster's convergence over each node's
     effective value (its own variable, or its own default: stock_of(node, key)) of every setting off the default
     somewhere (drift): split only where the effective values differ; room: the most a value takes (cut, on the
@@ -398,20 +399,18 @@ def _between_lines(values, drift, nodes, cluster, everyone, who, width, commands
     title = "BETWEEN NODES %s the settings not the same on every node" % DASH
     if not items:
         return [title] + fill_text("every node has the same value of every setting", width, "  ", "  "), []
-    lines = [title] + fill_text("%s not the same on every node; each one: its values and nodes, then what changing"
-                                " the nodes to one value costs" % out.plural(len(items), "setting"), width, "  ", "  ")
+    lines = [title] + fill_text("%s not the same on every node: their values and nodes, then what changing the"
+                                " nodes to one value costs" % out.plural(len(items), "setting"), width, "  ", "  ")
+    lines += [" "] + _between_table(items, nodes, everyone, min(width, SCREEN_WIDTH), "  ") + [" "]
     for item in items:
-        room_of = _room(room, item["name"], width)
-        values = "; ".join("%s on %s" % (unbreakable(_between_value(text, room_of)), who(members))
-                           for text, members in item["values"])
-        lines += _setting_rows(item["name"], _secret_text(values), width, room)
         # (the same words as OFF STOCK's: a setting the convergence does not know by its coverage category)
         if not item["changing"]:  # (the others keep their running release: nothing to change, nothing to check)
-            lines += fill_text("no node changes", width, "      ", "  ")
-            continue
-        cost = then_text(item) if item.get("unread") else _cost(
-            item["key"], item["changing"], [n for n in item["changing"] if commands["unmanaged"].get(n)])[1]
-        lines += fill_text(_cost_line(item["key"], item["kind"], cost, item["changing"], commands), width, "      ", "  ")
+            cost = "no node changes"
+        else:
+            cost = then_text(item) if item.get("unread") else _cost(
+                item["key"], item["changing"], [n for n in item["changing"] if commands["unmanaged"].get(n)])[1]
+            cost = _cost_line(item["key"], item["kind"], cost, item["changing"], commands)
+        lines += _setting_rows(item["name"], cost, width, room)
     return lines, items
 
 
@@ -470,14 +469,15 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     rows, drift, other, per_node = _rows(values, facts)
     kept = _kept(values)
     stock = _stock_lines(rows, other, per_node, kept, who, width, commands, room)
-    between, items = _between_lines(values, drift, by_name, cluster, everyone, who, width, commands, stock_of, room)
+    between, items = _between_lines(values, drift, by_name, cluster, everyone, width, commands, stock_of, room)
     look = [(row, text.format(nodes=who_text(names, everyone, groups, full=False)), fix)
             for row, names, text, fix in suspicious(values)]
     screen = {"nodes": len(everyone), "look": _look_screen(look, width),
-              "between": _between_screen(items, rows, everyone, groups, width),
+              "between": _between_screen(items, by_name, everyone, width),
               "fixes": _fix_guide(items, rows, commands, width, FIXES_SHOWN, room),
               "stock": _stock_screen(rows, kept, who, width)}
-    return {"stock": [line.rstrip() for line in stock], "between": [line.rstrip() for line in between],
+    # (a blank line inside a section: a space, as on the screen; an empty one is a rule there)
+    return {"stock": [line.rstrip() for line in stock], "between": [line.rstrip() or " " for line in between],
             "look": _look_lines(look, width), "fixes": _fix_guide(items, rows, commands, width),
             "screen": screen, "counts": {"stock": len(rows), "between": len(items), "kept": len(kept)}}
 
@@ -595,7 +595,6 @@ SCREEN_VALUE = 40  # the most a value takes on the screen: cut (whole in the rep
 BETWEEN_SHOWN = 10  # the settings BETWEEN NODES names on the screen at most
 COLUMNS_MOST = 3  # value groups BETWEEN NODES puts in columns at most (more: each setting, then its values)
 VALUES_SHOWN = 3  # the values of a setting BETWEEN NODES names on the screen at most (no table)
-BETWEEN_LINES = 20  # the lines BETWEEN NODES takes at most without a table (a setting whole)
 LOOK_SHOWN = 3  # the findings WORTH A LOOK says on the screen at most, each one whole
 AREAS_SHOWN = 8  # the areas named on the screen at most, the others counted as other
 # what going back to the default does, by the convergence's kind of the setting (KINDS: then restart, no restart, a
@@ -682,55 +681,48 @@ def _between_value(text, room):
     return _cut(value, max(1, room - len(tag)) if room else None) + tag
 
 
-def _without_count(text):
-    return re.sub(r" \(\d+ nodes?\)$", "", text)
-
-
-def _between_screen(items, rows, everyone, groups, width):
-    """BETWEEN NODES on the screen: a table when every setting splits the nodes the same way into a few groups, not
-    all of one node (a column each, its nodes said under it), else each setting then a line per value and its
-    nodes; BETWEEN_SHOWN settings at most."""
-    if not items:
-        return ["BETWEEN NODES  none: every node has the same value of every setting"]
-    lines = ["BETWEEN NODES  %s" % out.plural(len(items), "setting differs", "settings differ")]
-    shown = items[:BETWEEN_SHOWN]
+def _between_table(items, nodes, everyone, width, indent="", shown=None):
+    """BETWEEN NODES' table (plugin_utils/cassandra_changes.py): a column per group of nodes when every setting
+    splits the nodes the same way into COLUMNS_MOST groups at most (no direction: group 1 | group 2), else a row
+    per value of each setting (VALUES_SHOWN at most with shown); then the groups, the long values -> [line]."""
+    places = dict((n, "%s/%s" % (nodes[n].get("dc"), nodes[n].get("rack"))) for n in everyone
+                  if (nodes.get(n) or {}).get("dc"))
+    groups, named = changes.Groups(everyone, places), changes.Named()
     splits = set(frozenset(frozenset(members) for dummy, members in item["values"]) for item in items)
     columns = [frozenset(members) for dummy, members in items[0]["values"]]
-    # (one node in each group: no column a count names; each setting then its values and their node)
+    rows = []
+
+    def value(text):
+        return _secret_text(text).replace(out.NBSP, " ")
+
+    def file_line(item):
+        return [("", changes.line_of(item["key"])[1])] if changes.line_of(item["key"])[1] else []
     if len(splits) == 1 and len(columns) <= COLUMNS_MOST and any(len(c) > 1 for c in columns):
-        labels = [out.plural(len(c), "node") for c in columns]
-        if len(set(labels)) < len(labels):
-            labels = ["group %d" % (i + 1) for i in range(len(columns))]
-        name_room = min(32, max(len(item["name"]) for item in shown))
-        room = max(8, (width - 4 - name_room - 2 * (len(columns) - 1)) // len(columns))
-        lines.append((" " * (4 + name_room) + "  ".join(label.ljust(room) for label in labels)).rstrip())
-        for item in shown:
-            cells = dict((frozenset(members), _between_value(text, room)) for text, members in item["values"])
-            lines.append(("  %s  %s" % (_cut(item["name"], name_room).ljust(name_room), "  ".join(
-                cells.get(c, "").ljust(room) for c in columns))).rstrip())
-        if len(items) > len(shown):
-            lines.append("  %d more: see BETWEEN NODES in the report" % (len(items) - len(shown)))
-        lines.append(out.PARAGRAPH)
-        label_room = max(len(label) for label in labels)
-        for label, members in zip(labels, columns):
-            hang = "  %s  " % label.rjust(label_room)
-            text = _without_count(node_list(members, everyone, groups, full=False))
-            lines += fill_text(hang + text, width, "", " " * len(hang))
-    else:  # (each setting, then a line per value: VALUES_SHOWN at most; BETWEEN_LINES lines at most)
-        told = 0
-        for item in shown:
-            block = [_cut("  " + item["name"], width)]
-            for text, members in item["values"][:VALUES_SHOWN]:
-                block.append(_cut("    %s  on %s" % (_between_value(text, SCREEN_VALUE),
-                                                     node_list(members, everyone, groups, full=False)), width))
-            if len(item["values"]) > VALUES_SHOWN:
-                block.append("    %d more: see the report" % (len(item["values"]) - VALUES_SHOWN))
-            if told and len(lines) + len(block) > BETWEEN_LINES:
-                break
-            lines += block
-            told += 1
-        if len(items) > told:
-            lines.append("  %d more: see BETWEEN NODES in the report" % (len(items) - told))
+        labels = [groups.label(c) for c in columns]
+        for item in items[:shown]:
+            cells = dict((frozenset(members), value(text)) for text, members in item["values"])
+            rows.append(changes.Row(item["name"], [cells[c] for c in columns], "", file_line(item), item["key"]))
+        head = labels + [""]
+    else:
+        for item in items[:shown]:
+            values = item["values"][:VALUES_SHOWN] if shown else item["values"]
+            rows += [changes.Row(item["name"] if i == 0 else "", [value(text)], groups.label(members),
+                                 variable=item["key"]) for i, (text, members) in enumerate(values)]
+            if len(values) < len(item["values"]):
+                rows.append(changes.Row("", ["(%d more: report)" % (len(item["values"]) - len(values))]))
+            rows[-1].lines = file_line(item)
+        head = ["value", "nodes"]
+    return changes.screen(head, rows, groups, named, width, indent)
+
+
+def _between_screen(items, nodes, everyone, width):
+    """BETWEEN NODES on the screen: the table of BETWEEN_SHOWN settings at most (_between_table)."""
+    if not items:
+        return ["BETWEEN NODES  none: every node has the same value of every setting"]
+    lines = ["BETWEEN NODES  %s" % out.plural(len(items), "setting differs", "settings differ"), " "]
+    lines += _between_table(items, nodes, everyone, width, "  ", BETWEEN_SHOWN)
+    if len(items) > BETWEEN_SHOWN:
+        lines += [" ", "  %d more: see BETWEEN NODES in the report" % (len(items) - BETWEEN_SHOWN)]
     return lines
 
 

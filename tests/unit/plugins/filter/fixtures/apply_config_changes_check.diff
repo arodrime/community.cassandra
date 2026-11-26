@@ -1,0 +1,49 @@
+apply_config --check c: the files' diffs (what a real run would write), secrets masked
+
+group 1  (7)   dc1/rack3   n18  n19  n20  n21
+                           n22  n23  n24
+group 2 (17)   dc1/rack1   n1   n2   n3   n4
+                           n5   n6   n7   n8
+                           n9
+               dc1/rack2   n10  n11  n12  n13
+                           n14  n15  n16  n17
+
+same diff on group 1 (7)
+--- cassandra.yaml (now)
++++ cassandra.yaml (inventory)
+@@ -9,4 +9,4 @@
+       - seeds: "10.0.0.1:7000"
+ data_file_directories:
+   - /var/lib/cassandra/data
+-concurrent_reads: 48  # reads
++concurrent_reads: 32  # reads
+
+same diff on group 2 (17)
+--- logback.xml (now)
++++ logback.xml (inventory)
+@@ -1,9 +1,10 @@
+ <configuration scan="true" scanPeriod="60 seconds">
+-  <jmxConfigurator />
+-
+   <appender name="SYSTEMLOG" class="ch.qos.logback.core.rolling.RollingFileAppender">
+     <encoder>
+       <pattern>%-5level [%thread] %date{ISO8601} %F:%L - %msg%n</pattern>
+     </encoder>
+   </appender>
++  <!-- <appender name="CQLLOG">
++    <level>WARN</level>
++  </appender> -->
+ </configuration>
+
+same diff on group 1 (7)
+--- logback.xml (now)
++++ logback.xml (inventory)
+@@ -3,7 +3,7 @@
+ 
+   <appender name="SYSTEMLOG" class="ch.qos.logback.core.rolling.RollingFileAppender">
+     <encoder>
+-      <pattern>%-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC} %F:%L - %msg%n</pattern>
++      <pattern>%-5level [%thread] %date{ISO8601} %F:%L - %msg%n</pattern>
+     </encoder>
+   </appender>
+ </configuration>

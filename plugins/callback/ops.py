@@ -351,6 +351,52 @@ def _import_head(texts, top):
     return "  ".join([texts[top]] + [line.strip() for line in texts[top + 1:end]])
 
 
+# the change format of every screen (plugin_utils/cassandra_changes.py): a change table's head line (its now and
+# inventory columns), a file diff's first header line, a line of the file under a table's variable ("- line", "+ line")
+_TABLE_HEAD = re.compile(r"^(\s*)variable / line in the file\s+(now)\s+(inventory)\s+(\S)")
+_DIFF_HEAD = re.compile(r"^(\s*)--- \S.* \(now\)$")
+_FILE_LINE = re.compile(r"^\s+([-+]) ")
+_DIFF_MARKS = {"+": "COLOR_DIFF_ADD", "-": "COLOR_DIFF_REMOVE", "@": "COLOR_DIFF_LINES"}
+
+
+class Changes(object):
+    """The colours of the change format in a message, line by line: under a change table's head (up to the blank
+    line after its rows), its now column red and its inventory column green, a file line under a variable by its
+    mark; in a file diff (from its --- line to a line that is none of a diff's), a + line green, a - line red, a @@
+    line as Ansible's diff lines (COLOR_DIFF_ADD, COLOR_DIFF_REMOVE, COLOR_DIFF_LINES). parts(line): [(text, colour
+    name or None)], None for a line of no table nor diff."""
+
+    def __init__(self):
+        self.table = self.diff = None
+        self.rows = False
+
+    def parts(self, line):
+        head = _TABLE_HEAD.match(line)
+        if head:
+            self.table, self.rows, self.diff = (head.start(2), head.start(3), head.start(4)), False, None
+            return [(line, None)]
+        if _DIFF_HEAD.match(line):
+            self.diff, self.table = len(line) - len(line.lstrip(" ")), None
+        if self.diff is not None:
+            at = self.diff
+            if line.strip() and (line[:at].strip() or line[at:at + 1] not in "+-@ \\"):
+                self.diff = None  # (past the diff)
+                return None
+            return [(line, _DIFF_MARKS.get(line[at:at + 1]))]
+        if self.table:
+            if not line.strip():
+                self.table = None if self.rows else self.table
+                return None
+            self.rows = True
+            mark = _FILE_LINE.match(line)
+            if mark and len(line) - len(line.lstrip()) < self.table[0]:
+                return [(line, _DIFF_MARKS[mark.group(1)])]
+            now, inventory, last = self.table
+            return [(line[:now], None), (line[now:inventory], "COLOR_DIFF_REMOVE"),
+                    (line[inventory:last], "COLOR_DIFF_ADD"), (line[last:], None)]
+        return None
+
+
 def _indent(line):
     return len(line) - len(line.lstrip(" \t")) if line.strip() else 0
 
@@ -404,8 +450,9 @@ def help_command(line, progress=PROGRESS_COLOR):
 
 def rule_width(columns):
     """The width of the rules and the help text for Ansible's columns (one
-    less than the terminal's; 79 when unknown): one less, 40 to 100."""
-    return min(100, max(40, (columns if columns and columns > 0 else 79) - 1))
+    less than the terminal's; 79 when unknown): one less, 40 to 79 (the
+    operator screens' lines: 79 columns at most)."""
+    return min(79, max(40, (columns if columns and columns > 0 else 79) - 1))
 
 
 def progress_color(given=None):
@@ -560,6 +607,7 @@ class CallbackModule(DefaultCallback):
     _step_said = False  # in a log or a pipe: the step's own line is the last printed
     _drawn = _logged = 0.0  # when the step's line was last drawn on the terminal, last given to the log or the pipe
     _pid = None  # the controller's process (a worker forked during a step prints as Ansible does)
+    _started = False  # a line was printed: a rule gets its blank lines above it
 
     def __init__(self, *args, **kwargs):
         super(CallbackModule, self).__init__(*args, **kwargs)
@@ -605,7 +653,7 @@ class CallbackModule(DefaultCallback):
             self._display.display(plain, log_only=True)
         else:
             self._display.display(line, color=color)
-        self._blank, self._ruled, self._live, self._step_said = not line, "", None, False
+        self._blank, self._ruled, self._live, self._step_said, self._started = not line, "", None, False, True
 
     def _width(self):
         """The width of the rules and the help text: rule_width of the
@@ -619,15 +667,15 @@ class CallbackModule(DefaultCallback):
         return rule_width(columns if columns > 0 else getattr(self._display, "columns", 0))
 
     def _rule(self, heavy=False, text=""):
-        """A rule as wide as the terminal (100 columns at most), never two in a row."""
+        """A rule as wide as the terminal (79 columns at most), never two in a row."""
         line = (("==== " if heavy else "---- ") + text + " ") if text else ""
         line += ("=" if heavy else "-") * max(4, self._width() - len(line))
         if not self._ruled or (heavy and line != self._ruled):  # a heavy one wins over a light one
-            if not self._blank:
-                self._display.display("")  # text never touches a rule: a blank line above it, one under it
+            for dummy in range(0 if not self._started else 1 if self._blank else 2):  # 2 blank lines above, 1 under
+                self._display.display("")
             self._display.display(line)
             self._display.display("")
-        self._ruled, self._blank, self._live, self._step_said = line, True, None, False
+        self._ruled, self._blank, self._live, self._step_said, self._started = line, True, None, False, True
 
     def _print_help(self, msg):
         """The help playbook's text: its rules drawn as the other rules, its
@@ -725,6 +773,7 @@ class CallbackModule(DefaultCallback):
                     self._display.display("", screen_only=True)
                 self._display.display(step.phase, color=step.tint, screen_only=True)
                 self._blank, self._ruled, self._live, self._gap, self._step_said = False, "", None, True, False
+                self._started = True
                 return
             if self._tty or not self._step_said:
                 self._line("")
@@ -877,7 +926,7 @@ class CallbackModule(DefaultCallback):
         if logged:
             for text, dummy in shaded:
                 self._display.display(text, log_only=True)
-        self._blank, self._ruled, self._gap = False, "", False
+        self._blank, self._ruled, self._gap, self._started = False, "", False, True
         self._live = (node, rows(texts, self._columns())) if _GOING.search(texts[0]) else None
         return None
 
@@ -895,6 +944,7 @@ class CallbackModule(DefaultCallback):
         top = texts.index(first) if ruled else None  # its first line
         shades = []  # (indent, colour) of the lines above, each less indented than the next
         head = headed and first.startswith("IMPORT ")  # import_cluster's head: its paragraphs in its colours
+        changes = Changes()
         for i, line in enumerate(texts):
             if ruled and not line:  # a blank line between paragraphs (not "") stays blank
                 self._rule()  # the blocks inside
@@ -907,6 +957,11 @@ class CallbackModule(DefaultCallback):
                 continue
             if head and not line.strip():  # a blank line between the head's paragraphs: the colours above go on
                 self._line(line)
+                continue
+            parts = changes.parts(line)
+            if parts:  # (a change table's values, a file diff: their colours by part)
+                self._line("".join(stringc(text, getattr(C, name)) if name and text.strip() else text
+                                   for text, name in parts), plain=line)
                 continue
             shades = _under(shades, line)
             above = shades[-1][1] if shades else None
@@ -937,7 +992,7 @@ class CallbackModule(DefaultCallback):
 
     def _shown(self):
         """Something else printed a line: a blank line may follow, a progress block above is left as it is."""
-        self._blank, self._ruled, self._live, self._step_said = False, "", None, False
+        self._blank, self._ruled, self._live, self._step_said, self._started = False, "", None, False, True
 
     def _default(self, name, *args):
         """The default callback's output (its task header without a second blank line above)."""

@@ -686,10 +686,10 @@ def test_a_refused_resume_writes_nothing():
 
 
 def test_the_users_files_in_the_differences():
-    from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config import cassandra_apply_config_diff
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import cassandra_apply_config_changes
     items = [{"item": "/root/.cassandra/cqlshrc (owner:group mode)", "before": "root:root 0644", "after": "root:root 0600"},
              {"item": "/root/.cassandra/credentials", "before": "absent", "after": "written whole", "whole": True}]
-    lines = cassandra_apply_config_diff([{"name": "n2", "items": items}, {"name": "n1", "items": []}])
+    lines = cassandra_apply_config_changes([{"name": "n2", "items": items}, {"name": "n1", "items": []}], width=79)
     text = "\n".join(lines)
     assert "cqlshrc" in text and "0644" in text and "0600" in text and "credentials" in text
     assert "points to" not in text

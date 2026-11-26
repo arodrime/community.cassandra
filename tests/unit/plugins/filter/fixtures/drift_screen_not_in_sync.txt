@@ -19,13 +19,29 @@ WORTH A LOOK
   what to do for each: WORTH A LOOK in the report
 
 BETWEEN NODES  3 settings differ
-                                  17 nodes               7 nodes
-  cassandra_log_audit_compress    false                  true (default)
-  cassandra_log_jmx_configurator  true                   false (default)
-  cassandra_log_pattern           %-5level [%thread] %…  %-5level [… (default)
  
-  17 nodes  db01..db17
-   7 nodes  db18..db24
+  variable / line in the file     group 1        group 2
+ 
+  cassandra_log_audit_compress    false          true (default)
+  cassandra_log_jmx_configurator  true           false (default)
+    <jmxConfigurator />
+  cassandra_log_pattern           log_pattern_1  log_pattern_2 (default)
+    <pattern>…</pattern>
+ 
+  group 1 (17)   dc1/r1   db01  db02  db03  db04
+                          db05  db06  db07  db08
+                 dc1/r2   db09  db10  db11  db12
+                          db13  db14  db15  db16
+                 dc1/r3   db17
+  group 2  (7)   dc1/r3   db18  db19  db20  db21
+                          db22  db23  db24
+ 
+  log_pattern_1
+      %-5level [%thread] %date{ISO8601} %F:%L - %msg%n zorglub
+ 
+  log_pattern_2
+      %-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC} %F:%L -
+      %msg%n
 
 FIXES  by hand: to give every node one value, edit where the inventory sets it
   cassandra_log_audit_compress

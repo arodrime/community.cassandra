@@ -12,7 +12,8 @@ import fnmatch
 import os
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config import (
-    EXTRA_SECTIONS, EXTRAS_LIVE, cassandra_apply_config_diff)
+    EXTRA_SECTIONS, EXTRAS_LIVE)
+from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import cassandra_apply_config_changes
 from ansible_collections.community.cassandra.tests.unit.playbooks.test_apply_config_permissions import (
     FIND, NOTE, find, load, load_parts, render, with_task_vars)
 from ansible_collections.community.cassandra.tests.unit.task_files import find_play
@@ -127,7 +128,7 @@ def test_they_show_in_the_settings_that_differ():
                                       {"section": "Packages", "item": "package jemalloc", "before": "absent",
                                        "after": "5.2.1"}]},
              {"name": "n2", "extra": []}]
-    text = "\n".join(cassandra_apply_config_diff(nodes))
+    text = "\n".join(cassandra_apply_config_changes(nodes, width=79))
     assert EXTRA_SECTIONS["Java"] in text and EXTRA_SECTIONS["Packages"] in text
     assert text.index("Java (restart)") < text.index("Packages (no restart)")
     assert "17 (to install)" in text and "package jemalloc" in text

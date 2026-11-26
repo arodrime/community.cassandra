@@ -134,10 +134,11 @@ def test_only_the_marked_messages(tmp_path):
     rc, output = run(tmp_path, PLAYBOOK)
     assert rc == 0, output
     lines = shown(output)
-    assert lines[:11] == [
-        "====",  # a plan: a heavy rule above, a light one under its first line, a blank line each side of a rule
+    assert lines[:12] == [
+        "====",  # a plan: a heavy rule above, a light one under its first line, 2 blank lines above a rule, 1 under
         "",
         "PLAN  op  my_cluster  2 steps",
+        "",
         "",
         "----",
         "",
@@ -148,14 +149,14 @@ def test_only_the_marked_messages(tmp_path):
         "item b",
     ]
     # the handlers: in whatever order the hosts end
-    assert sorted(lines[11:]) == ["handler on node1", "handler on node2"]
+    assert sorted(lines[12:]) == ["handler on node1", "handler on node2"]
 
 
 @pytest.mark.playbook
 def test_check_mode_prints_the_same_messages(tmp_path):
     rc, output = run(tmp_path, PLAYBOOK, "--check")
     assert rc == 0, output
-    assert shown(output)[:7] == ["====", "", "PLAN  op  my_cluster  2 steps", "", "----", "", u"  1. node1  dc1/rack_a  \u2190 here"]
+    assert shown(output)[:8] == ["====", "", "PLAN  op  my_cluster  2 steps", "", "", "----", "", u"  1. node1  dc1/rack_a  \u2190 here"]
     assert "TASK [" not in output and "PLAY RECAP" not in output
 
 
@@ -169,8 +170,8 @@ def test_failures_in_full_and_the_verdict_as_is(tmp_path):
     # a failed loop item: the item and its task
     assert "TASK [Item breaks]" in output and "failed: [node1] (item=/bin/false)" in output
     # the verdict: its own lines, nothing else of that task
-    assert shown(output.rstrip())[-6:] == ["====", "", "NOT HEALTHY  my_cluster  1 problem", "  ring: 3 members, inventory 2", "",
-                                           "===="]
+    assert shown(output.rstrip())[-7:] == ["====", "", "NOT HEALTHY  my_cluster  1 problem", "  ring: 3 members, inventory 2", "",
+                                           "", "===="]
     assert "TASK [Verdict]" not in output and "PLAY RECAP" not in output and "NO MORE HOSTS LEFT" not in output
 
 
@@ -1206,10 +1207,10 @@ def test_the_status_report_is_a_screen_its_verdict_between_rules(tmp_path):
 """
     rc, output = run(tmp_path, playbook)
     assert rc == 0, output
-    # blank lines kept (no light rules); a blank line above and under each rule, as everywhere
+    # blank lines kept (no light rules); 2 blank lines above each rule, 1 under, as everywhere
     assert shown(output) == ["====", "", "my_cluster  (seen from node1, ring = inventory, 3 nodes)", "", "Datacenter: dc1", "",
-                             " --  Address   Rack", " DN  10.0.0.2  r1", "", "  dc1   3 nodes   2 up, 1 down", "",
-                             "====", "", "1 NODE DOWN: node2 (dc1/r1)", "", "====", ""]
+                             " --  Address   Rack", " DN  10.0.0.2  r1", "", "  dc1   3 nodes   2 up, 1 down", "", "",
+                             "====", "", "1 NODE DOWN: node2 (dc1/r1)", "", "", "====", ""]
 
 
 @pytest.mark.playbook
@@ -1228,8 +1229,8 @@ def test_the_status_verdict_and_its_warning_between_rules(tmp_path):
 """
     rc, output = run(tmp_path, playbook)
     assert rc == 0 and "\x1b" not in output, repr(output)
-    assert shown(output)[-9:] == ["In the ring, not in the inventory: 10.0.0.9 (dc1, UN)", "",
-                                  "====", "", "ALL 4 NODES UP", "WARNING  ring and inventory differ", "", "====", ""]
+    assert shown(output)[-11:] == ["In the ring, not in the inventory: 10.0.0.9 (dc1, UN)", "", "",
+                                   "====", "", "ALL 4 NODES UP", "WARNING  ring and inventory differ", "", "", "====", ""]
     rc, output = run(tmp_path, playbook, ANSIBLE_NOCOLOR="0", ANSIBLE_FORCE_COLOR="1")
     assert rc == 0, output
     # the nodes' line green, the warning in the warning colour
@@ -1269,8 +1270,8 @@ def test_the_import_screen_is_ruled(tmp_path):
 """
     rc, output = run(tmp_path, playbook, "--check")
     assert rc == 0, output
-    assert shown(output) == ["====", "", "IMPORT my_cluster (--check, nothing written) - 3 nodes read / 3", "", "----", "",
-                             "READY - nothing to change", "", "----", "", "full report: written by the run without --check"]
+    assert shown(output) == ["====", "", "IMPORT my_cluster (--check, nothing written) - 3 nodes read / 3", "", "", "----", "",
+                             "READY - nothing to change", "", "", "----", "", "full report: written by the run without --check"]
 
 
 @pytest.mark.playbook
@@ -1291,9 +1292,10 @@ def test_the_import_screen_sections_heavy_rules_entries_blank(tmp_path):
 """
     rc, output = run(tmp_path, playbook)
     assert rc == 0, output
-    assert shown(output) == ["====", "", "IMPORT my_cluster  3 nodes", "  2 entries to review", "", "====", "", "TO REVIEW",
-                             "    a: 1   node1", "", "    b: 2   node2", "", "====", "", "WHAT TO DO NEXT",
-                             "  1. Read TO REVIEW", "", "----", "", "full report: reports/my_cluster/report.txt"]
+    assert shown(output) == ["====", "", "IMPORT my_cluster  3 nodes", "  2 entries to review", "", "", "====", "",
+                             "TO REVIEW", "    a: 1   node1", "", "    b: 2   node2", "", "", "====", "",
+                             "WHAT TO DO NEXT", "  1. Read TO REVIEW", "", "", "----", "",
+                             "full report: reports/my_cluster/report.txt"]
 
 
 @pytest.mark.playbook
@@ -1330,8 +1332,8 @@ def test_air_around_rules_phases_and_paragraphs(tmp_path):
 """
     rc, output = run(tmp_path, playbook)
     assert rc == 0, output
-    assert shown(output) == ["Checking the cluster (3 nodes)...", "", "Checking the new nodes (node4)...", "", "====", "",
-                             "ADD NODE  node4 into dc1 of c", "", "----", "", "one", "", "two", "", "----", "",
+    assert shown(output) == ["Checking the cluster (3 nodes)...", "", "Checking the new nodes (node4)...", "", "", "====", "",
+                             "ADD NODE  node4 into dc1 of c", "", "", "----", "", "one", "", "two", "", "", "----", "",
                              "  node4", "    its line", "after"]
 
 
@@ -1395,8 +1397,8 @@ def test_the_status_report_of_a_cluster_named_like_a_recap(tmp_path):
     rc, output = run(tmp_path, playbook)
     assert rc == 0, output
     # the status report's framing, not a recap's (its blank lines stay blank, no light rules)
-    assert shown(output) == ["====", "", "DONE  (seen from node1, ring = inventory, 3 nodes)", "", "Datacenter: dc1", "",
-                             "====", "", "ALL 3 NODES UP", "", "====", ""]
+    assert shown(output) == ["====", "", "DONE  (seen from node1, ring = inventory, 3 nodes)", "", "Datacenter: dc1", "", "",
+                             "====", "", "ALL 3 NODES UP", "", "", "====", ""]
 
 
 PREPARE = """
@@ -1618,11 +1620,11 @@ def test_help_line_colours():
 
 def test_width_of_rules_and_help():
     from ansible_collections.community.cassandra.plugins.callback.ops import rule_width
-    assert rule_width(79) == 78 and rule_width(119) == 100 and rule_width(59) == 58 and rule_width(10) == 40
+    assert rule_width(79) == 78 and rule_width(119) == 79 and rule_width(59) == 58 and rule_width(10) == 40
     assert rule_width(0) == rule_width(-1) == rule_width(None) == 78  # unknown: Ansible's 79
 
 
-@pytest.mark.parametrize("columns, width", [(120, 100), (81, 79), (80, 78), (60, 58), (0, 78)])  # 0: a terminal that says 0
+@pytest.mark.parametrize("columns, width", [(120, 79), (81, 79), (80, 78), (60, 58), (0, 78)])  # 0: a terminal that says 0
 def test_width_of_the_terminal(monkeypatch, columns, width):
     import collections
     from ansible_collections.community.cassandra.plugins.callback.ops import CallbackModule
@@ -1652,6 +1654,7 @@ def test_help_text_laid_out_and_coloured(tmp_path):
         "    -e cassandra_hosts=<group>            the cluster to run on (default: the",
         "                                          one in the commands)",
         "",
+        "",
         "==== Nodes " + "=" * 67,
         "",
         u"  ● add_node".ljust(23) + "Adds new hosts to the running cluster: all prepared at",
@@ -1662,6 +1665,7 @@ def test_help_text_laid_out_and_coloured(tmp_path):
         "        -e cassandra_a_long_option_name=value",
         "            what it does",
         "    $ rack1: a laid out text, not a command",
+        "",
         "",
         "---- What it does " + "-" * 60,
         "",

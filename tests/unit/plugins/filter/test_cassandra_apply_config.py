@@ -4,8 +4,10 @@ __metaclass__ = type
 import base64
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config import (
-    READ_AHEAD_LIVE, _line_settings, _masked, _patched, _yaml_settings, cassandra_apply_config_diff,
-    cassandra_apply_config_outcomes, cassandra_apply_config_recap)
+    READ_AHEAD_LIVE, _line_settings, _masked, _patched, _yaml_settings, cassandra_apply_config_outcomes,
+    cassandra_apply_config_recap)
+from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import (
+    _view, cassandra_apply_config_changes)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_screen import cassandra_screen
 from ansible_collections.community.cassandra.tests.unit.roles.config_reader import preview
 
@@ -63,8 +65,23 @@ class Node(object):
         return {"name": self.name, "items": self.items, "live": self.live, "stats": self.stats, "dir_stats": self.dir_stats}
 
 
+def rows(nodes):
+    """What changes, as cassandra_apply_config_changes' table says it: [(section, variable or key, now, inventory,
+    the nodes)], a long value whole, the nodes by name ("all": every node)."""
+    table, groups, named, dummy, dummy2 = _view(nodes)
+    found, section = [], None
+    for row in table:
+        if not row.cells:
+            section = row.name
+            continue
+        values = [dict(named.values).get(cell, cell) for cell in row.cells]
+        found.append((section, row.name) + tuple(values) + (
+            row.last if row.last == "all" else ", ".join(groups.sets[int(row.last.split()[1]) - 1]),))
+    return found
+
+
 def view(*nodes):
-    return cassandra_apply_config_diff([n.data() for n in nodes])
+    return rows([n.data() for n in nodes])
 
 
 def test_the_four_drifts_per_file_from_to_the_nodes_last(tmp_path):
@@ -77,18 +94,13 @@ def test_the_four_drifts_per_file_from_to_the_nodes_last(tmp_path):
              Node(tmp_path, "node3", dirs=data_dir, data_owner="root"),
              Node(tmp_path, "node4", files={"cassandra.yaml": YAML.replace("3h", "6h")}, perms=env_perms, env_owner="root"),
              Node(tmp_path, "node5")]
-    # one table: the file on its first row, the setting, its change, the nodes that change (not the ones on the
-    # inventory's value); the owner alone when the mode is the same
+    # each file, the variable (else the key) that changes, its value now and the inventory's, the nodes that
+    # change (not the ones on the inventory's value)
     assert view(*nodes) == [
-        'Item               Node       Inventory',
-        'cassandra.yaml  on node4',
-        '  max_hint_window  6h         3h',
-        'cassandra-env.sh  on node4',
-        '  owner            root:root  cassandra:cassandraops',
-        'jvm-server.options  on node2',
-        '  -Ddemo.drift=1   present    absent',
-        'data dir /var/lib/cassandra/data  on node3',
-        '  owner            root:root  cassandra:cassandra']
+        ("cassandra.yaml", "cassandra_max_hint_window", "6h", "3h", "node4"),
+        ("cassandra-env.sh", "owner:group mode", "root:root 0640", "cassandra:cassandraops 0640", "node4"),
+        ("jvm-server.options", "-Ddemo.drift", "1", "absent", "node2"),
+        ("data dir /var/lib/cassandra/data", "owner:group mode", "root:root 0750", "cassandra:cassandra 0750", "node3")]
 
 
 def test_every_other_value_with_its_nodes_and_a_value_the_inventory_adds(tmp_path):
@@ -96,32 +108,21 @@ def test_every_other_value_with_its_nodes_and_a_value_the_inventory_adds(tmp_pat
     nodes += [Node(tmp_path, "node3", files={"cassandra.yaml": YAML.replace("reads: 32", "reads: 64")}),
               Node(tmp_path, "node4", files={"cassandra.yaml": YAML.replace("reads: 32", "reads: 48")}),
               Node(tmp_path, "node5", files={"cassandra.yaml": YAML.replace("reads: 32", "reads: 48")})]
-    lines = view(*nodes)
-    assert lines == [
-        'Item                Node  Inventory  Nodes',
-        'cassandra.yaml',
-        '  concurrent_reads  64    32         node3',
-        '                    48    32         node4, node5']
+    assert view(*nodes) == [("cassandra.yaml", "cassandra_concurrent_reads", "64", "32", "node3"),
+                            ("cassandra.yaml", "cassandra_concurrent_reads", "48", "32", "node4, node5")]
     # an option the inventory adds: added on the nodes without it
     added = JVM + "-Dcassandra.ring_delay_ms=30000\n"
     lines = view(Node(tmp_path, "node1", files={"jvm-server.options": added}, targets={"jvm-server.options": added}),
                  Node(tmp_path, "node2", targets={"jvm-server.options": added}))
-    assert lines == [
-        'Item                               Node    Inventory',
-        'jvm-server.options  on node2',
-        '  -Dcassandra.ring_delay_ms=30000  absent  present']
+    assert lines == [("jvm-server.options", "-Dcassandra.ring_delay_ms", "absent", "30000", "node2")]
 
 
 def test_jvm_options_and_env_lines_as_settings(tmp_path):
     lines = view(Node(tmp_path, "node1"),
                  Node(tmp_path, "node2", files={"jvm-server.options": JVM.replace("256k", "512k"),
                                                 "cassandra-env.sh": ENV.replace("8G", "16G")}))
-    assert lines == [
-        'Item             Node   Inventory',
-        'cassandra-env.sh  on node2',
-        '  MAX_HEAP_SIZE  "16G"  "8G"',
-        'jvm-server.options  on node2',
-        '  -Xss           512k   256k']
+    assert lines == [("cassandra-env.sh", "cassandra_heap_size", '"16G"', '"8G"', "node2"),
+                     ("jvm-server.options", "-Xss", "512k", "256k", "node2")]
 
 
 def test_a_value_set_per_node_lists_no_node_on_it(tmp_path):
@@ -131,10 +132,7 @@ def test_a_value_set_per_node_lists_no_node_on_it(tmp_path):
     nodes = [Node(tmp_path, "node%d" % i, files={"cassandra.yaml": yml("10.0.0.%d" % i)},
                   targets={"cassandra.yaml": yml("10.0.0.%d" % i)}) for i in (1, 2)]
     nodes.append(Node(tmp_path, "node3", files={"cassandra.yaml": yml("10.0.0.9")}, targets={"cassandra.yaml": yml("10.0.0.3")}))
-    assert view(*nodes) == [
-        'Item              Node      Inventory',
-        'cassandra.yaml  on node3',
-        '  listen_address  10.0.0.9  10.0.0.3']
+    assert view(*nodes) == [("cassandra.yaml", "cassandra_listen_address", "10.0.0.9", "10.0.0.3", "node3")]
 
 
 def test_secrets_masked_a_changed_password_still_said(tmp_path):
@@ -145,18 +143,14 @@ def test_secrets_masked_a_changed_password_still_said(tmp_path):
              Node(tmp_path, "node3", files={"cassandra.yaml": YAML + "ssl_private_key: abc\n", "jvm-server.options": jvm},
                   targets={"cassandra.yaml": YAML + "ssl_private_key: def\n", "jvm-server.options": jvm})]
     lines = view(*nodes)
-    text = "\n".join(lines)
+    text = "\n".join(cassandra_apply_config_changes([n.data() for n in nodes], show_diff=True))
     for secret in ("s3cret", "0ldpass", "jvmpass", "newjvm", "abc", "def"):
-        assert secret not in text
+        assert secret not in text and secret not in str(lines)
     # a changed secret said, its values masked on both sides
     assert lines == [
-        'Item                                           Node  Inventory       Nodes',
-        'cassandra.yaml',
-        '  client_encryption_options.keystore_password  ****  **** (another)  node2',
-        '  ssl_private_key                              ****  **** (another)  node3',
-        'jvm-server.options',
-        '  -Djavax.net.ssl.keyStorePassword=****        ****  **** (another)  node2']
-    # (the node lists in one place: every setting's row, never some on a file's row; e2e, review of the plan)
+        ("cassandra.yaml", "cassandra_client_keystore_password", "****", "**** (another)", "node2"),
+        ("cassandra.yaml", "ssl_private_key", "****", "**** (another)", "node3"),
+        ("jvm-server.options", "-Djavax.net.ssl.keyStorePassword", "****", "**** (another)", "node2")]
 
 
 def test_nested_keys_lists_and_layout_only(tmp_path):
@@ -164,13 +158,12 @@ def test_nested_keys_lists_and_layout_only(tmp_path):
     target = target.replace("  - /var/lib/cassandra/data\n", "  - /var/lib/cassandra/data\n  - /data2\n")
     nodes = [Node(tmp_path, "node1", targets={"cassandra.yaml": target}),
              Node(tmp_path, "node2", targets={"cassandra.yaml": YAML.replace("# reads", "# the reads")})]
+    # (a list's new line part of its key's value; a comment changed alone: no setting changes)
     assert view(*nodes) == [
-        'Item                                 Node                     Inventory                        Nodes',
-        'cassandra.yaml',
-        '  client_encryption_options.enabled  false                    true                             node1',
-        '  seed_provider.parameters.seeds     10.0.0.1:7000            10.0.0.1:7000,10.0.0.2:7000      node1',
-        '  data_file_directories              /var/lib/cassandra/data  /var/lib/cassandra/data, /data2  node1',
-        "  comments or layout                 other                    the role's (no setting changes)  node2"]
+        ("cassandra.yaml", "cassandra_client_encryption_enabled", "false", "true", "node1"),
+        ("cassandra.yaml", "cassandra_seeds", "10.0.0.1:7000", "10.0.0.1:7000,10.0.0.2:7000", "node1"),
+        ("cassandra.yaml", "data_file_directories", "/var/lib/cassandra/data", "/var/lib/cassandra/data, /data2", "node1"),
+        ("cassandra.yaml", "(comments, layout)", "", "", "node2")]
 
 
 def test_a_new_file_a_line_ending_and_a_file_changed_since_compared(tmp_path):
@@ -181,34 +174,28 @@ def test_a_new_file_a_line_ending_and_a_file_changed_since_compared(tmp_path):
     stale = Node(tmp_path, "node4", files={"cassandra.yaml": YAML.replace("3h", "6h")})
     stale.live[0]["content"] = b64("short: 1\n")  # rewritten since the compare: the diff does not fit
     lines = view(*(nodes + [stale]))
-    # a node not read: a line of its own, not a row of the table
     assert lines == [
-        'Item             Node    Inventory',
-        'cassandra.yaml  node4: not read, or changed since it was compared: run apply_config again',
-        'cassandra-env.sh  on node2',
-        '  MAX_HEAP_SIZE  "8G"\\r  "8G"',
-        'jvm17-server.options  on node3',
-        '  file           absent  written whole']
+        ("cassandra.yaml", "(not read, or changed since it was compared: run apply_config again)", "", "", "node4"),
+        ("cassandra-env.sh", "cassandra_heap_size", '"8G"\\r', '"8G"', "node2"),
+        ("jvm17-server.options", "(the whole file)", "absent", "written", "node3")]
 
 
 def test_a_live_file_not_read_is_not_said_new(tmp_path):
     unread = Node(tmp_path, "node2", files={"cassandra.yaml": YAML.replace("3h", "6h")})
     unread.live = [r for r in unread.live if r["cassandra_apply_config_file"] != "cassandra.yaml"]
     assert view(Node(tmp_path, "node1"), unread) == [
-        'cassandra.yaml  node2: not read, or changed since it was compared: run apply_config again']
+        ("cassandra.yaml", "(not read, or changed since it was compared: run apply_config again)", "", "", "node2")]
 
 
 def test_nothing_differs():
-    assert cassandra_apply_config_diff([{"name": "node1", "items": []}, {"name": "node2"}]) == []
-    assert cassandra_apply_config_diff([]) == []
+    assert rows([{"name": "node1", "items": []}, {"name": "node2"}]) == []
+    assert rows([]) == []
 
 
 def test_the_conf_dir_alternative():
     items = [{"item": "/etc/cassandra/conf", "before": "/etc/cassandra/default.conf", "after": "/etc/cassandra/site"}]
-    assert cassandra_apply_config_diff([{"name": "node1", "items": items}]) == [
-        'Item         Node                         Inventory',
-        '/etc/cassandra/conf  on node1',
-        '  points to  /etc/cassandra/default.conf  /etc/cassandra/site']
+    assert rows([{"name": "node1", "items": items}]) == [
+        ("/etc/cassandra/conf", "points to", "/etc/cassandra/default.conf", "/etc/cassandra/site", "node1")]
 
 
 def test_a_change_next_to_a_secret_on_several_lines_is_read(tmp_path):
@@ -216,11 +203,8 @@ def test_a_change_next_to_a_secret_on_several_lines_is_read(tmp_path):
     def yml(tokens):
         return YAML + "sse_c_key: abc\nldap_password: |\n  LINE1\n  LINE2\nnum_tokens: %d\n" % tokens
     lines = view(Node(tmp_path, "node1", files={"cassandra.yaml": yml(16)}, targets={"cassandra.yaml": yml(8)}))
-    assert lines == [
-        'Item          Node  Inventory',
-        'cassandra.yaml  on node1',
-        '  num_tokens  16    8']
-    assert not [line for line in lines if "abc" in line or "LINE" in line]
+    assert lines == [("cassandra.yaml", "cassandra_num_tokens", "16", "8", "node1")]
+    assert "abc" not in str(lines) and "LINE" not in str(lines)
 
 
 def test_a_masked_change_is_said_on_its_own_key(tmp_path):
@@ -237,11 +221,11 @@ def test_a_masked_change_is_said_on_its_own_key(tmp_path):
         new = live.replace(old, old[:-1] + "2" if old[-1] != "d" else "# other")
         (tmp_path / str(n)).mkdir()
         lines = view(Node(tmp_path / str(n), "node1", files={name: live}, targets={name: new}))
-        said = [line for line in lines if "**** (another)" in line]
+        said = [row for row in lines if "**** (another)" in row]
         assert bool(said) == (key is not None), (live, lines)
         if key:
-            assert [line for line in said if line.split()[0].startswith(key)], lines
-            assert "(empty)" not in "\n".join(lines)  # (the value under the key: ****)
+            assert [row for row in said if row[1].startswith(key)], lines
+            assert "(empty)" not in str(lines)  # (the value under the key: ****)
 
 
 def test_a_block_value_is_its_key_s_value(tmp_path):
@@ -256,14 +240,13 @@ def test_a_block_value_is_its_key_s_value(tmp_path):
              Node(tmp_path, "node2", files={"cassandra.yaml": yml("MIIEnew: SECRET", "CERT2")},
                   targets={"cassandra.yaml": yml("MIIEnew: SECRET", "CERT2")})]
     lines = view(*nodes)
-    assert not [line for line in lines if "MIIE" in line or "SECRET" in line]
-    assert lines[1].split() == ["cassandra.yaml", "on", "node1"]
-    assert lines[2].split() == ["server_encryption_options.ssl_context_factory.parameters.private_key", "****", "****",
-                                "(another)"]
-    words = lines[3].split()
-    assert words[0] == "server_encryption_options.ssl_context_factory.parameters.trusted_certificates"
-    assert words[1:4] == ["-----BEGIN", "CERTIFICATE-----", "..."] and words[7:10] == words[1:4]
-    assert words[6] != words[12]  # their digests (the value before, the value after)
+    assert "MIIE" not in str(lines) and "SECRET" not in str(lines)
+    path = "server_encryption_options.ssl_context_factory.parameters."
+    assert lines[0] == ("cassandra.yaml", path + "private_key", "****", "**** (another)", "node1")
+    assert lines[1][1] == path + "trusted_certificates"
+    now, inventory = lines[1][2:4]
+    assert now.startswith("-----BEGIN CERTIFICATE----- ... (2 lines, ") and inventory[:-10] == now[:-10]
+    assert now != inventory  # their digests (the value before, the value after)
 
 
 def test_the_parsers():
@@ -398,43 +381,20 @@ def test_the_settings_lines_of_several_values():
 
 
 def test_a_large_cluster_by_node_groups(tmp_path):
-    """From 12 nodes on, the node lists by groups defined first: 'G1', 'G2 + db074'."""
+    """Each set of nodes once, by a group number, its nodes in columns under the table."""
     a = ["db1%d" % i for i in range(1, 7)] + ["db2%d" % i for i in range(1, 7)]
     b = ["db07%d" % i for i in range(1, 7)]
     nodes = [Node(tmp_path, n, files={"cassandra.yaml": YAML.replace("reads: 32", "reads: 64")}) for n in a]
     nodes += [Node(tmp_path, n, files={"cassandra.yaml": YAML.replace("3h", "6h")} if n != "db074" else
                    {"cassandra.yaml": YAML.replace("reads: 32", "reads: 64").replace("3h", "6h")}) for n in b]
-    lines = view(*nodes)
-    assert lines == [
-        'NODE GROUPS',
-        '  G1 = db11..db16, db21..db26 (12 nodes)',
-        '  G2 = db071..db073, db075, db076 (5 nodes)',
-        '',
-        'Item                Node  Inventory  Nodes',
-        'cassandra.yaml',
-        '  concurrent_reads  64    32         G1 + db074',
-        '  max_hint_window   6h    3h         G2 + db074']
-    # under 12 nodes: their names, as before
-    assert "NODE GROUPS" not in view(*nodes[:11])
-
-
-# the OS settings (cassandra_linux's items): after the config's, the same rows
-
-def test_the_os_settings_that_differ_after_the_config(tmp_path):
-    node1 = Node(tmp_path, "node1", files={"cassandra.yaml": YAML.replace("3h", "6h")}).data()
-    node1["os"] = [{"item": "read_ahead_kb vg_data/cassandra", "before": "128", "after": "4"},
-                   {"item": "sysctl vm.swappiness (/etc/sysctl.d/60-cassandra.conf)", "before": "60", "after": "1"}]
-    node2 = Node(tmp_path, "node2").data()
-    node2["os"] = [{"item": "read_ahead_kb vg_data/cassandra", "before": "256", "after": "4"}]
-    node3 = Node(tmp_path, "node3").data()
-    assert cassandra_apply_config_diff([node1, node2, node3]) == [
-        'Item                                                      Node    Inventory  Nodes',
-        'cassandra.yaml',
-        '  max_hint_window                                         6h      3h         node1',
-        'OS settings',
-        '  read-ahead vg_data/cassandra                            128 KB  4 KB       node1',
-        '                                                          256 KB  4 KB       node2',
-        '  sysctl vm.swappiness (/etc/sysctl.d/60-cassandra.conf)  60      1          node1']
+    lines = cassandra_apply_config_changes([n.data() for n in nodes], width=79)
+    assert [line.split()[0] for line in lines if line.startswith("  cassandra_")] == [
+        "cassandra_concurrent_reads", "cassandra_max_hint_window"]
+    assert [line.split()[-2:] for line in lines if line.startswith("  cassandra_")] == [["group", "1"], ["group", "2"]]
+    at = lines.index("group 1 (13)   db11   db12   db13   db14")
+    assert lines[at + 1:at + 6] == ["               db15   db16   db21   db22", "               db23   db24   db25   db26",
+                                    "               db074", "group 2  (6)   db071  db072  db073  db074",
+                                    "               db075  db076"]
 
 
 def test_the_os_settings_alone_no_restart():
@@ -478,11 +438,7 @@ def test_a_node_not_running_said_so():
 
 def test_an_os_value_unknown_before():
     change = {"item": "LVM read-ahead vg/lv (sectors)", "before": None, "after": "8"}
-    lines = cassandra_apply_config_diff([{"name": "node1", "os": [change]}])
-    assert lines == [
-        'Item                    Node     Inventory',
-        'OS settings  on node1',
-        '  LVM read-ahead vg/lv  unknown  4 KB']
+    assert rows([{"name": "node1", "os": [change]}]) == [("OS settings", "LVM read-ahead vg/lv", "unknown", "4 KB", "node1")]
 
 
 def test_a_key_added_by_hand_alone_is_a_difference_and_not_kept(tmp_path):
@@ -492,9 +448,7 @@ def test_a_key_added_by_hand_alone_is_a_difference_and_not_kept(tmp_path):
     live = YAML + "fake_option: 42\n"
     assert not cassandra_same_settings(live, YAML, "cassandra.yaml")
     assert view(Node(tmp_path, "node1", files={"cassandra.yaml": live}), Node(tmp_path, "node2")) == [
-        'Item           Node  Inventory',
-        'cassandra.yaml  on node1',
-        '  fake_option  42    absent']
+        ("cassandra.yaml", "fake_option", "42", "absent", "node1")]
 
 
 def os_nodes():
@@ -509,44 +463,16 @@ def os_nodes():
     return nodes
 
 
-def test_os_settings_by_the_stable_device_name_at_the_terminal_width():
-    # an LVM volume one setting whatever its dm-N on each node; the read-ahead in KB; every node the same: the
-    # nodes once, on the file's row
-    nodes = "db-node-1.example.net..db-node-3.example.net, db-node-5.example.net"
+def test_os_settings_by_the_stable_device_name():
+    # an LVM volume one setting whatever its dm-N on each node; the read-ahead in KB
     udev = "/etc/udev/rules.d/64-cassandra-data-disk.rules"
-    assert cassandra_apply_config_diff(os_nodes(), width=200) == [
-        "Item" + " " * len(udev) + "Node                 Inventory",
-        "OS settings  on " + nodes,
-        "  %s  4096 KB              4 KB" % "read-ahead sdb".ljust(len(udev)),
-        "  %s  4096 KB              4 KB" % "read-ahead vgdata-lvdata".ljust(len(udev)),
-        "  %s  absent or different  present" % udev]
-    for width in (80, 100, 118):
-        lines = cassandra_apply_config_diff(os_nodes(), width=width)
+    nodes = ", ".join("db-node-%d.example.net" % i for i in (1, 2, 3, 5))
+    assert rows(os_nodes()) == [("OS settings", "read-ahead sdb", "4096 KB", "4 KB", nodes),
+                                ("OS settings", "read-ahead vgdata-lvdata", "4096 KB", "4 KB", nodes),
+                                ("OS settings", udev, "absent or different", "present", nodes)]
+    for width in (70, 79):
+        lines = cassandra_apply_config_changes(os_nodes(), width=width)
         assert all(len(line) <= width for line in lines), width
-        assert "absent or different  present" in "\n".join(lines) and "db-node-5.example.net" in "\n".join(lines)
-
-
-def test_rows_too_wide_have_their_nodes_under_the_node_value_every_row_the_same():
-    # a narrow terminal: every row's nodes on its next line, at the column of the node's values; the
-    # values never cut, in aligned Node and Inventory columns, the read-ahead with its unit
-    swappiness = "sysctl vm.swappiness (/etc/sysctl.d/60-cassandra.conf)"
-    nodes = [{"name": "h-n1", "items": [], "os": [{"item": "read_ahead_kb sdz", "before": "128", "after": "4"}]},
-             {"name": "h-n2", "items": [], "os": [{"item": swappiness, "before": "60", "after": "1"}]}]
-    at = 2 + len(swappiness) + 2
-    assert cassandra_apply_config_diff(nodes, width=80) == [
-        "Item".ljust(at) + "Node    Inventory",
-        "OS settings",
-        "  %s  128 KB  4 KB" % "read-ahead sdz".ljust(len(swappiness)), " " * at + "h-n1",
-        "  %s  60      1" % swappiness, " " * at + "h-n2"]
-    # wide enough: each row on its line
-    assert cassandra_apply_config_diff(nodes, width=120)[2].endswith("128 KB  4 KB       h-n1")
-    # a list of nodes wider than the room: cut after its commas, never inside a name
-    many = ["cassandra-db-node-%d.example.net" % i for i in (1, 3, 5, 7)]
-    lines = cassandra_apply_config_diff([{"name": n, "items": [], "os": [{"item": "read_ahead_kb sdb", "before": "4096",
-                                                                          "after": "4"}]} for n in many]
-                                        + [{"name": "cassandra-db-node-9.example.net", "items": []}], width=60)
-    assert lines[1] == "OS settings  on cassandra-db-node-1.example.net," and "  read-ahead sdb  4096 KB  4 KB" in lines
-    assert all(len(line) <= 60 for line in lines) and all(n in "\n".join(lines) for n in many), lines
 
 
 def test_the_plan_indents_the_tables_inside_the_terminal_width():
@@ -555,21 +481,12 @@ def test_the_plan_indents_the_tables_inside_the_terminal_width():
     swappiness = "sysctl vm.swappiness (/etc/sysctl.d/60-cassandra.conf)"
     nodes = [{"name": "h-n1", "items": [], "os": [{"item": "read_ahead_kb sdz", "before": "128", "after": "4"}]},
              {"name": "h-n2", "items": [], "os": [{"item": swappiness, "before": "60", "after": "1"}]}]
-    width = max(len(line) for line in cassandra_apply_config_diff(nodes))  # one line per row, exactly
-    assert cassandra_apply_config_diff(nodes, width=width) == cassandra_apply_config_diff(nodes)
-    diff = cassandra_apply_config_diff(nodes, width=width, margin=2)
+    diff = cassandra_apply_config_changes(nodes, width=79, margin=2)
     outcomes = cassandra_apply_config_outcomes([{"name": "h-n1", "os": True}, {"name": "h-n2", "os": True}], plan=True,
-                                               width=width, margin=2)
-    sections = [[{"pre": diff}], [{"pre": outcomes}]]
+                                               width=79, margin=2)
+    sections = [[{"title": diff[0], "pre": diff[1:]}], [{"pre": outcomes}]]
     text = cassandra_screen({"operation": "apply_config", "summary": "2 nodes of prod", "sections": sections})
-    assert "  OS settings" in text and all(len(line) <= width for line in text.split("\n")), text
-
-
-def test_os_settings_with_the_dm_kernel_name_when_verbose():
-    lines = cassandra_apply_config_diff(os_nodes(), verbose=True)
-    assert [line.split("  4096", maxsplit=1)[0].strip() for line in lines if "vgdata" in line] == [
-        "read-ahead vgdata-lvdata (dm-3)", "read-ahead vgdata-lvdata (dm-4)", "read-ahead vgdata-lvdata (dm-5)",
-        "read-ahead vgdata-lvdata (dm-7)"]
+    assert "  OS settings" in text and all(len(line) <= 79 for line in text.split("\n")), text
 
 
 def test_the_outcome_lines_at_the_width_cut_between_words():
@@ -589,11 +506,10 @@ def test_auto_bootstrap_true_on_the_node_is_the_default_the_role_leaves_out(tmp_
     # rewritten for another key: auto_bootstrap: true not shown as a difference, false is
     live = YAML + "auto_bootstrap: true\nfake_option: 42\n"
     assert view(Node(tmp_path, "node1", files={"cassandra.yaml": live})) == [
-        'Item           Node  Inventory',
-        'cassandra.yaml  on node1',
-        '  fake_option  42    absent']
+        ("cassandra.yaml", "fake_option", "42", "absent", "node1"),
+        ("cassandra.yaml", "(comments, layout)", "", "", "node1")]  # (auto_bootstrap: true left out)
     live = YAML + "auto_bootstrap: false\n"
-    assert "auto_bootstrap" in "\n".join(view(Node(tmp_path, "node2", files={"cassandra.yaml": live})))
+    assert "auto_bootstrap" in str(view(Node(tmp_path, "node2", files={"cassandra.yaml": live})))
 
 
 PENDING = "restart pending (cassandra-env.sh changed since the running Cassandra started)"
@@ -665,7 +581,9 @@ def test_a_service_has_its_own_label_and_check_separates_found_from_would_do():
     from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import (
         cassandra_apply_config_changes)
     diff = cassandra_apply_config_changes(nodes, check=True, width=79)
-    assert diff == ["WOULD CHANGE", "on h-n2", "  OS settings", "    service chronyd  inactive -> active"]
+    assert diff == ["WOULD CHANGE  OS settings  1 node", " ",
+                    "variable / line in the file  now       inventory  nodes", " ", "OS settings",
+                    "  service chronyd            inactive  active     group 1", " ", "group 1 (1)   h-n2"]
     recap = cassandra_apply_config_recap(
         [{"name": "h-n1", "todo": False, "result": "nothing to apply"},
          {"name": "h-n2", "todo": True, "done": True, "then": "restart", "why": "time sync",
@@ -676,7 +594,7 @@ def test_a_service_has_its_own_label_and_check_separates_found_from_would_do():
              "  Cassandra restart: h-n2",
              "  h-n2  would drain and stop Cassandra, start chronyd, wait up to 2m for clock sync, start Cassandra",
              "  h-n1  up to date"]
-    assert recap == head + ["WOULD CHANGE"] + ["  " + line for line in diff[1:]] + would
+    assert recap == head + [diff[0]] + ["  " + line for line in diff[1:]] + would
 
 
 def test_the_plan_and_the_check_say_the_steps_the_recap_what_was_done():
@@ -704,38 +622,40 @@ def test_a_long_plan_row_goes_on_under_its_own_column():
 
 
 def test_every_file_on_the_same_nodes_says_them_once(tmp_path):
-    # (2026-11-17, the owner's --check on 12 nodes) the node list said once above the table, "all 12 nodes" for the
-    # whole run (more than 5 nodes: a list counted otherwise), not on each file's row
+    # (2026-11-17, the owner's --check on 12 nodes) the node list said once, "all" for the whole run
     names = ["h-n%d" % i for i in range(1, 13)]
     for n in names:
         (tmp_path / n).mkdir()
     same = [Node(tmp_path / n, n, files={"jvm-server.options": JVM + "-Xmx8G\n", "cassandra-env.sh": ENV + "# x\n"})
             for n in names]
-    lines = view(*same)
-    assert lines[0] == "on all 12 nodes:" and lines[1].startswith("Item")
-    assert "cassandra-env.sh" in lines and "jvm-server.options" in lines  # (the file rows alone)
-    assert not [line for line in lines[1:] if "h-n" in line or "12 nodes" in line]
-    # one node apart: each file on its own nodes, as before
+    lines = cassandra_apply_config_changes([n.data() for n in same], width=79)
+    assert lines[0] == "WILL CHANGE  cassandra-env.sh, jvm-server.options  12 nodes"
+    assert view(*same) == [("cassandra-env.sh", "(comments, layout)", "", "", "all"),
+                           ("jvm-server.options", "cassandra_heap_size", "8G", "absent", "all")]
+    assert not [line for line in lines if "h-n" in line]
+    # one node apart: each set of nodes by its group, once
     other = Node(tmp_path / "h-n1", "h-n1", files={"jvm-server.options": JVM + "-Xmx8G\n"})
-    lines = view(other, *same[1:])
-    assert not lines[0].startswith("on ") and [line for line in lines if "cassandra-env.sh  on " in line]
+    assert view(other, *same[1:]) == [
+        ("cassandra-env.sh", "(comments, layout)", "", "", ", ".join(names[1:])),
+        ("jvm-server.options", "cassandra_heap_size", "8G", "absent", "all")]
 
 
 def test_an_item_too_long_has_its_values_on_the_next_line(tmp_path):
     long_option = "--add-exports java.base/jdk.internal.util=ALL-UNNAMED"
     edited = JVM.replace("-Xss256k", "-Xss512k") + long_option + "\n"
-    lines = cassandra_apply_config_diff([Node(tmp_path, "node1", files={"jvm-server.options": edited}).data()], width=50)
-    # (the item longer than the line: cut after its space, /, =, the next lines 2 columns further in)
-    at = lines.index("  --add-exports java.base/jdk.internal.util=")
-    assert lines[at + 1:at + 3] == ["    ALL-UNNAMED", "        present  absent"], lines
-    assert all(len(line) <= 50 for line in lines), lines
+    lines = cassandra_apply_config_changes([Node(tmp_path, "node1", files={"jvm-server.options": edited}).data()],
+                                           width=64)
+    # (a key longer than its column: its values on the next line, in their columns; its line of the file under it)
+    at = lines.index("  --add-exports java.base/jdk.internal.util")
+    assert lines[at + 1].split() == ["ALL-UNNAMED", "absent", "group", "1"], lines
+    assert lines[at + 2] == "    - " + long_option
+    assert all(len(line) <= 64 for line in lines), lines
 
 
-def test_the_table_fits_79_columns_its_long_items_on_rows_of_their_own(tmp_path, monkeypatch):
-    # (owner, rc1, 24 nodes) logback.xml's <fileNamePattern> lines made the table 112 columns wide on a wide terminal;
-    # on a narrower one the Node, Inventory, Nodes went on the next line and "all" on yet another: at the terminal's
-    # width, 79 columns at most; a long item on its own rows (cut between its tags and its text), its Node, Inventory
-    # and Nodes on the row under it, in their columns
+def test_the_table_fits_79_columns_its_long_lines_cut(tmp_path, monkeypatch):
+    # (owner, rc1, 24 nodes) logback.xml's <fileNamePattern> lines made the table 112 columns wide on a wide terminal:
+    # at the terminal's width, 79 columns at most; a line of the file under its variable cut with an ellipsis (whole
+    # in the diff)
     from ansible_collections.community.cassandra.plugins.filter import cassandra_apply_config
     pattern = "      <fileNamePattern>%s/system.log.%%d{yyyy-MM-dd}.%%i.zip</fileNamePattern>\n"
     logback = "<configuration>\n" + pattern + "      <maxFileSize>%s</maxFileSize>\n</configuration>\n"
@@ -744,19 +664,15 @@ def test_the_table_fits_79_columns_its_long_items_on_rows_of_their_own(tmp_path,
                   files={"logback.xml": logback % ("${cassandra.logdir}", "50MB" if i % 2 else "100MB")}).data()
              for i in range(1, 25)]
     monkeypatch.setattr(cassandra_apply_config, "terminal_width", lambda: 200)
-    lines = cassandra_apply_config_diff(nodes, width="terminal", margin=2)
+    lines = cassandra_apply_config_changes(nodes, width="terminal", margin=2)
     assert max(len(line) for line in lines) <= 77, lines  # (the plan's 2 columns in: 79)
-    head = next(i for i, line in enumerate(lines) if line.startswith("Item "))
-    columns = [lines[head].index(word) for word in ("Node", "Inventory", "Nodes")]
-    at = lines.index("  <fileNamePattern>/var/log/cassandra/system.log.%d{yyyy-MM-dd}.%i.zip")
-    assert lines[at + 1] == "    </fileNamePattern>"
-    assert [lines[at + 2].index(word) for word in ("absent", "present", "all")] == columns, lines
-    assert lines[at + 2].split() == ["absent", "present", "all"]
-    short = next(line for line in lines if line.startswith("  <maxFileSize>100MB"))
-    assert short.split()[1:] == ["absent", "present", "G1"]
-    # a narrower terminal: the same, within it
-    monkeypatch.setattr(cassandra_apply_config, "terminal_width", lambda: 70)
-    assert max(len(line) for line in cassandra_apply_config_diff(nodes, width="terminal", margin=2)) <= 68
+    assert next(line for line in lines if line.startswith("  cassandra_log_system_dir ")).split() == [
+        "cassandra_log_system_dir", "log_system_dir_1", "/var/log/cassandra", "all"]
+    assert lines[lines.index("log_system_dir_1") + 1] == "    ${cassandra.logdir}"
+    at = lines.index("  cassandra_log_system_max_file_size")
+    assert lines[at + 1].split() == ["50MB", "100MB", "group", "1"], lines
+    monkeypatch.setattr(cassandra_apply_config, "terminal_width", lambda: 75)  # (a narrower terminal: within it)
+    assert max(len(line) for line in cassandra_apply_config_changes(nodes, width="terminal", margin=2)) <= 73
 
 
 def test_the_recap_says_the_proofs_by_their_own_words():

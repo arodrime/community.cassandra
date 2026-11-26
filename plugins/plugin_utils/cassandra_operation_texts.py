@@ -23,7 +23,7 @@ import shlex
 import textwrap
 
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import (
-    NBSP, WARNING, command, extra_var, in_git_work_tree, nodes, path_from, plural, table, todo, who)
+    NBSP, WARNING, command, extra_var, in_git_work_tree, nodes, path_from, plural, ranges, table, todo)
 
 # --- the prepare of new nodes --------------------------------------------------------------
 
@@ -166,7 +166,7 @@ def prepare_lines(hosts, check=False):
     # steps or between the items of a step (seeds, packages), never inside one or inside its brackets
     said = [(", ".join(_kept(words[step]) for step in PREPARE_STEPS if step in words), name)
             for name, words in texts]
-    rows = [[who(names, counted=False), "would prepare" if check else "prepared", text]
+    rows = [[ranges(names), "would prepare" if check else "prepared", text]
             for text, names in _grouped(said) if text]
     return [line.replace(NBSP, " ") for line in table(rows, width=79)]
 
@@ -186,7 +186,7 @@ def left_system_warning(hosts):
                     for h in hosts or [] if isinstance(h, dict) and h.get("left"))
     lines = []
     for (left, dirs), names in said:
-        where, shown = ", ".join(d.rstrip("/") or "/" for d in left), who(names, counted=False)
+        where, shown = ", ".join(d.rstrip("/") or "/" for d in left), ranges(names)
         inside = [d for d in dirs if any(d.startswith(x.rstrip("/") + "/") for x in left)]
         lines += _wrapped(WARNING + "%s: an old system keyspace in %s, not one of the data directories the config"
                           " uses (%s)" % (shown, where, ", ".join(dirs) or "?"), first="",

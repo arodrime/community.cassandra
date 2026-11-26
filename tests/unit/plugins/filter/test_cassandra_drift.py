@@ -11,9 +11,10 @@ import re
 
 from ansible_collections.community.cassandra.plugins.filter import cassandra_drift
 from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (
-    AREAS, BETWEEN_LINES, ELLIPSIS, FIXES_SHOWN, SCREEN_WIDTH, _cost_of, _grep_paths, cassandra_drift_screen,
+    AREAS, BETWEEN_SHOWN, ELLIPSIS, FIXES_SHOWN, SCREEN_WIDTH, _cost_of, _grep_paths, cassandra_drift_screen,
     cassandra_drift_sections, cassandra_drift_sync, cassandra_drift_values, cassandra_drift_verdict)
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
 from ansible_collections.community.cassandra.tests.unit.helpers import golden_lines
 
 SECRET = "zorglub-s3cr3t"
@@ -36,6 +37,16 @@ def row(lines, setting):
     start = next(i for i, line in enumerate(lines) if line.startswith("  %s " % setting))
     end = next((i for i in range(start + 1, len(lines)) if not lines[i].startswith("      ")), len(lines))
     return lines[start:end]
+
+
+def cells(lines, setting):
+    """The cells of a setting's row in BETWEEN NODES' table (its name, then its values)."""
+    return re.split(r"\s{2,}", next(line for line in lines if line.startswith("  %s " % setting)).strip())
+
+
+def cost(lines, setting):
+    """The lines of what changing a setting costs, under BETWEEN NODES' table in the report."""
+    return row(lines[max(i for i, line in enumerate(lines) if line.startswith("  %s " % setting)):], setting)
 
 
 def every(**values):
@@ -97,9 +108,9 @@ def test_every_cost_line_ends_with_its_check_the_same_words_in_both_sections():
               "db3": {"cassandra_service_limit_nofile": 524288, "cassandra_linux_timesync": "chrony"}}
     result = sections(values)
     stock = row(result["stock"], "cassandra_service_limit_nofile")
-    between = row(result["between"], "cassandra_service_limit_nofile")
+    between = cost(result["between"], "cassandra_service_limit_nofile")
     assert stock[2].startswith("      3 nodes change, apply_config: ") and "; check: ansible-playbook" in stock[2]
-    assert between[-1].startswith("      1 node changes, apply_config: ") and "; check: ansible-playbook" in between[-1]
+    assert "   1 node changes, apply_config: " in between[-1] and "; check: ansible-playbook" in between[-1]
     assert stock[2].split(", apply_config: ")[1].split(";")[0] == between[-1].split(", apply_config: ")[1].split(";")[0]
     assert "restart unknown" not in text(result)
     # (a restart for the time sync: its reason)
@@ -151,9 +162,9 @@ def test_no_file_is_ever_named():
     result = sections(values)
     lines = row(result["stock"], "cassandra_concurrent_reads")
     assert lines[0] == "  cassandra_concurrent_reads   64 on db1, db2 (2 nodes); 128 on db3 (1 node)"
-    between = row(result["between"], "cassandra_concurrent_reads")
-    assert between[0] == "  cassandra_concurrent_reads   64 on db1, db2 (2 nodes); 128 on db3 (1 node)"
-    assert "--limit db3 --check --diff" in between[1]
+    assert cells(result["between"], "cassandra_concurrent_reads") == ["cassandra_concurrent_reads", "64", "128"]
+    assert "  group 1 (2)   dc1/rack1   db1  db2" in result["between"]
+    assert "--limit db3 --check --diff" in cost(result["between"], "cassandra_concurrent_reads")[0]
     every_line = "\n".join(result["stock"] + result["between"] + result["fixes"] + result["look"])
     # (a fix of WORTH A LOOK names a variable to remove, "remove cassandra_x", never a file: "remove x from <file>")
     assert not re.search(r"group_vars|host_vars|set in |remove \S+ from |read by other clusters", every_line)
@@ -165,19 +176,27 @@ def test_between_nodes_says_values_and_nodes_never_an_edit():
               "db2": {"cassandra_server_keystore_password": "zorglubB", "cassandra_concurrent_reads": 64},
               "db3": {"cassandra_server_keystore_password": "zorglubB"}}
     between = sections(values)["between"]
-    reads = row(between, "cassandra_concurrent_reads")
-    assert reads[0] == "  cassandra_concurrent_reads   64 on db1, db2 (2 nodes); 32 (default) on db3 (1 node)"
-    assert reads[1].startswith("      1 node changes, then restart; check: ") and len(reads) == 2
-    secret = row(between, "cassandra_server_keystore_password")
-    assert secret[0] == u"  cassandra_server_keystore_password   **** (value 2) on db2, db3 (2 nodes); **** on db1 (1 node)"
+    # (each setting splits the nodes its own way: a row per value, its group)
+    at = between.index("  cassandra_concurrent_reads          64              group 1")
+    assert between[at + 1:at + 3] == ["                                      32 (default)    group 2",
+                                      "    concurrent_reads: \u2026"]
+    assert cost(between, "cassandra_concurrent_reads")[0].endswith("   1 node changes, then restart; check: "
+                                                                   "ansible-playbook -i inventories/prod.yml"
+                                                                   " community.cassandra.apply_config --limit db3"
+                                                                   " --check --diff")
+    assert cells(between, "cassandra_server_keystore_password") == [
+        "cassandra_server_keystore_password", "**** (value 2)", "group 3"]
+    assert "  group 3 (2)   dc1/rack1   db2  db3" in between
     assert u"\u2192" not in "\n".join(between) and "zorglub" not in "\n".join(between)
 
 
 def test_a_node_on_the_default_differs_from_the_others():
     values = {"db1": {"cassandra_data_dir": "/data/x"}, "db2": {}, "db3": {}}
     result = sections(values)
-    assert row(result["between"], "cassandra_data_dir")[0] == \
-        "  cassandra_data_dir   /var/lib/cassandra/data (default) on db2, db3 (2 nodes); /data/x on db1 (1 node)"
+    # (a long value by its name, whole under the table)
+    assert cells(result["between"], "cassandra_data_dir") == ["cassandra_data_dir", "data_dir_1 (default)", "/data/x"]
+    at = result["between"].index("  data_dir_1")
+    assert result["between"][at + 1] == "      /var/lib/cassandra/data"
     # where the data is: moved by hand, not a config change
     assert "a data move" in " ".join(row(result["stock"], "cassandra_data_dir"))
 
@@ -404,10 +423,10 @@ def owner_screen(monkeypatch, sync=None, details=False, stops=None):
 
 def test_the_screen_of_a_large_cluster_in_sync(monkeypatch):
     # e2e (a 24-node cluster): ~750 lines, the verdict at the very end; now the verdict first, what deserves a look,
-    # each section summed up, every line within 79 columns
+    # each section summed up, every line within 79 columns (70 lines: the change format's air and node groups)
     lines = owner_screen(monkeypatch)
     assert lines == golden_lines(os.path.join(FIXTURES, "drift_screen_in_sync.txt"), lines)
-    assert len(lines) <= 50 and max(len(line) for line in lines if not COMMAND_LINE.search(line)) <= SCREEN_WIDTH
+    assert len(lines) <= 70 and max(len(line) for line in lines if not COMMAND_LINE.search(line)) <= SCREEN_WIDTH
     assert lines[0] == "DRIFT  uat  24 nodes  in sync"
 
 
@@ -457,9 +476,9 @@ def test_every_block_of_the_import_has_an_area():
                for t in other), other
 
 
-def test_between_nodes_on_the_screen_a_line_each_beyond_a_few_groups():
-    # 2 values on alternate nodes, 4 values on 4 groups: no table, each setting then its values; 12 settings: the
-    # ones that fit in BETWEEN_LINES
+def test_between_nodes_on_the_screen_a_row_per_value_beyond_a_few_groups():
+    # 2 values on alternate nodes, 4 values on 4 groups: no group columns, a row per value of each setting; 12
+    # settings: BETWEEN_SHOWN of them
     nodes = [{"name": "db%d" % i, "groups": ["prod"], "dc": "dc1", "rack": "r1"} for i in range(1, 9)]
     values = dict(("db%d" % i, dict(("cassandra_concurrent_%s" % k, 40 + i % 4) for k in (
         "reads", "writes", "counter_writes", "compactors", "materialized_view_writes"))) for i in range(1, 9))
@@ -472,27 +491,32 @@ def test_between_nodes_on_the_screen_a_line_each_beyond_a_few_groups():
                                   cassandra_tombstone_failure_threshold=200000 + i % 2)
     screen = cassandra_drift_sections(values, nodes, "prod", width="terminal", **CMD)["screen"]["between"]
     assert screen[0] == "BETWEEN NODES  12 settings differ"
-    assert screen[1:4] == ["  cassandra_column_index_size",  # (no table: each setting, then its values)
-                           "    8  on db2, db4, db6, db8 (4 nodes)", "    9  on db1, db3, db5, db7 (4 nodes)"]
-    assert "    2 (default)  on db2, db4, db6, db8 (4 nodes)" in screen
-    # (BETWEEN_LINES at most: the settings that do not fit counted)
-    assert screen[-1] == "  6 more: see BETWEEN NODES in the report"
-    assert len(screen) <= BETWEEN_LINES + 2 and all(len(line) <= SCREEN_WIDTH for line in screen)
+    at = screen.index("  variable / line in the file         value             nodes")
+    assert [line.split() for line in screen[at + 2:at + 5]] == [
+        ["cassandra_column_index_size", "8", "group", "1"], ["9", "group", "2"], ["column_index_size:", u"\u2026"]]
+    # (each set of nodes once: the 2 sets of alternate nodes, then the 3 sets of 2 of the values shown)
+    assert "  group 1 (4)   dc1/r1   db2  db4  db6  db8" in screen and "  group 5 (2)   dc1/r1   db2  db6" in screen
+    assert not any(line.startswith("  group 6 ") for line in screen)
+    assert screen[-1] == "  %d more: see BETWEEN NODES in the report" % (12 - BETWEEN_SHOWN)
+    assert all(len(line) <= SCREEN_WIDTH for line in screen)
     four = dict((n, {"cassandra_concurrent_reads": v["cassandra_concurrent_reads"]}) for n, v in values.items())
     screen = cassandra_drift_sections(four, nodes, "prod", width="terminal", **CMD)["screen"]["between"]
-    assert screen[1:6] == ["  cassandra_concurrent_reads", "    40  on db4, db8 (2 nodes)", "    41  on db1, db5 (2 nodes)",
-                           "    42  on db2, db6 (2 nodes)", "    1 more: see the report"]
+    assert [line.split() for line in screen[4:9]] == [
+        ["cassandra_concurrent_reads", "40", "group", "1"], ["41", "group", "2"], ["42", "group", "3"],
+        ["(1", "more:", "report)"], ["concurrent_reads:", u"\u2026"]]
 
 
-def test_between_nodes_with_one_node_in_each_group_lists_each_setting():
-    # rig (3 nodes, each its own value): no "group 1..3" columns; each setting, then each value and its node
+def test_between_nodes_with_one_node_in_each_group_a_row_per_value():
+    # rig (3 nodes, each its own value): no group columns of one node each; a row per value, its group
     nodes = [{"name": "db%d" % i, "groups": ["prod"], "dc": "dc1", "rack": "r1"} for i in range(1, 4)]
     values = dict(("db%d" % i, {"cassandra_concurrent_reads": 30 + i, "cassandra_concurrent_writes": 40 + i})
                   for i in range(1, 4))
     screen = cassandra_drift_sections(values, nodes, "prod", width="terminal", **CMD)["screen"]["between"]
-    assert not any("group" in line for line in screen), screen
-    assert screen[1] == "  cassandra_concurrent_reads" and sorted(screen[2:5]) == [
-        "    31  on db1 (1 node)", "    32 (default)  on db2 (1 node)", "    33  on db3 (1 node)"]
+    assert screen[2] == "  variable / line in the file  value         nodes"
+    assert [line.split() for line in screen[4:8]] == [
+        ["cassandra_concurrent_reads", "31", "group", "1"], ["32", "(default)", "group", "2"], ["33", "group", "3"],
+        ["concurrent_reads:", u"\u2026"]]
+    assert "  group 3 (1)   dc1/r1   db3" in screen
 
 
 def test_the_details_on_the_screen_cut_long_values(monkeypatch):
@@ -511,7 +535,11 @@ def test_the_report_keeps_every_value_whole():
     values = owner_like()
     report = cassandra_drift_sections(values, SCREEN_NODES, "uat", **CMD)
     text = "\n".join(report["stock"] + report["between"])
-    assert ELLIPSIS not in text and '"-XX:+ZorglubOption8"]' in text
+    # (a value whole; the line of the file a variable writes says where its value goes: an ellipsis)
+    keys = ("cassandra_log_pattern", "cassandra_log_jmx_configurator", "cassandra_concurrent_compactors")
+    shapes = set(changes.line_of(key)[1] for key in keys)
+    assert ELLIPSIS not in "\n".join(line for line in text.split("\n") if line.strip() not in shapes), text
+    assert '"-XX:+ZorglubOption8"]' in text
     assert "host_vars" not in text and "group_vars" not in text
     assert report["look"][0].startswith(u"WORTH A LOOK — ")
     assert any(line.startswith("  medusa.ini is set to mode 0644 in the inventory for all")
@@ -564,9 +592,10 @@ def test_a_long_name_leaves_its_value_less_room_on_the_screen(monkeypatch):
     values = {"db1": {"cassandra_service_environment": {name: "0123456789abcdef" * 3}},
               "db2": {"cassandra_service_environment": {name: "fedcba9876543210" * 3}}}
     result = cassandra_drift_sections(values, NODES[:2], "prod", width="terminal", **CMD)
-    lines = result["stock"] + result["between"]
-    at = lines.index("  cassandra_service_environment.%s" % name)  # (its values under it)
-    assert lines[at + 1].startswith("      0123456789abcdef0123456789abcdef0123456" + ELLIPSIS + " on db1 (1 node)"), lines
+    lines = result["stock"] + result["between"] + result["screen"]["between"]
+    at = lines.index("  cassandra_service_environment.%s" % name)  # (its values on the next line, by their names)
+    assert lines[at + 1].split() == ["environment_1", "group", "1"]
+    assert lines[lines.index("  environment_1") + 1] == "      " + "0123456789abcdef" * 3
     assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), lines
 
 
@@ -633,8 +662,9 @@ def test_a_boolean_is_said_as_yaml_writes_it():
     # (audit rc3 C: "True" in BETWEEN NODES, "true" on the screen's table)
     values = {"db1": {"cassandra_log_jmx_configurator": True}, "db2": {"cassandra_log_jmx_configurator": True},
               "db3": {}}
-    between = row(sections(values)["between"], "cassandra_log_jmx_configurator")
-    assert between[0].startswith("  cassandra_log_jmx_configurator   true on db1, db2 (2 nodes)"), between
+    between = sections(values)["between"]
+    assert cells(between, "cassandra_log_jmx_configurator") == ["cassandra_log_jmx_configurator", "true",
+                                                                "false (default)"], between
 
 
 def test_a_version_split_with_the_default_compares_its_real_value(monkeypatch):
@@ -651,10 +681,10 @@ def test_a_version_split_with_the_default_compares_its_real_value(monkeypatch):
         if older:  # (the default, newer, first; the node on the older one changes, up)
             assert lines[at + 1].startswith("    newest: ") and lines[at + 1].endswith("(default) on db02, db03")
             assert lines[at + 2] == "    %s on db01" % older
-            assert " 1 node changes" in " ".join(row(result["between"], key))  # (db01, up)
+            assert " 1 node changes" in " ".join(cost(result["between"], key))  # (db01, up)
         else:
             assert lines[at + 1:at + 3] == ["    newest: 0.99.0 on db01", "    0.30.1 (default) on db02, db03"]
-            assert " 2 nodes change" in " ".join(row(result["between"], key))  # (db02, db03, up)
+            assert " 2 nodes change" in " ".join(cost(result["between"], key))  # (db02, db03, up)
         assert lines[at + 3] == "    take care: a node never goes down a version"
 
 
@@ -712,8 +742,9 @@ def test_a_setting_differs_only_where_the_nodes_get_different_values(monkeypatch
     # a value some of its nodes have as their own default, the others set by hand to it
     mixed = effective({"a": {"cassandra_version": "41x", "cassandra_java_version": "17"}, "b": {},
                        "c": {"cassandra_java_version": "11"}})
-    said = " ".join(line.strip() for line in row(mixed["between"], "cassandra_java_version"))
-    assert said.startswith("cassandra_java_version   17 (default on 1 of them) on a, b (2 nodes); 11 on c (1 node)")
+    at = mixed["between"].index("  cassandra_java_version       17 (default on 1 of them)  group 1")
+    assert mixed["between"][at + 1].split() == ["11", "group", "2"]
+    assert "  group 1 (2)   dc1/rack1   a  b" in mixed["between"]
 
 
 def test_the_default_release_is_each_node_s_running_one(monkeypatch):
@@ -725,10 +756,10 @@ def test_the_default_release_is_each_node_s_running_one(monkeypatch):
     at = lines.index("  cassandra_package_version")
     # (audit rc3 r4 B1: which one is the newest is not known while a node keeps its running release: never said)
     assert lines[at + 1:at + 4] == ["    4.1.10 on b", "    4.1.5-1 on a", "    (each node's running release) on c"]
-    assert " 1 node changes" in " ".join(row(result["between"], "cassandra_package_version"))  # (a, up; c not)
+    assert " 1 node changes" in " ".join(cost(result["between"], "cassandra_package_version"))  # (a, up; c not)
     # one release pinned, the others on their running one: no node changes, no check claimed
     result = effective({"a": {"cassandra_package_version": ""}, "b": {"cassandra_package_version": "5.0.9"}, "c": {}})
-    assert row(result["between"], "cassandra_package_version")[-1] == "      no node changes"
+    assert cost(result["between"], "cassandra_package_version")[0].endswith("   no node changes")
     lines = result["fixes"]
     at = lines.index("  cassandra_package_version")
     assert lines[at + 1:at + 3] == ["    5.0.9 on b", "    (each node's running release) on a, c"]
@@ -783,7 +814,7 @@ def test_a_boolean_as_the_bool_filter_reads_it(monkeypatch):
                      "c": {"cassandra_log_audit_file": True}})
     assert not any("cassandra_log_audit_file" in line for line in one["between"])
     two = effective({"a": {"cassandra_log_console": "y"}, "b": {"cassandra_log_console": True}})
-    said = " ".join(line.strip() for line in row(two["between"], "cassandra_log_console"))
-    assert "y on a" in said and "true on b" in said
+    at = two["between"].index("  cassandra_log_console        true   group 1")
+    assert two["between"][at + 1].split() == ["y", "group", "2"]
     empty = effective({"a": {"cassandra_log_dir": None}, "b": {}})
     assert row(empty["stock"], "cassandra_log_dir")[0] == "  cassandra_log_dir   (empty) on a (1 node)"

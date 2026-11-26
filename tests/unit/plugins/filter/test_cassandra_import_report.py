@@ -187,9 +187,10 @@ def test_a_setting_said_in_plain_words_the_first_time():
 def test_values_that_differ_between_nodes_to_review():
     lines = report([node(1), node(2), node(3), node(4, "16G"), node(5, "16G")])
     review = section(lines, "DIFFERENT ON SOME NODES")
-    assert review == [  # (a table: every value with its nodes; then how to give them one, step by step)
-        "    cassandra_max_heap_size: 8G    node1, node2, node3 (3 nodes)   (the memory Java gives Cassandra)",
-        "                             16G   node4, node5 (2 nodes)",
+    # (the change format: now | inventory | where | nodes; then how to give them one, step by step)
+    assert differs(review) == [("cassandra_max_heap_size", "8G", "8G", "my_cluster", "node1, node2, node3"),
+                               ("cassandra_max_heap_size", "16G", "16G", "host_vars", "node4, node5")]
+    assert review[review.index("    cassandra_max_heap_size (the memory Java gives Cassandra)") + 1:] == [
         "      set in group_vars/my_cluster/main.yml, host_vars/<node>/main.yml.",
         "      to give every node 8G: already in group_vars/my_cluster/main.yml: remove cassandra_max_heap_size from"
         " host_vars of 2 nodes (node4, node5)",
@@ -211,11 +212,12 @@ def test_where_each_value_is_kept_and_the_dcs_name_the_nodes():
              dict(node(4, "16G"), dc="dc2"), dict(node(5, "4G"), dc="dc3"), dict(node(6, "4G"), dc="dc3"),
              dict(node(7, "4G"), dc="dc3")]
     review = section(report(nodes), "DIFFERENT ON SOME NODES")
-    assert review[:4] == [
-        "    cassandra_max_heap_size: 4G    dc3 (3 nodes)   (the memory Java gives Cassandra)",
-        "                             16G   dc2 (2 nodes)",
-        "                             8G    dc1 (2 nodes)",
-        "      set in group_vars/my_cluster/main.yml, host_vars/<node>/main.yml."]  # (no setting per DC or rack)
+    assert differs(review) == [("cassandra_max_heap_size", "4G", "4G", "my_cluster", "node5, node6, node7"),
+                               ("cassandra_max_heap_size", "16G", "16G", "host_vars", "node3, node4"),
+                               ("cassandra_max_heap_size", "8G", "8G", "host_vars", "node1, node2")]
+    # (the groups by their DCs; no setting per DC or rack)
+    assert "    group 1 (3)   dc3/r1   node5  node6  node7" in review
+    assert "      set in group_vars/my_cluster/main.yml, host_vars/<node>/main.yml." in review
 
 
 def test_things_to_do_and_hand_edits():
@@ -425,15 +427,14 @@ def test_a_dict_value_one_row_per_sub_key():
     lines = report(nodes)
     text = "\n".join(lines)
     assert "pw0" not in text and "pw3" not in text
-    assert ("    cassandra_extra_settings.streaming_connections_per_host: 2   node1, node2, node3 (3 nodes)"
-            "   (cassandra.yaml settings without a variable of their own)") in lines
-    at = lines.index("    cassandra_extra_settings.sstable.selected_format: bti         all - node5 (4 nodes)")
-    assert lines[at + 1] == "                                                      (not set)   node5 (1 node)"
-    at = lines.index("    cassandra_extra_settings.server_encryption_options.keystore_password:")
-    assert lines[at + 1:at + 3] == ["      (in secrets.yml)            node1 (1 node)",  # (a long name: its values under it)
-                                    "      (in secrets.yml, value 2)   node2 (1 node)"]
-    assert lines[at + 5] == "      (in secrets.yml, value 5)   node5 (1 node)"  # (every value: none folded)
-    assert "{" not in "\n".join(line for line in lines if line.startswith("    cassandra_extra_settings"))
+    rows = differs(section(lines, "DIFFERENT ON SOME NODES"))
+    assert ("cassandra_extra_settings.streaming_connections_per_host", "2", "2", "2 places",
+            "node1, node2, node3") in rows  # (the places: the report's "set in")
+    assert [r[1] for r in rows if r[0] == "cassandra_extra_settings.sstable.selected_format"] == ["bti", "(not set)"]
+    secret = [r for r in rows if r[0] == "cassandra_extra_settings.server_encryption_options.keystore_password"]
+    # (every value: none folded; a secret never shown)
+    assert [r[1] for r in secret] == ["(in secrets.yml)"] + ["(in secrets.yml, value %d)" % i for i in range(2, 6)]
+    assert "{" not in "\n".join(r[1] for r in rows if r[0].startswith("cassandra_extra_settings"))
 
 
 def test_a_secret_named_sub_key_is_hidden_whatever_its_parents():
@@ -1519,6 +1520,41 @@ def test_what_to_do_next_never_says_nothing_stops_you_on_a_failed_self_check():
 SYNC = "  in sync with Ansible: "
 
 
+def differs(lines):
+    """DIFFERENT ON SOME NODES' table (the change format): [(setting, now, inventory, where, its nodes)], a long value
+    whole (by its name below the table), the nodes by name."""
+    at = next(i for i, line in enumerate(lines) if line.strip().startswith("variable / line in the file"))
+    head = lines[at]
+    now = head.index(" now ") + 1
+    end = next(i for i in range(at + 2, len(lines)) if not lines[i].strip())
+    groups, named, label, rest = {}, {}, None, lines[end:]
+    for i, line in enumerate(rest):
+        group = re.match(r"^\s+group (\d+) +\(\d+\)\s+(.*)$", line)
+        if group:
+            label = "group " + group.group(1)
+        elif label and line.startswith(" " * 20) and line.strip():
+            group = re.match(r"^()(.*)$", line)
+        else:
+            label = label if group else None
+        if group and label:
+            groups.setdefault(label, []).extend(w for w in group.group(2).split() if "/" not in w)
+        name = re.match(r"^    (\w+_\d+)$", line)
+        if name and i + 1 < len(rest):
+            named[name.group(1)] = rest[i + 1].strip()
+    rows, setting = [], ""
+    for line in lines[at + 2:end]:
+        if line.startswith("      ") and line[:now].strip():
+            continue  # (a line of the file under its variable)
+        if re.match(r"^    \S+$", line):
+            setting = line.strip()  # (a long name: its values on the next line)
+            continue
+        setting = line[:now].strip() or setting
+        cells = re.split(r"\s{2,}", line[now:].strip())
+        values = [named.get(c, c) for c in cells[:3]]
+        rows.append(tuple([setting] + values + [", ".join(groups.get(cells[3], [cells[3]]))]))
+    return rows
+
+
 def sync(lines):
     """The head's in sync paragraph: its line, the rows under it (79 columns at most each, never a wrapped row:
     each row indented as deep as its kind)."""
@@ -1568,9 +1604,11 @@ def test_in_sync_yes_lists_the_next_apply_config_s_writes_a_row_each():
     # the diffs in the details, once per group of nodes with the same one
     details = report([node(i) for i in range(1, 4)], self_check=checks, details=True)
     at = details.index("REWRITES OF THE NEXT APPLY_CONFIG  (their diffs)")
-    assert details[at + 1:at + 6] == ["  cassandra-env.sh on node1, node2:", "    --- cassandra-env.sh",
-                                      "    +++ cassandra-env.sh", "    -a", "    +b"]
-    assert "  jvm-server.options on node1..node3:" in details
+    # (the change format: the groups once, each file's diff per group of nodes with the same one)
+    assert details[at + 1:at + 10] == ["", "group 1 (2)   dc1/r1   node1  node2", "", "same diff on group 1 (2)",
+                                       "--- cassandra-env.sh (now)", "+++ cassandra-env.sh (inventory)",
+                                       "--- cassandra-env.sh", "+++ cassandra-env.sh", "-a"]
+    assert details[details.index("--- jvm-server.options (now)") - 1] == "same diff on all (3)"
     # the OS rewrites alone: not "other"
     checks = {"node%d" % i: {"differences": [], "notes": [os_note]} for i in range(1, 4)}
     assert sync(report([node(i) for i in range(1, 4)], self_check=checks, screen=True))[1:] == [
@@ -1643,10 +1681,10 @@ def test_a_dict_one_node_sets_shows_only_the_sub_keys_that_differ_from_the_defau
         return dict(node(i), vars=dict(node(i)["vars"], **more))
     nodes = [with_vars(1, cassandra_linux_sysctl=sysctl), with_vars(2), with_vars(3, cassandra_linux_limits=limits),
              with_vars(4)]
-    review = " ".join(section(report(nodes), "DIFFERENT ON SOME NODES"))
-    shown = sorted(set(re.findall(r"(cassandra_linux_\w+\.[\w.]+):", review)))
-    assert shown == ["cassandra_linux_limits.nofile", "cassandra_linux_sysctl.vm.swappiness"]
-    assert re.search(r"cassandra_linux_sysctl\.vm\.swappiness: +\(collection's default\) .*\(not set\) +node1", review)
+    rows = differs(section(report(nodes), "DIFFERENT ON SOME NODES"))
+    assert sorted(set(r[0] for r in rows if "." in r[0])) == [
+        "cassandra_linux_limits.nofile", "cassandra_linux_sysctl.vm.swappiness"]
+    assert [(r[1], r[4]) for r in rows if r[0] == "cassandra_linux_sysctl.vm.swappiness"][-1] == ("(not set)", "node1")
 
 
 def test_an_empty_dict_one_node_sets_is_one_row_not_the_defaults_sub_keys():
@@ -1656,28 +1694,18 @@ def test_an_empty_dict_one_node_sets_is_one_row_not_the_defaults_sub_keys():
         return dict(node(i), vars=dict(node(i)["vars"], **more))
     for key in ("cassandra_linux_limits", "cassandra_linux_sysctl"):
         nodes = [with_vars(1, **{key: {}}), with_vars(2), with_vars(3)]
-        review = " ".join(section(report(nodes), "DIFFERENT ON SOME NODES"))
-        assert re.search(r"%s: " % key, review), review
-        assert not re.findall(r"%s\.[\w.]+:" % key, review), review
+        rows = differs(section(report(nodes), "DIFFERENT ON SOME NODES"))
+        assert [r[0] for r in rows if r[0].startswith(key)] == [key, key], rows  # (no row per sub-key)
     # a node's own dict next to it: its sub-keys compared with the default's, the empty one on its own row only
     from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
     limits = dict(role_file("cassandra_linux")["cassandra_linux_limits"], nofile=65536)
     nodes = [with_vars(1, cassandra_linux_limits={}), with_vars(2, cassandra_linux_limits=limits), with_vars(3)]
     lines = section(report(nodes), "DIFFERENT ON SOME NODES")
-    review = " ".join(lines)
-    assert sorted(set(re.findall(r"(cassandra_linux_limits\.[\w.]+):", review))) == ["cassandra_linux_limits.nofile"]
+    assert sorted(set(r[0] for r in differs(lines) if "." in r[0])) == ["cassandra_linux_limits.nofile"]
 
     def rows(lines, name):
-        """A setting's rows: (value, nodes), up to its "set in" line."""
-        at = next(i for i, line in enumerate(lines) if line.strip().startswith(name + ":"))
-        found = []
-        for line in lines[at:]:
-            if line.strip().startswith("set in"):
-                return found
-            text = line.strip()[len(name) + 1:] if line.strip().startswith(name + ":") else line.strip()
-            value, members = re.split(r"\s{3,}", text.strip())[:2]
-            found.append((value, members.split(" (")[0]))
-        return found
+        """A setting's rows: (value, nodes)."""
+        return [(r[1], r[4]) for r in differs(lines) if r[0] == name]
     # node2 sets the dict (by sub-key): not "(not set)"; node1's {} on that row only, its sub-keys' rows without it
     assert rows(lines, "cassandra_linux_limits") == [("(collection's default)", "node3"),
                                                      ("(its own keys, below)", "node2"), ("{}", "node1")]
@@ -1693,9 +1721,8 @@ def test_an_empty_dict_one_node_sets_is_one_row_not_the_defaults_sub_keys():
     nodes = [with_vars(1, cassandra_linux_limits={}), with_vars(2, cassandra_linux_limits=limits),
              with_vars(3, cassandra_linux_limits=dict(role_file("cassandra_linux")["cassandra_linux_limits"]))]
     lines = section(report(nodes), "DIFFERENT ON SOME NODES")
-    assert rows(lines, "cassandra_linux_limits") == [("(its own keys, below)", "all - node1"), ("{}", "node1")]
-    assert sorted(set(re.findall(r"(cassandra_linux_limits\.[\w.]+):", " ".join(lines)))) == [
-        "cassandra_linux_limits.nofile"]
+    assert rows(lines, "cassandra_linux_limits") == [("(its own keys, below)", "node2, node3"), ("{}", "node1")]
+    assert sorted(set(r[0] for r in differs(lines) if "." in r[0])) == ["cassandra_linux_limits.nofile"]
     assert rows(lines, "cassandra_linux_limits.nofile") == [("1048576", "node3"), ("65536", "node2")]
     said = " ".join(" ".join(line.split()) for line in lines)
     assert "nofile: 1048576 in cassandra_linux_limits in host_vars/node2/ then 1 node changes" in said, said
@@ -1709,9 +1736,8 @@ def test_a_value_that_differs_by_case_only_differs():
 
     def with_vars(i, **more):
         return dict(node(i), vars=dict(node(i)["vars"], **more))
-    review = " ".join(section(report([with_vars(1, cassandra_linux_limits=limits), with_vars(2)]),
-                              "DIFFERENT ON SOME NODES"))
-    assert sorted(set(re.findall(r"(cassandra_linux_limits\.[\w.]+):", review))) == ["cassandra_linux_limits.memlock"]
+    rows = differs(section(report([with_vars(1, cassandra_linux_limits=limits), with_vars(2)]), "DIFFERENT ON SOME NODES"))
+    assert sorted(set(r[0] for r in rows if "." in r[0])) == ["cassandra_linux_limits.memlock"]
 
 
 def test_the_head_says_what_is_written_never_a_restart():

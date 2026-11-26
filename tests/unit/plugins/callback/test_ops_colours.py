@@ -208,3 +208,30 @@ def test_an_indented_warning_is_a_warning():
         assert colour("  WARNING  x", above=above) == C.COLOR_WARN
     assert colour("    WARNING  lvchange failed", above="cyan", warning="bright yellow") == "bright yellow"
     assert colour("  not a WARNING", above=C.COLOR_ERROR) == C.COLOR_ERROR  # only at the start of the line
+
+
+def test_the_change_format_now_red_inventory_green_diff_lines_by_their_mark():
+    # (owner, 2026-11-26) Ansible's COLOR_DIFF_REMOVE for now and -, COLOR_DIFF_ADD for inventory and +, on the
+    # table's values and the file diffs alike; the rest of the screen by its own rules
+    from ansible_collections.community.cassandra.plugins.callback.ops import Changes
+    head = "  variable / line in the file     now            inventory      nodes"
+    lines = [head, "   ", "  logback.xml",
+             "    cassandra_log_pattern         log_pattern_1  log_pattern_2  group 1",
+             "      - <pattern>%d</pattern>", "      + <pattern>%msg</pattern>", "   ",
+             "  group 1 (2)   n1  n2", "  same diff on group 1 (2)", "  --- logback.xml (now)",
+             "  +++ logback.xml (inventory)", "  @@ -1 +1 @@", "   <configuration>", "  -  <jmxConfigurator />",
+             "   ", "  +  <x/>", "  (3 more lines)", "  full diff: r/x.diff"]
+    changes = Changes()
+    parts = [changes.parts(line) for line in lines]
+    assert parts[0] == [(head, None)] and parts[1] is None and "".join(t for t, name in parts[2]) == lines[2]
+    row = parts[3]
+    assert [text.strip() for text, name in row] == ["cassandra_log_pattern", "log_pattern_1", "log_pattern_2",
+                                                    "group 1"]
+    assert [name for text, name in row] == [None, "COLOR_DIFF_REMOVE", "COLOR_DIFF_ADD", None]
+    assert parts[4] == [(lines[4], "COLOR_DIFF_REMOVE")] and parts[5] == [(lines[5], "COLOR_DIFF_ADD")]
+    assert parts[6] is None and parts[7] is None and parts[8] is None  # (past the table: its blank line after rows)
+    assert [p[0][1] for p in parts[9:16]] == ["COLOR_DIFF_REMOVE", "COLOR_DIFF_ADD", "COLOR_DIFF_LINES", None,
+                                              "COLOR_DIFF_REMOVE", None, "COLOR_DIFF_ADD"]
+    assert parts[16] is None and parts[17] is None  # (past the diff)
+    # drift's table (group 1 | group 2): no direction, no colour
+    assert Changes().parts("  variable / line in the file  group 1  group 2") is None

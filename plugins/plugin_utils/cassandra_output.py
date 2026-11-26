@@ -8,9 +8,9 @@ docs/docsite/rst/guide_output.rst.
 
 - sizes, rates, durations, clocks: size, amount, sizes, parse_size, rate, duration, clock,
   count, plural;
-- node lists: nodes (node1..node5, node7), full_list; by groups on a large
-  cluster: node_groups, who, group_lines; texts each once, ignoring case:
-  unique_ignoring_case;
+- node lists: nodes (node1..node5, node7), ranges, full_list (by groups, in columns:
+  plugin_utils/cassandra_changes.py, the change format of every screen); texts
+  each once, ignoring case: unique_ignoring_case;
 - a value as the output shows it: shown, secrets as **** (the rule and the
   masking of a text: plugin_utils/cassandra_secrets.py);
 - a setting and its value per node: setting_lines, settings_lines (several,
@@ -18,7 +18,7 @@ docs/docsite/rst/guide_output.rst.
   lines fit in a terminal's width: fit; laid out at the width where they are
   printed: flow, command_flow, laid_out (the help text);
 - before a change: plan; during it: phase, progress_line, peer_lines; at the
-  end: recap, perm_lines, diff_lines, changed_lines;
+  end: recap (what changes: plugin_utils/cassandra_changes.py);
 - what is left to do: command, extra_var, todo, inventory_steps,
   in_git_work_tree.
 
@@ -36,7 +36,7 @@ import shlex
 import textwrap
 import time
 
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK, hidden, mask_lines
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK, hidden
 
 ARROW = u"←"  # the marker of a line that needs a look: "<- down", "<- differs"
 # A blank line between two paragraphs of one block: a single space (the
@@ -224,6 +224,11 @@ def nodes(names, keep_order=False, full=False, all_nodes=None):
     names = names if keep_order else sorted(set(names), key=_natural)
     text = _ranges(names)
     return ("%d nodes: %s" % (len(names), text)) if len(names) > 5 else text
+
+
+def ranges(names):
+    """Node names sorted, 3 or more consecutive numbered ones as a range (node1..node5, node7), never counted."""
+    return _ranges(sorted(set(str(n) for n in names or []), key=_natural))
 
 
 def _ranges(names):
@@ -661,91 +666,6 @@ def by_nodes(pairs, full=False, every="all"):
         out.append(every if len(names) == len(pairs) and len(pairs) > 1 else nodes(names, full=full))
         out += ["  " + line for line in lines]
     return out
-
-
-# --- node groups ---------------------------------------------------------------------------
-
-# From this many nodes on, a screen names the node lists of its rows by groups:
-# "G1 + db074", "all except db111"; a group has GROUP_LEAST nodes at least
-GROUPS_FROM = 12
-GROUP_LEAST = 3
-
-
-def node_groups(sets, all_nodes, least=GROUPS_FROM):
-    """The node groups of a screen of rows (a value and its nodes): the nodes
-    that are in the same lists (sets: the node list of each row) make a group,
-    so that each list is some groups and a few nodes (a list of one node is
-    its name, e.g. a value per node: not a split). [(label, [nodes])], G1
-    the largest; a group of GROUP_LEAST nodes at least, never every node; []
-    under least nodes (their names are short enough)."""
-    order = []
-    for name in all_nodes or []:
-        if str(name) not in order:
-            order.append(str(name))
-    if len(order) < least:
-        return []
-    every = set(order)
-    seen, kinds = set(), []
-    for names in sets or []:
-        kind = frozenset(str(n) for n in names) & every
-        if len(kind) > 1 and kind != every and kind not in seen:  # a node alone: its name
-            seen.add(kind)
-            kinds.append(kind)
-    atoms = {}
-    for name in order:
-        atoms.setdefault(tuple(name in kind for kind in kinds), []).append(name)
-    atoms.pop(tuple(False for kind in kinds), None)  # in no list (a node not read): named by no row
-    big = [sorted(a, key=_natural) for a in atoms.values() if GROUP_LEAST <= len(a) < len(order)]
-    big.sort(key=lambda a: (-len(a), _natural(a[0])))
-    return [("G%d" % (i + 1), a) for i, a in enumerate(big)]
-
-
-def who(names, all_nodes=None, groups=None, full=False, counted=True):
-    """A node list by the groups of node_groups: "all" (every one of
-    all_nodes), "G1 + G3 + db074", or "all except db111" when it is shorter;
-    the nodes outside a group as nodes() names them (full: every name;
-    counted: "6 nodes: " before more than 5)."""
-    names = [str(n) for n in names or []]
-    every = [str(n) for n in all_nodes or []]
-    if every and set(every) <= set(names):
-        return "all"
-
-    def union(members):
-        left, parts = set(members), []
-        for label, group in groups or []:
-            if set(group) <= left:
-                parts.append(label)
-                left -= set(group)
-        rest = sorted(left, key=_natural)
-        if rest:
-            plain = full_list(rest) if full else nodes(rest) if counted and not parts else _ranges(rest)
-            parts.append(plain)
-        return " + ".join(parts)
-
-    text = union(names)
-    if groups and every:
-        others = [n for n in every if n not in set(names)]
-        rest = union(others)
-        alternative = "all except " + ("(%s)" % rest if " + " in rest else rest)
-        if len(alternative) < len(text):
-            return alternative
-    return text
-
-
-def group_lines(groups, full=False, width=None, indent="  "):
-    """The groups who() names, defined once at the top of a screen:
-    "NODE GROUPS", then "  G1 = db11..db16, db21..db26 (12 nodes)", a long one
-    on over lines under its nodes (full: every name)."""
-    if not groups:
-        return []
-    lines = ["NODE GROUPS"]
-    for label, members in groups:
-        head = "%s%s = " % (indent, label)
-        text = "%s (%s)" % (full_list(members) if full else _ranges(sorted(members, key=_natural)),
-                            plural(len(members), "node"))
-        chunks = wrap_list(text, max(20, width - len(head))) if width else [text]
-        lines += [(head if i == 0 else " " * len(head)) + chunk for i, chunk in enumerate(chunks)]
-    return lines
 
 
 # --- plan ----------------------------------------------------------------------------------
@@ -1437,82 +1357,6 @@ def _recap_done_rows(word, members, check, full, slow_factor):
     for o in slow:
         rows.append([o["node"], word, "in %s  %s slow (median %s)" % (duration(o["seconds"]), ARROW, duration(middle))])
     return rows
-
-
-def perm_lines(changes, indent="  "):
-    """changes: [{file, before: {owner, group, mode}, after: {...}}] ->
-    "cassandra.yaml  owner/group/mode  root/cassandra 0640 -> cassandra/cassandra 0640"."""
-    def text(p):
-        p = p or {}
-        return "%s/%s %s" % (p.get("owner", "?"), p.get("group", "?"), p.get("mode", "?"))
-    rows = [[c.get("file", ""), "owner/group/mode", "%s -> %s" % (text(c.get("before")), text(c.get("after")))]
-            for c in changes or [] if text(c.get("before")) != text(c.get("after"))]
-    return table(rows, indent)
-
-
-def _flat(value, path=()):
-    if isinstance(value, dict) and not value and not path:
-        return {}
-    if isinstance(value, dict) and value:
-        out = {}
-        for k in value:
-            out.update(_flat(value[k], path + (str(k),)))
-        return out
-    return {path: value}
-
-
-def diff_lines(before, after, indent="  "):
-    """Two dicts of settings (nested ones as in cassandra.yaml) -> the
-    changed ones only, "- key: old" then "+ key: new", a nested key under its
-    parents; secrets as ****."""
-    old, new = _flat(before or {}), _flat(after or {})
-    # a key that held a secret on one side (a dict with a password) hides its value on the other
-    parents_of_secrets = set(p[:i] for p in list(old) + list(new) if hidden(p[-1], old.get(p, new.get(p)))
-                             for i in range(1, len(p)))
-    out, opened = [], ()
-    for path in sorted(set(old) | set(new), key=lambda p: [_natural(x) for x in p]):
-        a, b = old.get(path, _MISSING), new.get(path, _MISSING)
-        if _same(a) == _same(b):
-            continue
-        parents = path[:-1]
-        for depth in range(len(parents)):
-            if opened[:depth + 1] != parents[:depth + 1]:
-                out.append("%s%s%s:" % (indent, "  " * depth, parents[depth]))
-        opened = parents
-        masked = any(hidden(p, a) or hidden(p, b) for p in path) or path in parents_of_secrets
-        pad = "  " * len(parents)
-        for sign, value in (("-", a), ("+", b)):
-            if value is not _MISSING:
-                out.append("%s%s %s%s: %s" % (indent, sign, pad, path[-1], MASK if masked else shown(path[-1], value)))
-    return out
-
-
-_MISSING = object()
-
-
-def changed_lines(diff, indent="  "):
-    """A unified diff (text or lines) -> its - and + lines only (not the
-    ---/+++ headers nor @@), secrets masked."""
-    lines = diff.splitlines() if isinstance(diff, str) else list(diff or [])
-    shown, sides = {}, ([], [])  # each hunk's lines of the old file and of the new one: (index, text)
-
-    def flush():
-        # each side masked as one text, its context lines in: a secret's value spans lines (a YAML block)
-        for side in sides:
-            for (i, dummy), body in zip(side, mask_lines(text for dummy, text in side)):
-                if lines[i][:1] != " ":
-                    shown[i] = body
-            del side[:]
-    for i, line in enumerate(lines):
-        if line.startswith(("---", "+++")):
-            continue
-        if line.startswith("@@"):
-            flush()
-        for side, signs in zip(sides, (" -", " +")):
-            if line[:1] and line[:1] in signs:
-                side.append((i, line[1:]))
-    flush()
-    return [indent + lines[i][0] + shown[i] for i in sorted(shown)]
 
 
 # --- what is left to do --------------------------------------------------------------------

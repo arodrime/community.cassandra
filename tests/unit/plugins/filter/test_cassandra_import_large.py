@@ -19,6 +19,8 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_import_che
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_report import cassandra_import_report
 from ansible_collections.community.cassandra.tests.unit.helpers import golden_lines, templar_for
 
+from .test_cassandra_import_report import differs
+
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 WRITTEN = ["/p/inventories/big.yml", "/p/inventories"]
 REPORT = "/p/reports/big/report.txt"
@@ -110,7 +112,7 @@ def test_report_of_88_nodes():
     text = "\n".join(report)
     assert "s3cret" not in text and "k-a" not in text and "k-b" not in text
     # a secret is set in secrets.yml, never in main.yml
-    at = [i for i, line in enumerate(report) if line.startswith("    cassandra_jmx_password:")][0]
+    at = [i for i, line in enumerate(report) if line.startswith("    cassandra_jmx_password (")][0]
     assert "set in group_vars/big_cluster/secrets.yml, host_vars/<node>/secrets.yml" in " ".join(report[at:report.index("", at)])
     # DETAILS: the lines every node has once, under every node's name; then each node's own lines only
     shared = next(line for line in report[details:] if line.startswith("  == ") and "what every one has" in line)
@@ -179,12 +181,11 @@ def test_one_node_off_the_rule_keeps_every_value_per_node():
         assert written == read, name
     # the report: every value with its node; the screen: one row for them, not 88 lines
     report = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=400)
-    at = [i for i, line in enumerate(report) if line.startswith("    cassandra_medusa_nodetool_host:")]
-    assert len(at) == 1 and "other.example.net" in " ".join(report[at[0]:at[0] + 88])
-    assert len([line for line in report[at[0]:report.index("", at[0])] if " (1 node)" in line]) == 88
+    rows = [r for r in differs(report) if r[0] == "cassandra_medusa_nodetool_host"]
+    assert len(rows) == 88 and "other.example.net" in [r[1] for r in rows]
     screen = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=400, screen=True)
-    found = [line for line in screen if line.startswith("    cassandra_medusa_nodetool_host")]
-    assert len(found) == 1 and "88 values, one per node (each in the report)  all (88 nodes)" in found[0], found
+    rows = [r for r in differs(screen) if r[0] == "cassandra_medusa_nodetool_host"]
+    assert [(r[1], r[4]) for r in rows] == [("88 values, one per node (each in the report)", "all")]
 
 
 def test_a_default_is_never_folded_into_the_value_per_node_row():
@@ -194,15 +195,14 @@ def test_a_default_is_never_folded_into_the_value_per_node_row():
     del nodes[3]["vars"]["cassandra_concurrent_writes"]
     layout = cassandra_inventory_layout(nodes, "Big Cluster")
     screen = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=400, screen=True)
-    at = [i for i, line in enumerate(screen) if line.startswith("    cassandra_concurrent_writes:")][0]
-    rows = screen[at:screen.index("", at)]
-    assert ["db14 (1 node)" in r for r in rows if "(collection's default)" in r] == [True]
-    assert "87 values, one per node" in " ".join(rows)
+    rows = [r for r in differs(screen) if r[0] == "cassandra_concurrent_writes"]
+    assert [r[4] for r in rows if r[1] == "(collection's default)"] == ["db14"]
+    assert "87 values, one per node (each in the report)" in [r[1] for r in rows]
     del nodes[3]
     layout = cassandra_inventory_layout(nodes, "Big Cluster")
     screen = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=400, screen=True)
-    row = [line for line in screen if line.startswith("    cassandra_concurrent_writes")][0]
-    assert "(collection's default)" not in row and "87 values" in row
+    assert [r[1] for r in differs(screen) if r[0] == "cassandra_concurrent_writes"] == [
+        "87 values, one per node (each in the report)"]
 
 
 def test_jvm_moves_of_88_nodes_named_by_groups():

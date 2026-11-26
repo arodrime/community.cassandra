@@ -764,33 +764,6 @@ def test_recap_check_mode_says_would_and_nothing_changed():
     assert out.recap("x", "c", []) == ["NOTHING TO DO  x  c  nothing to do"]
 
 
-# --- what changed ---
-
-def test_perm_lines():
-    assert out.perm_lines([
-        {"file": "cassandra.yaml", "before": {"owner": "root", "group": "cassandra", "mode": "0640"},
-         "after": {"owner": "cassandra", "group": "cassandra", "mode": "0640"}},
-        {"file": "same.sh", "before": {"owner": "a", "group": "b", "mode": "0644"},
-         "after": {"owner": "a", "group": "b", "mode": "0644"}}]) == \
-        ["  cassandra.yaml  owner/group/mode  root/cassandra 0640 -> cassandra/cassandra 0640"]
-
-
-def test_diff_lines_changed_only_nested_and_masked():
-    before = {"concurrent_reads": 32, "num_tokens": 16,
-              "server_encryption_options": {"keystore_password": "old", "protocol": "TLS"}}
-    after = {"concurrent_reads": 64, "num_tokens": 16, "new_one": True,
-             "server_encryption_options": {"keystore_password": "new", "protocol": "TLS"}}
-    lines = out.diff_lines(before, after)
-    assert lines == ["  - concurrent_reads: 32", "  + concurrent_reads: 64", "  + new_one: true",
-                     "  server_encryption_options:", "  -   keystore_password: ****", "  +   keystore_password: ****"]
-    assert "old" not in "".join(lines) and "new\n" not in "\n".join(lines)
-
-
-def test_changed_lines_masks_and_drops_headers():
-    diff = "--- a\n+++ b\n@@ -1 +1 @@\n context\n-keystore_password: old\n+keystore_password: new\n-x: 1\n+x: 2\n"
-    assert out.changed_lines(diff) == ["  -keystore_password: ****", "  +keystore_password: ****", "  -x: 1", "  +x: 2"]
-
-
 # --- what is left to do (Q8) ---
 
 def test_command_full_and_minimal():
@@ -915,16 +888,14 @@ def test_mask_more_forms(text, masked):
     assert secrets.mask(text) == masked
 
 
-def test_changed_lines_mask_a_value_with_a_comma():
-    assert out.changed_lines(["+keystore_password: ab,cd"]) == ["  +keystore_password: ****"]
+def test_mask_a_value_with_a_comma():
+    assert secrets.mask_lines(["keystore_password: ab,cd"]) == ["keystore_password: ****"]
 
 
 def test_hidden_values_in_lists_dicts_and_a_dict_becoming_a_value():
     assert out.shown("opts", ["a", ["-Dpassword=x"]]) == "****"
     assert out.shown("env", {"CASSANDRA_PASS": "x"}) == "****"
     assert out.shown("ldap_bind_pw", "x") == "****" and out.shown("num_tokens", 16) == "16"
-    lines = out.diff_lines({"ks": {"keystore_password": "old"}}, {"ks": "x"})
-    assert "x" not in " ".join(line.split(":")[-1] for line in lines) and "old" not in " ".join(lines)
 
 
 @pytest.mark.parametrize("text", ["nodetool -p 7199 status", "mkdir -p /var/lib/cassandra", "ssh -p 2222 host",
@@ -938,9 +909,8 @@ def test_mask_leaves_ports_paths_and_settings(text):
 def test_mask_cqlsh_password_and_block_values():
     assert secrets.mask("cqlsh -u admin -p s3cr3t node1") == "cqlsh -u admin -p **** node1"
     assert secrets.mask("x_password: >-\n  line1\n\n  line2\nnext: 1") == "x_password: ****\n  ****\n\n  ****\nnext: 1"
-    assert out.changed_lines("-  keystore_password: |\n-    s3cr3t\n+  other: 1\n") == \
-        ["  -  keystore_password: ****", "  -    ****", "  +  other: 1"]
-    assert out.diff_lines({}, {"a": 1}) == ["  + a: 1"] and out.diff_lines(None, {}) == []
+    assert secrets.mask_lines(["  keystore_password: |", "    s3cr3t", "  other: 1"]) == \
+        ["  keystore_password: ****", "    ****", "  other: 1"]
 
 
 # --- the TODO once nodes left the ring ---
@@ -1014,49 +984,7 @@ def test_seeds_todo_first_in_the_removed_todo():
     assert texts.removed_todo([], "node1", first=[None]) == []
 
 
-# --- node groups, wrapping (a large cluster) ---
-
-BIG_A = ["db1%d" % i for i in range(1, 7)] + ["db2%d" % i for i in range(1, 7)]  # 12
-BIG_B = ["db07%d" % i for i in range(1, 7)]  # 6
-BIG_C = ["db10%d" % i for i in range(1, 4)] + ["db111"]  # 4
-BIG = BIG_A + BIG_B + BIG_C
-
-
-def test_node_groups_are_the_partition_of_the_lists():
-    sets = [BIG_A, BIG_B + BIG_C, [n for n in BIG_B if n != "db074"], BIG_A + ["db074"], BIG_C[:3]]
-    groups = out.node_groups(sets, BIG)
-    # db074 and db111 are in other lists than their neighbours: their names; db101..db103 a group of 3
-    assert groups == [("G1", BIG_A), ("G2", ["db071", "db072", "db073", "db075", "db076"]),
-                      ("G3", ["db101", "db102", "db103"])]
-    assert out.who(BIG_B + BIG_C[:3], BIG, groups) == "G2 + G3 + db074"
-    assert out.who(BIG_A + ["db074"], BIG, groups) == "G1 + db074"
-    assert out.who(BIG, BIG, groups) == "all"
-    assert out.who([n for n in BIG if n != "db111"], BIG, groups) == "all except db111"
-    assert out.who(BIG_B + BIG_C, BIG, groups) == "all except G1"  # shorter than G2 + G3 + db074, db111
-    assert out.who(["db101", "db074"], BIG, groups) == "db074, db101"
-    singles = ["a1", "b2", "c3", "d4", "f6", "g7"]
-    assert out.who(BIG_A + singles, BIG_A + BIG_B + singles + ["e5"], [("G1", BIG_A), ("G2", BIG_B)]) == \
-        "all except (G2 + e5)"  # read as one
-    # a list of one node splits nothing (a value per node would leave no group); the nodes in no list (not
-    # read) make no group either
-    assert out.node_groups([[n] for n in BIG] + [BIG_A, BIG_B + BIG_C], BIG) == [("G1", BIG_A), ("G2", BIG_B + BIG_C)]
-    assert out.node_groups([[n] for n in BIG] + [BIG_A], BIG) == [("G1", BIG_A)]
-    # under GROUPS_FROM nodes, or every node alike: none
-    assert out.node_groups([BIG_A[:3]], BIG_A[:11]) == []
-    assert out.node_groups([BIG], BIG) == []
-
-
-def test_group_lines():
-    groups = [("G1", BIG_A), ("G2", BIG_B)]
-    assert out.group_lines(groups) == ["NODE GROUPS", "  G1 = db11..db16, db21..db26 (12 nodes)",
-                                       "  G2 = db071..db076 (6 nodes)"]
-    assert out.group_lines(groups, full=True, width=60) == [
-        "NODE GROUPS",
-        "  G1 = db11, db12, db13, db14, db15, db16, db21, db22, db23,",
-        "       db24, db25, db26 (12 nodes)",
-        "  G2 = db071, db072, db073, db074, db075, db076 (6 nodes)"]
-    assert out.group_lines([]) == []
-
+# --- wrapping (a large cluster) ---
 
 def test_wrap_list_never_cuts_a_name():
     text = "db11..db16, db21..db26, db071..db076, db101..db103"
@@ -1289,19 +1217,11 @@ def test_mask_a_line_after_a_backslash(text):
     assert "LEAK" not in masked and masked.endswith("\nnext" + text.split("\nnext")[1])
 
 
-def test_changed_lines_mask_each_side_with_its_context():
-    lines = list(difflib.unified_diff(["a: 1", "keystore_password: |", "  OLDLEAK", "b: 2"],
-                                      ["a: 1", "keystore_password: |", "  NEWLEAK", "b: 2"], lineterm=""))
-    assert out.changed_lines(lines) == ["  -  ****", "  +  ****"]  # (its key a context line)
-    old = ["keystore_password: \"OLD1", "  OLD2", "  END\"", "next: 1"]
-    new = ["keystore_password: \"NEW1", "  SEC2", "  END\"", "next: 1"]
-    shown = out.changed_lines(list(difflib.unified_diff(old, new, lineterm="")))
-    assert not [line for line in shown if re.search(r"OLD|NEW|SEC|END", line)], shown
-    # a hunk of its own: not masked with the one before
-    old = ["keystore_password: x"] + ["  # c%d" % i for i in range(10)] + ["  parameters: 1"]
-    new = ["keystore_password: y"] + ["  # c%d" % i for i in range(10)] + ["  parameters: 2"]
-    assert out.changed_lines(list(difflib.unified_diff(old, new, lineterm="")))[-2:] == [
-        "  -  parameters: 1", "  +  parameters: 2"]
+def test_mask_lines_each_side_with_its_context():
+    # (a diff's side masked as one text: a secret's value over lines, its key a context line)
+    for side in (["a: 1", "keystore_password: |", "  OLDLEAK", "b: 2"],
+                 ["keystore_password: \"OLD1", "  OLD2", "  END\"", "next: 1"]):
+        assert not [line for line in secrets.mask_lines(side) if re.search(r"LEAK|OLD|END", line)], side
 
 
 def test_mask_a_long_word_is_quick():

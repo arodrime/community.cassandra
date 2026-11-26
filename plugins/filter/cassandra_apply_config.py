@@ -2,13 +2,8 @@
 # GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
 """What apply_config shows: the settings that differ, then what each node gets.
 
-cassandra_apply_config_diff (a function, no filter since WILL CHANGE replaced its table:
-    cassandra_apply_config_changes): the nodes' compare data -> the settings that
-    differ, a table per file: the setting, its change "from -> to", the nodes
-    that change last (one row per live value). The JVM options and
-    cassandra-env.sh lines are settings too, the owner and the mode of a file
-    or of a directory two settings. Secrets masked. Then the OS settings
-    (cassandra_linux's) the same way.
+The settings that differ (_prepare, _node_settings, _key_changed): the nodes' compare data, as
+    cassandra_apply_config_changes shows them (WILL CHANGE, WOULD CHANGE).
 cassandra_apply_config_outcomes: the nodes -> what each one gets, grouped
     ("node2, node4  would apply, then restart"), their notes under them but
     the warnings.
@@ -29,7 +24,6 @@ from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
 import base64
-import functools
 import hashlib
 import re
 import shlex
@@ -89,9 +83,7 @@ _WRITTEN_BACK = " written back as the running Cassandra started with "  # (apply
 # apply_config's notes: a restart pending (said before the run: not after a restart or start of this run), the
 # read-ahead set live with no restart (the recap's NEXT says how to take it)
 _PENDING = "restart pending ("
-# the files left as they are (same settings) that only get the role's header line: a section of the view, and the
-# reason a node is not restarted for them (apply_config's _header_added)
-HEADER_SECTION = "Header \"Managed by Ansible\" (a comment, no restart)"
+# the reason a node whose files only get the role's header line is not restarted (apply_config's _header_added)
 HEADER_ADDED = "the role's header line added: a comment, no setting changes"
 # Medusa's changes (cassandra_medusa_enabled): a section of the view, and the reason a node is not restarted for them
 MEDUSA_SECTION = "Medusa (no restart)"
@@ -333,32 +325,6 @@ def _change(live, target):
     return live, target
 
 
-def _rows(records, shown_of, all_nodes):
-    """records: {node: (live, target, changing)} of one setting -> its rows (the node's value, the inventory's, the
-    nodes): for each inventory value, each live value of the nodes to change to it (_change)."""
-    order = [n for n in all_nodes if n in records]
-    changing = [n for n in order if records[n][2]]
-    targets = []
-    for n in changing:
-        t = shown_of(records[n][1])
-        if t not in targets:
-            targets.append(t)
-    rows = []
-    for target in targets:
-        lives = []
-        for n in changing:
-            if shown_of(records[n][1]) != target:
-                continue
-            live = shown_of(records[n][0])
-            group = next((g for g in lives if g[0] == live), None)
-            if group is None:
-                lives.append((live, [n]))
-            else:
-                group[1].append(n)
-        rows += [_change(live, target) + (names,) for live, names in lives]
-    return rows
-
-
 def _default_when_absent(key, a, b):
     """One side without the key, the other with Cassandra's default for it (DEFAULT_WHEN_ABSENT): the same setting."""
     if key not in DEFAULT_WHEN_ABSENT or (a is None) == (b is None):
@@ -406,98 +372,12 @@ def _key_changed(key, before, after, secrets, secret_lines, yaml_file):
     return (a is None) != (b is None) or (a is not None and (a[0], a[2]) != (b[0], b[2])) or secret
 
 
-def _changed_keys(name, nodes, per_node, all_nodes):
-    """One file, the nodes, their settings -> (the keys changed on some node, in the order of the new file;
-    {node: the keys it changes}; the nodes whose diff changes no setting: comments or layout)."""
-    keys, changed, layout_only = [], {}, []
-    yaml_file = name.endswith((".yaml", ".yml"))
-    for node_name in all_nodes:
-        if node_name not in per_node:
-            continue
-        before, after, (secrets, secret_lines) = per_node[node_name]
-        mine = []
-        for key in list(after) + [k for k in before if k not in after]:
-            if _key_changed(key, before, after, secrets, secret_lines, yaml_file):
-                mine.append(key)
-                if key not in keys:
-                    keys.append(key)
-        changed[node_name] = set(mine)
-        if not mine and name in next(n for n in nodes if n["name"] == node_name)["diffs"]:
-            layout_only.append(node_name)
-    return keys, changed, layout_only
-
-
-def _presence(v):
-    """A setting of one form of line -> whether it is there: PRESENT or ABSENT."""
-    return ABSENT if v is None else PRESENT
-
-
 def _shown_value(key, v):
     """A key, its setting (value, line, text; None: absent) -> its value as the view shows it."""
     if v is None:
         return ABSENT
     value = v[0] if v[0] is not None else v[2]
     return _one_line(out.shown(key, value)) if value != "" else "(empty)"
-
-
-def _setting_entry(key, per_node, changed, all_nodes, yaml):
-    """A key changed on some node, the nodes' settings, {node: the keys it changes}, whether the file is YAML ->
-    its entry (label, rows): a line of one form only is there or not, else by its value."""
-    records = {}
-    for node_name, (before, after, dummy) in per_node.items():
-        records[node_name] = (before.get(key), after.get(key), key in changed.get(node_name, ()))
-    forms = set(v[2] for r in records.values() for v in r[:2] if v is not None)
-    if not yaml and len(forms) == 1:  # one form of the line: there or not
-        label, shown_of = mask(list(forms)[0]), _presence
-    else:
-        label, shown_of = key, functools.partial(_shown_value, key)
-    return label.replace("\r", "\\r"), _rows(records, shown_of, all_nodes)
-
-
-def _whole_rows(name, nodes, new_file, all_nodes):
-    """One file, the nodes, the ones it is new on -> the rows of the nodes it is written whole on with no diff
-    shown: missing, or other content (said, not shown)."""
-    wholes = [(node["name"], node["wholes"][name]) for node in nodes if name in node["wholes"]]
-    absent = [n for n, d in new_file] + [n for n, before in wholes if before in (ABSENT, "absent")]
-    rows = [(before, "written whole", [n for n, b in wholes if b == before])
-            for before in sorted(set(b for n, b in wholes if b not in (ABSENT, "absent")))]
-    if absent:
-        rows.insert(0, (ABSENT, "written whole", [n for n in all_nodes if n in absent]))
-    return rows
-
-
-def _file_entries(name, nodes, all_nodes):
-    """The settings of one file that differ on a node -> (its entries, (setting,
-    rows), the lines of the nodes whose live file no longer fits their diff). A key written twice in a file is by its lines (see _line_settings):
-    one written twice on a node and once in the inventory shows as lines there
-    or not."""
-    per_node, new_file, unread = _node_settings(name, nodes)
-    keys, changed, layout_only = _changed_keys(name, nodes, per_node, all_nodes)
-    yaml = name.endswith((".yaml", ".yml"))
-    entries = [_setting_entry(key, per_node, changed, all_nodes, yaml) for key in keys]
-    if layout_only:
-        entries.append(("comments or layout", [("other", "the role's (no setting changes)", layout_only)]))
-    rows = _whole_rows(name, nodes, new_file, all_nodes)
-    if rows:
-        entries.append(("file", rows))
-    # not its diff: a secret's block value (a PEM key) is in clear there
-    names = out.nodes([n for n, d in unread])
-    lines = ["  %s: not read, or changed since it was compared: run apply_config again" % names] if unread else []
-    return entries, lines
-
-
-def _os_rows(changes, unit=None):
-    """[(node, before, after)] of one OS setting -> its rows: each value the role sets, from each value of the
-    nodes it changes (the node's, the inventory's), with those nodes (only the nodes that differ are known); unit:
-    a number shown with it (a function of the value)."""
-    rows = []
-    for after in OrderedDict.fromkeys(c[2] for c in changes):
-        befores = OrderedDict()
-        for node, before, value in changes:
-            if value == after:
-                befores.setdefault(before, []).append(node)
-        rows.extend(((unit or str)(before), (unit or str)(after), nodes) for before, nodes in befores.items())
-    return rows
 
 
 def _kb(value):
@@ -519,28 +399,6 @@ def _os_setting(name):
     if m:
         return "read-ahead %s" % m.group(1), _kb
     return name, None
-
-
-def _perm_entries(key, nodes, all_nodes, field):
-    """The owner (owner:group) and the mode of a file or directory, two settings: what the role sets on the nodes
-    it changes, from what they have; a part no node changes is left out."""
-    records = {}
-    for node in nodes:
-        change = node[field].get(key)
-        if change is not None:
-            records[node["name"]] = (change[0], change[1], True)
-        elif key in node["stats" if field == "perms" else "dir_stats"]:
-            live = node["stats" if field == "perms" else "dir_stats"][key]
-            records[node["name"]] = (live, live, False)
-    entries = []
-    for index, label in ((0, "owner"), (1, "mode")):
-        def part(value, index=index):  # "owner:group mode" -> one of its parts
-            words = str(value).split()
-            return ABSENT if value is None else (words[index] if len(words) > index else str(value))
-        rows = _rows(dict((n, (a, b, c and part(a) != part(b))) for n, (a, b, c) in records.items()), part, all_nodes)
-        if rows:
-            entries.append((label, rows))
-    return entries
 
 
 def _prepare(node, verbose=False):
@@ -578,227 +436,6 @@ def _os_item(item, verbose=False):
     """An OS item's name in the view: a device-mapper device by its stable name (its dm-N with verbose)."""
     item = str(item or "")
     return item if verbose else _DM_KNAME.sub("", item)
-
-
-def cassandra_apply_config_diff(nodes, width=None, verbose=False, margin=0):
-    """nodes: [{name, items, live, stats, dir_stats}] in inventory order, the
-    nodes compared: items, cassandra_config's _cassandra_config_items (diffs
-    masked, owner/mode changes, directory changes, the JMX files written
-    whole: said, never shown); live, the slurp results
-    of the live files that differ on some node ({item: file name, content});
-    stats, its cassandra_config_live_stat results; dir_stats, its
-    cassandra_config_dir_stat results; os, cassandra_linux's items (the OS
-    settings that differ: {item, before, after}). -> the lines of one table: per file (named on its first row),
-    each setting that differs on a node, its change "from -> to" (one row per live value), the nodes that change
-    last; the owner and the mode as two settings; the directories after the files, the files that only get the
-    role's header line (items with header: a section of their own, HEADER_SECTION), Medusa's changes (medusa:
-    cassandra_medusa's items, MEDUSA_SECTION), what else differs (extra: [{section, item, before, after}], a section
-    each, EXTRA_SECTIONS: the Java, the Cassandra package, the unit, the repository, the packages, the firewall), then
-    the OS settings. [] when
-    nothing differs. From GROUPS_FROM nodes on (cassandra_output), the node lists by NODE GROUPS defined first.
-    width: the lines fit in it (None: as long as they are; "terminal": the terminal's, TABLE_WIDTH at most), margin
-    columns kept for the caller's indent (the plan's: 2). verbose: a device-mapper
-    device's OS items with its kernel name (dm-N) too, which differs from node to node.
-    e.g. node1 on the inventory's cassandra.yaml, node2 live with max_hint_window: 6h ->
-    ["cassandra.yaml  max_hint_window  6h -> 3h  node2"]."""
-    width = min(_width(width, margin), TABLE_WIDTH - margin) if str(width) == "terminal" else _width(width, margin)
-    prepared = [_prepare(n, verbose) for n in nodes or []]
-    all_nodes = [n["name"] for n in prepared]
-    files = set()
-    for node in prepared:
-        files.update(node["diffs"])
-        files.update(node["perms"])
-        files.update(node["wholes"])
-    entries = []
-    for name in sorted(files, key=_order):
-        settings, unread = _file_entries(name, prepared, all_nodes)
-        if any(name in n["perms"] for n in prepared):
-            settings += _perm_entries(name, prepared, all_nodes, "perms")
-        settings = [s for s in settings if s[1]]
-        if settings or unread:
-            entries.append(name)
-            entries.extend(settings)
-            entries.extend(unread)
-    dirs = []
-    for node in prepared:
-        dirs.extend(d for d in node["dirs"] if d not in dirs)
-    for name in dirs:
-        entries.append(name)
-        entries += _perm_entries(name, prepared, all_nodes, "dirs")
-    others = []
-    for node in prepared:
-        others.extend((o[0], o[1], o[2], node["name"]) for o in node["other"])
-    for name in sorted(set(o[0] for o in others)):
-        records = dict((o[3], (o[1], o[2], True)) for o in others if o[0] == name)
-        entries.append(name)
-        entries.append(("points to" if name.startswith("/") else "state", _rows(records, str, all_nodes)))
-    headers = []
-    for node in prepared:
-        headers.extend(f for f in node["headers"] if f not in headers)
-    if headers:  # (apart from the settings: a comment added, nothing else)
-        entries.append(HEADER_SECTION)
-    for name in sorted(headers, key=_order):
-        entries.append((name, _rows(dict((n["name"], ("no header", "header added", True)) for n in prepared
-                                         if name in n["headers"]), str, all_nodes)))
-    medusa = []
-    for node in prepared:
-        medusa.extend(i[0] for i in node["medusa"] if i[0] not in medusa)
-    if medusa:  # (cassandra_medusa's: applied at the node's turn, no restart)
-        entries.append(MEDUSA_SECTION)
-    for name in medusa:
-        entries.append((name, _rows(dict((n["name"], (i[1], i[2], True)) for n in prepared for i in n["medusa"]
-                                         if i[0] == name), str, all_nodes)))
-    for section, title in EXTRA_SECTIONS.items():  # (the Java, the package, the unit, then what applies live)
-        names = []
-        for node in prepared:
-            names.extend(i[1] for i in node["extra"] if i[0] == section and i[1] not in names)
-        if names:
-            entries.append(title)
-        for name in names:
-            entries.append((name, _rows(dict((n["name"], (i[2], i[3], True)) for n in prepared for i in n["extra"]
-                                             if i[0] == section and i[1] == name), str, all_nodes)))
-    os_items = []
-    for node in prepared:
-        os_items.extend(i[0] for i in node["os"] if i[0] not in os_items)
-    if os_items:
-        entries.append("OS settings")
-    for name in os_items:
-        label, unit = _os_setting(name)
-        entries.append((label, _os_rows([(n["name"], i[1], i[2]) for n in prepared for i in n["os"] if i[0] == name],
-                                        unit)))
-    return _named(entries, all_nodes, width)
-
-
-# (Item: each row's own label says what it is, a file, a setting, a service, a package)
-TABLE_HEAD = ("Item", "Node", "Inventory", "Nodes")
-TABLE_WIDTH = 79  # the table at the terminal's width: 79 columns at most, however wide the terminal
-# where an item longer than the line breaks: between XML tags and their text first, else after a /, a comma, a
-# space or an =
-_ITEM_BREAKS = (re.compile(r"(?<=>)|(?=<)"), re.compile(r"(?<=[/, =])"))
-
-
-def _item_lines(item, width):
-    """An item longer than width on lines of width at most, each next one 2 columns further in, broken at the last
-    of _ITEM_BREAKS that fits (inside a word only when there is none) -> [line].
-    e.g. ("  <a>/var/log/x</a>", 18) -> ["  <a>/var/log/x", "    </a>"]."""
-    indent = " " * (len(item) - len(item.lstrip()) + 2)
-    lines, rest = [], item
-    while len(rest) > width > len(indent):
-        start = len(rest) - len(rest.lstrip()) + 1  # (never before the item's first character)
-        at = next((max(found) for found in ([m.start() for m in pattern.finditer(rest, start, width)]
-                                            for pattern in _ITEM_BREAKS) if found), width)
-        lines.append(rest[:at].rstrip())
-        rest = indent + rest[at:].lstrip()
-    return lines + [rest]
-
-
-def _named(entries, all_nodes, width=None):
-    """The entries (a file's name, then its (setting, rows); a line of its own starts with a space) as one table:
-    a head row (Item, Node, Inventory, Nodes), each file on a row of its own, its settings under it (2 columns
-    in), each with the node's value and the inventory's in aligned columns, the nodes last. The node lists as text:
-    on a large cluster by node groups (defined first, "NODE GROUPS"), "all" for every node; else as
-    cassandra_output's nodes() names them. -> the lines, fitting in width: when a row does not, the nodes of every
-    row go on the next line, under the node's value (a value is never cut)."""
-    rows = [row for e in entries if not isinstance(e, str) for row in e[1]]
-    groups = out.node_groups([r[2] for r in rows], all_nodes)
-
-    def named(names):
-        if not groups and len(all_nodes) > 5 and sorted(set(names)) == sorted(set(all_nodes)):
-            return "all %d nodes" % len(all_nodes)  # (the whole run, its list said nowhere else)
-        return out.who(names, all_nodes, groups) if groups else out.nodes(names)
-
-    # each file's settings: whether they all change on the same nodes (its nodes then on its own row)
-    sections, mine = [], None
-    for entry in entries:
-        if isinstance(entry, str) and not entry.startswith(" "):
-            mine = []
-            sections.append(mine)
-        elif not isinstance(entry, str) and mine is not None:
-            mine += [tuple(r[2]) for r in entry[1]]
-    # the node lists in one place: on every file's row when each file's settings change on the same nodes, else
-    # on every setting's row (never some on a file's row, others on its settings' rows)
-    by_file = all(len(set(m)) <= 1 for m in sections)
-    # shown: a row of cells, a file's row (its nodes in the last cell when every file's settings change on the same
-    # nodes, else ""), or a line of its own (a node not read)
-    shown, cells, heading = [], [], ""
-    for at, entry in enumerate(entries):
-        if isinstance(entry, str) and entry.startswith(" "):
-            shown.append(("%s  %s" % (heading, entry.strip())) if heading else entry.strip())
-            heading = ""
-        elif isinstance(entry, str):
-            heading = entry
-        else:
-            label, found = entry
-            if heading:  # (its settings: the entries up to the next file)
-                mine = []
-                for e in entries[at:]:
-                    if isinstance(e, str):
-                        break
-                    mine += [tuple(r[2]) for r in e[1]]
-                once = by_file and len(set(mine)) == 1
-                shown.append([heading, "", "", named(list(mine[0])) if once else ""])
-                heading = ""
-            for node, inventory, names in found:
-                cells.append(["  " + label if label else "", node, inventory, "" if once else named(names)])
-                shown.append(cells[-1])
-                label = ""
-    if not shown:
-        return []
-    lines = []
-    for line in _table(cells, shown, width):
-        lines += [line] if not isinstance(line, tuple) else out.fit([line[0]], width)
-    return (out.group_lines(groups, width=width) + [""] + lines) if groups and lines else lines
-
-
-def _table(cells, shown, width):
-    """The table's lines: the head row, then shown in order (a row of cells as aligned columns, a text as it is,
-    as a tuple: fitted to width); when a row does not fit in width, the nodes of every row (a file's too) go on its
-    next line, under the node's value, cut after a comma when longer than the room. A value is never cut."""
-    head = list(TABLE_HEAD)
-    columns = [max(len(c[i]) for c in cells + [head]) for i in range(3)]
-    # an item too long for the Node and Inventory columns to fit beside it: its values on the next line, under them
-    # (the Item column as wide as the others leave, a value never cut)
-    room = (width - columns[1] - columns[2] - 4) if width else 0
-    if width and columns[0] > room >= len(head[0]):
-        columns[0] = max([len(head[0])] + [len(c[0]) for c in cells if len(c[0]) <= room])
-    # every file's settings on the same nodes: no Nodes column, each file's nodes on its row ("OS settings  on h-n1")
-    by_file = not any(c[3] for c in cells)
-    wide = sum(columns) + 4 + (0 if by_file else 2 + max(len(c[3]) for c in cells + [head]))
-    under = bool(width) and wide > width  # the nodes under the node's value
-
-    def nodes_at(at, names):  # (a node list cut after its commas, never inside a name)
-        return [" " * at + part for part in out.wrap_list(names, max(20, width - at))] if names else []
-
-    def row(c):
-        if not c[1] and not c[2] and not c[0].startswith(" "):  # a file's row
-            if by_file:  # (its nodes cut after a comma when the line is longer than width)
-                lead = c[0] + "  on "
-                parts = out.wrap_list(c[3], max(20, width - len(lead))) if width else [c[3]]
-                return [c[0]] if not c[3] else [lead + parts[0]] + [" " * len(lead) + p for p in parts[1:]]
-            if not under:
-                return [(c[0].ljust(max(sum(columns) + 6, len(c[0]) + 2)) + c[3]).rstrip()]
-            return [c[0]] + nodes_at(columns[0] + 2, c[3])
-        if len(c[0]) > columns[0]:  # (its values, its nodes, on the next line in their columns; the item cut to width)
-            values = " " * (columns[0] + 2) + "  ".join(c[i].ljust(columns[i]) for i in (1, 2))
-            item = _item_lines(c[0], width) if width else [c[0]]
-            if under:
-                return item + [values.rstrip()] + nodes_at(columns[0] + 2, c[3])
-            return item + [(values + "  " + c[3]).rstrip()]
-        text = "  ".join(c[i].ljust(columns[i]) for i in range(3))
-        if under:
-            return [text.rstrip()] + nodes_at(columns[0] + 2, c[3])
-        return [(text + "  " + c[3]).rstrip()]
-    lines = [] if not cells else ["  ".join(head[i].ljust(columns[i]) for i in range(3)).rstrip() if under or by_file
-                                  else "  ".join(head[i].ljust(columns[i]) for i in range(3)) + "  " + head[3]]
-    # every file on the same nodes: said once, above the table, not on each file's row
-    files = [c for c in shown if not isinstance(c, str) and not c[1] and not c[2] and not c[0].startswith(" ")]
-    common = set(c[3] for c in files)
-    if by_file and len(files) > 1 and len(common) == 1 and next(iter(common)).startswith("all "):
-        lines = ["on %s:" % common.pop()] + lines
-        shown = [[c[0], "", "", ""] if any(c is f for f in files) else c for c in shown]
-    for item in shown:
-        lines += [(item,)] if isinstance(item, str) else row(item)
-    return lines
 
 
 def _outcome(node, check, plan):

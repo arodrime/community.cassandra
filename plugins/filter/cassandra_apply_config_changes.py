@@ -1,21 +1,13 @@
 # Copyright: Contributors to the community.cassandra collection
 # GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
 """apply_config's view of what changes on the nodes: WILL CHANGE (a real run, before its question) or WOULD CHANGE
-(--check, in its recap), the nodes with the same changes together ("the same on all 24 nodes", "on 6 nodes:
-node01..node06"), each file under them with what it gets:
-
-    jvm-server.options  rewritten
-      + -Xms32730m      moved here from jvm17-server.options
-      ~ -Xss1024M       kept, at another line
-    cassandra.yaml  rewritten
-      concurrent_reads  32 -> 48
-
-+ a line added, - a line removed, ~ a line kept at another line (one row, never an added and a removed row for it),
-"a -> b" a value changed. Lines of 79 columns at most. With --diff, each file's unified diff under it, once per group
-of nodes with the same diff (DIFF_LINES lines at most, the rest in the .diff file); without, the .diff file named.
-The .diff file (cassandra_apply_config_diff_text): every file's unified diff, each once per group of nodes with the
-same one. Secrets are masked in both (the role's diffs are). cassandra_apply_config_diff_warning: the WARNING of a .diff
-file not written."""
+(--check, in its recap), in the change format of every screen (plugin_utils/cassandra_changes.py): a table of what
+changes (the inventory variable, the real line of the file under it, its value now and the inventory's, the group of
+nodes), the groups of nodes, the long values; with --diff each file's unified diff once per group of nodes with the
+same one (DIFF_LINES lines at most, the rest in the .diff file), else the .diff file named.
+The .diff file (cassandra_apply_config_diff_text): the groups, then every file's unified diff, once per group of
+nodes with the same one. Secrets are masked in both (the role's diffs are). cassandra_apply_config_diff_warning: the
+WARNING of a .diff file not written."""
 
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
@@ -23,143 +15,151 @@ __metaclass__ = type
 import re
 
 from ansible_collections.community.cassandra.plugins.filter import cassandra_apply_config as ac
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import mask
 
 WILL, WOULD = "WILL CHANGE", "WOULD CHANGE"
-WIDTH = 79
-# the lines of a diff shown on screen under its file (--diff), the rest in the .diff file (no blank line in the view:
-# the ops callback draws a rule at one)
+WIDTH = changes.WIDTH
+COLUMNS = (changes.NOW, changes.INVENTORY, "nodes")
+# the lines of a diff shown on screen (--diff), the rest in the .diff file
 DIFF_LINES = 20
-LAYOUT_ONLY = "rewritten: comments and layout only"
-HEADER_TITLE = 'header "# Managed by Ansible" added (a comment)'
-# the start of the next part of a diff line cut to fit the screen, where a diff line has its +, - or space
-CONTINUED = "|"
-# the files whose lines make the JVM's arguments: a line moved between two of them is said so
-JVM_FILES = re.compile(r"^(cassandra-env\.sh|jvm\d*-server\.options)$")
+LAYOUT = "(comments, layout)"  # a file's lines that change no setting
+HEADER = 'header "# Managed by Ansible"'
+_XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 
 
-def _text(key, setting, yaml_file):
-    """A line of a setting as the view shows it: its line (masked), a YAML key as "key: value"."""
+def _in_comments(lines):
+    """The indexes of an XML file's lines inside a comment (a setting written there is none)."""
+    text, found, at = "\n".join(lines), set(), 0
+    starts = [0]
+    for line in lines:
+        at += len(line) + 1
+        starts.append(at)
+    for m in _XML_COMMENT.finditer(text):
+        found.update(i for i in range(len(lines)) if starts[i] < m.end() and starts[i + 1] > m.start())
+    return found
+
+
+def _value(key, setting, read):
+    """A setting's value as the table says it: absent; a line written under a true variable: true when there; the
+    variable's value in a line the template puts one in (read); a line of one form: present."""
+    variable, switch, value = read
+    if setting is None:
+        return "false" if switch and not switch[1] else "true" if switch else ac.ABSENT
+    if setting[0] is None and switch:
+        return "false" if switch[1] else "true"
+    if setting[0] is None:
+        return ac.PRESENT if value is None else value
+    return ac._shown_value(key, setting)
+
+
+def _file_line(key, setting, yaml_file):
+    """A setting's line in the file as the table shows it under its variable (masked; a YAML key as key: value)."""
     if yaml_file or setting[2] is None:
-        return "%s: %s" % (key, ac._shown_value(key, setting))
-    return mask(setting[2])
+        return "%s: %s" % (key.rsplit(".", 1)[-1], ac._shown_value(key, setting))
+    return mask(setting[2]).replace("\r", "\\r")
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _touched(diff):
+    """The indexes of the lines a unified diff removes from the live file, and of the ones it writes in the new one
+    -> (removed, added)."""
+    removed, added, old, new = set(), set(), None, None
+    for line in ac._lines(diff):
+        hunk = _HUNK.match(line)
+        if hunk:  # (an empty side starts after its line)
+            old = int(hunk.group(1)) - (hunk.group(2) != "0")
+            new = int(hunk.group(3)) - (hunk.group(4) != "0")
+        elif old is not None and line[:1] in (" ", "-"):
+            removed.update([old] if line[:1] == "-" else [])
+            old += 1
+            new += line[:1] == " "
+        elif old is not None and line[:1] == "+":
+            added.add(new)
+            new += 1
+    return removed, added
+
+
+def _spans(settings, size):
+    """{the index of a YAML key's line: the index of the next key's} (the last: the file's end)."""
+    starts = sorted(set(v[1] for v in settings.values()))
+    return dict(zip(starts, starts[1:] + [size]))
 
 
 def _file_rows(name, node):
-    """One node's changes in one file -> (verdict, [(mark, text, note)]), None when the file does not change."""
+    """One node's changes in one file -> [(variable or key, now, inventory, [(mark, line)])]; its other changed
+    lines (comments, blank lines, a line moved, a line inside an XML comment) as one row, LAYOUT."""
     per_node, new_file, unread = ac._node_settings(name, [node])
     if new_file:
-        return "written (it is not there)", []
+        return [("(the whole file)", ac.ABSENT, "written", [])]
     if unread:
-        return "not read, or changed since it was compared: run apply_config again", []
+        return [("(not read, or changed since it was compared: run apply_config again)", "", "", [])]
     if node["name"] not in per_node or name not in node["diffs"]:
-        return None
+        return []
     before, after, (secrets, secret_lines) = per_node[node["name"]]
     yaml_file = name.endswith((".yaml", ".yml"))
+    removed, added = _touched(node["diffs"][name])
+    live = ac._masked(node["texts"][name])
+    new = ac._patched(live, node["diffs"][name])[0]
+    # (a line inside an XML comment is no setting; the lines of a YAML key run to the next key: its value's)
+    hidden = (_in_comments(live), _in_comments(new)) if name.endswith(".xml") else (set(), set())
+    spans = [_spans(before, len(live)), _spans(after, len(new))] if yaml_file else [{}, {}]
     rows = []
     for key in list(after) + [k for k in before if k not in after]:
-        if not ac._key_changed(key, before, after, secrets, secret_lines, yaml_file):
-            continue
         a, b = before.get(key), after.get(key)
-        if a is not None and b is not None:
-            live, target = ac._change(ac._shown_value(key, a), ac._shown_value(key, b))
-            rows.append((" ", key if yaml_file or a[2] is None else mask(key), "%s -> %s" % (live, target)))
-        else:
-            rows.append(("+", _text(key, b, yaml_file), "") if b is not None else ("-", _text(key, a, yaml_file), ""))
-    # a line removed and added the same: kept, at another line (one row)
-    added = [r[1] for r in rows if r[0] == "+"]
-    moved = set(r[1] for r in rows if r[0] == "-" and r[1] in added)
-    out_rows, said = [], set()
-    for mark, text, note in rows:
-        if text in moved:
-            if text not in said:
-                out_rows.append(("~", text, "kept, at another line"))
-                said.add(text)
+        if not ac._key_changed(key, before, after, secrets, secret_lines, yaml_file) or \
+                (a and a[1] in hidden[0]) or (b and b[1] in hidden[1]):
             continue
-        out_rows.append((mark, text, note))
-    return ("rewritten", out_rows) if out_rows else (LAYOUT_ONLY, [])
+        for lines, setting, span in ((removed, a, spans[0]), (added, b, spans[1])):
+            if setting:
+                lines.difference_update(range(setting[1], span.get(setting[1], setting[1] + 1)))
+        read = changes.variable_of(name, (a or b)[2] or "", key if yaml_file else None)
+        now, inventory = ac._change(_value(key, a, read), _value(key, b, read))
+        lines = [(mark, _file_line(key, v, yaml_file)) for mark, v in (("-", a), ("+", b)) if v is not None]
+        name_of = read[0] or (key if yaml_file or (a or b)[2] is None else mask(key))
+        # (a line of the file read whole, its value changed: its old line removed, its new one added, one row)
+        other = next((r for r in rows if r[0] == name_of and read[0] and (r[2] == ac.ABSENT) != (inventory == ac.ABSENT)
+                      and len(r[3]) == 1 and len(lines) == 1), None)
+        if other:
+            rows[rows.index(other)] = (name_of, other[1] if b else now, inventory if b else other[2],
+                                       sorted(other[3] + lines, key=lambda line: line[0] != "-"))
+        else:
+            rows.append((name_of, now, inventory, lines))
+    # (a line removed and added the same: at another place, no setting changes)
+    moved = set(r[3][0][1] for r in rows if [m for m, t in r[3]] == ["-"]) & set(
+        r[3][0][1] for r in rows if [m for m, t in r[3]] == ["+"])
+    kept = [r for r in rows if not (len(r[3]) == 1 and r[3][0][1] in moved)]
+    return kept + ([(LAYOUT, "", "", [])] if removed or added or len(kept) < len(rows) else [])
 
 
-def _notes(files, node):
-    """The notes of a node's added and removed lines: moved from or to another of its files, there already in
-    another file the JVM reads, else added or removed."""
-    where = {}
-    for name, (verdict, rows) in files.items():
-        for mark, text, note in rows:
-            where.setdefault((mark, text), []).append(name)
-    shown = {}
-    for name, (verdict, rows) in files.items():
-        mine = []
-        for mark, text, note in rows:
-            other = [f for f in where.get(("-" if mark == "+" else "+", text), []) if f != name]
-            if mark == "+" and other:
-                note = "moved here from %s" % other[0]
-            elif mark == "-" and other:
-                note = "moved to %s" % other[0]
-            elif mark == "+":
-                there = [f for f, lines in sorted(node["texts"].items())
-                         if f != name and JVM_FILES.match(f) and JVM_FILES.match(name)
-                         and text in [line.strip() for line in lines]]
-                note = "added (%s has it too)" % there[0] if there else "added"
-            elif mark == "-":
-                note = "removed"
-            mine.append((mark, text, note))
-        shown[name] = (verdict, tuple(mine))
-    return shown
-
-
-def _changes(node):
-    """A node's changes as blocks [(heading, verdict, rows)], in the order of the view; () when none."""
-    files = {}
-    for name in sorted(set(node["diffs"]) | set(node["wholes"]), key=ac._order):
+def _sections(node):
+    """A node's changes -> [(section, (name, now, inventory, lines))] in the order of the view: each file, its
+    owner and mode, a directory, Medusa, the other sections, the OS settings."""
+    found = []
+    for name in sorted(set(node["diffs"]) | set(node["wholes"]) | set(node["perms"]) | set(node["headers"]),
+                       key=ac._order):
         if name in node["wholes"]:
-            files[name] = ("written whole (its content not shown: secrets)", ())
-            continue
-        found = _file_rows(name, node)
-        if found:
-            files[name] = (found[0], tuple(found[1]))
-    files = _notes(files, node)
-    blocks = []
-    for name in sorted(set(files) | set(node["perms"]), key=ac._order):
-        verdict, rows = files.get(name, ("", ()))
+            found.append((name, ("(whole file: secrets)", node["wholes"][name], "written", [])))
+        elif name in node["diffs"]:
+            found += [(name, row) for row in _file_rows(name, node)]
         if name in node["perms"]:
-            rows += ((" ", "owner:group mode", "%s -> %s" % node["perms"][name]),)
-        blocks.append((name, verdict, rows))
+            found.append((name, ("owner:group mode",) + tuple(node["perms"][name]) + ([],)))
+        if name in node["headers"]:
+            found.append((name, (HEADER, ac.ABSENT, "added", [])))
     for name, (before, after) in sorted(node["dirs"].items()):
-        blocks.append((name, "", ((" ", "owner:group mode", "%s -> %s" % (before, after)),)))
+        found.append((name, ("owner:group mode", before, after, [])))
     for name, before, after in node["other"]:
-        blocks.append((name, "", ((" ", "", "%s -> %s" % (before, after)),)))
-    if node["headers"]:
-        blocks.append((HEADER_TITLE, "", tuple((" ", f, "") for f in sorted(node["headers"], key=ac._order))))
-    if node["medusa"]:
-        blocks.append((ac.MEDUSA_SECTION, "", tuple((" ", i, "%s -> %s" % (b, a)) for i, b, a in node["medusa"])))
+        found.append((name, ("points to" if name.startswith("/") else "state", before, after, [])))
+    found += [(ac.MEDUSA_SECTION, (i, b, a, [])) for i, b, a in node["medusa"]]
     for section, title in ac.EXTRA_SECTIONS.items():
-        rows = tuple((" ", i, "%s -> %s" % (b, a)) for s, i, b, a in node["extra"] if s == section)
-        if rows:
-            blocks.append((title, "", rows))
-    if node["os"]:  # (a read-ahead in KB)
-        blocks.append(("OS settings", "", tuple((" ", label, "%s -> %s" % ((unit or str)(b), (unit or str)(a)))
-                                                for (label, unit), b, a in ((ac._os_setting(i), b, a)
-                                                                            for i, b, a in node["os"]))))
-    return tuple(blocks)
-
-
-def _row_lines(rows, width):
-    """A block's rows: the mark, the line, its note in a column; a note that does not fit on the next line."""
-    column = max([len(r[1]) for r in rows if len(r[1]) <= 30] + [0])
-    lines = []
-    for mark, text, note in rows:
-        lead = "    %s " % mark if mark.strip() else "    "
-        if not note:
-            lines += ac._item_lines(lead + text, width)
-            continue
-        line = lead + text.ljust(column) + "  " + note
-        if len(line) <= width:
-            lines.append(line)
-        else:
-            lines += ac._item_lines(lead + text, width) + out.fit([" " * (len(lead) + 2) + note], width)
-    return lines
+        found += [(title, (i, b, a, [])) for s, i, b, a in node["extra"] if s == section]
+    for item, b, a in node["os"]:  # (a read-ahead in KB)
+        label, unit = ac._os_setting(item)
+        found.append(("OS settings", (label, (unit or str)(b), (unit or str)(a), [])))
+    return found
 
 
 def _diff_body(diff):
@@ -169,124 +169,68 @@ def _diff_body(diff):
     return lines[at:]
 
 
-def _groups(prepared):
-    """[(names, shape, {node: blocks})] of the nodes with changes: the nodes whose files get the same (the same files,
-    the same verdicts) together, in the nodes' order; their rows may differ (a node's own address)."""
-    groups = []
-    for node in prepared:
-        blocks = _changes(node)
-        if not blocks:
-            continue
-        shape = tuple((name, verdict) for name, verdict, rows in blocks)
-        group = next((g for g in groups if g[1] == shape), None)
-        if group is None:
-            group = ([], shape, {})
-            groups.append(group)
-        group[0].append(node["name"])
-        group[2][node["name"]] = blocks
-    return groups
-
-
-def _by_rows(names, rows_of):
-    """[(the nodes, their rows)]: the nodes of a group with the same rows of a block together."""
-    found = []
+def _places(hostvars, names):
+    """{node: "dc1/rack1"} of the nodes whose DC is known: their groups of nodes said by them."""
+    found = {}
     for name in names:
-        rows = rows_of[name]
-        group = next((g for g in found if g[1] == rows), None)
-        if group:
-            group[0].append(name)
-        else:
-            found.append(([name], rows))
+        mine = (hostvars or {}).get(name) or {}
+        if mine.get("cassandra_dc"):
+            found[name] = "%s/%s" % (mine["cassandra_dc"], mine.get("cassandra_rack") or "?")
     return found
 
 
-def _named(names, every, same=True):
-    """The nodes of a group as its heading says them."""
-    if len(every) > 2 and sorted(names) == sorted(every):
-        return ("the same on all %d nodes" if same else "on all %d nodes") % len(every)
-    return "on " + out.nodes(names)
+def _view(nodes, hostvars=None):
+    """The nodes -> (the table's rows, the groups, the long values, [(file, label, diff lines)], the nodes changed):
+    a row per change and set of nodes with it, the sections (files) in the view's order."""
+    prepared = [ac._prepare(n) for n in nodes or []]
+    names = [n["name"] for n in prepared]
+    groups, named = changes.Groups(names, _places(hostvars, names)), changes.Named()
+    found, order = {}, []
+    for node in prepared:
+        for section, row in _sections(node):
+            key = (section, row[0], row[1], row[2], tuple(row[3]))
+            if key not in found:
+                order.append(key)
+            found.setdefault(key, []).append(node["name"])
+    sections = sorted(set(k[0] for k in order), key=lambda s: (ac._order(s), [k[0] for k in order].index(s)))
+    rows = []
+    for section in sections:
+        rows.append(changes.Row(section, []))
+        rows += [changes.Row(key[1], key[2:4], groups.label(found[key]), key[4]) for key in order if key[0] == section]
+    diffs = []
+    for name in sorted(set(f for n in prepared for f in n["diffs"]), key=ac._order):
+        for members, body in changes.same_diffs([(n["name"], _diff_body(n["diffs"][name])) for n in prepared
+                                                 if name in n["diffs"]]):
+            diffs.append((name, groups.counted(members), body))
+    return rows, groups, named, diffs, set(n for members in found.values() for n in members)
 
 
 def cassandra_apply_config_changes(nodes, check=False, width="terminal", show_diff=False, diff_file="", margin=0,
-                                   cwd=None):
-    """nodes: as cassandra_apply_config_diff takes them -> the view's lines: its title (WILL CHANGE, WOULD CHANGE
-    under check; with the nodes when they are all the same: "WILL CHANGE  the same on all 24 nodes"), then each group
-    of nodes whose files get the same, its blocks (a file, what it gets, its rows; the rows of its nodes apart when
-    they differ, "on node3") 2 columns in; [] when nothing changes.
-    show_diff (--diff): under each file its unified diff, once per group of nodes with the same one, DIFF_LINES at
-    most (the rest: the .diff file, diff_file); without, a last line names diff_file. width: the lines fit in it
-    ("terminal": the terminal's, WIDTH at most), margin columns less (the caller's indent); a diff line too long is
-    cut (_cut: its next parts on lines starting with CONTINUED).
+                                   cwd=None, hostvars=None):
+    """nodes: the nodes' compare data (cassandra_apply_config's _prepare); hostvars: their DC and rack -> the view's
+    lines: its title
+    (WILL CHANGE, WOULD CHANGE under check; what changes, on how many nodes), then the change table, the groups of
+    nodes, the long values; [] when nothing changes.
+    show_diff (--diff): each file's unified diff, once per group of nodes with the same one, DIFF_LINES at most (the
+    rest: the .diff file, diff_file); without, a last line names diff_file. width: the lines fit in it ("terminal":
+    the terminal's, WIDTH at most), margin columns less (the caller's indent); a diff line is never cut.
     cwd: diff_file said from it when it is under it."""
     diff_file = out.path_from(diff_file, cwd) if diff_file and cwd else diff_file
     width = min(ac._width(width, margin), WIDTH - margin) if str(width) == "terminal" else ac._width(width, margin)
     width = width or WIDTH
-    prepared = [ac._prepare(n) for n in nodes or []]
-    by_name = dict((n["name"], n) for n in prepared)
-    every = [n["name"] for n in prepared]
-    groups = _groups(prepared)
-    if not groups:
+    rows, groups, named, diffs, changed = _view(nodes, hostvars)
+    if not rows:
         return []
-    title = WOULD if check else WILL
-    lines = []
-    for names, shape, blocks_of in groups:
-        split = [_by_rows(names, dict((n, blocks_of[n][i][2]) for n in names)) for i in range(len(shape))]
-        heading = _named(names, every, same=all(len(s) == 1 for s in split))
-        if len(groups) == 1 and heading.startswith(("the same", "on all")):
-            title += "  " + heading
-        else:
-            lines += out.fit([heading], width)
-        for (name, verdict), by_rows in zip(shape, split):
-            lines += out.fit(["  %s  %s" % (name, verdict) if verdict else "  " + name], width)
-            for members, rows in by_rows:
-                if len(by_rows) > 1:
-                    lines += out.fit(["   on %s:" % out.nodes(members)], width)
-                lines += _row_lines(rows, width)
-            if show_diff and name in by_name[names[0]]["diffs"]:
-                lines += _diff_lines(name, names, every, by_name, diff_file, width)
+    sections = [r.name for r in rows if not r.cells]
+    what = ", ".join(sections) if len(sections) <= 2 else out.plural(len(sections), "item")
+    lines = ["%s  %s  %s" % (WOULD if check else WILL, what, out.plural(len(changed), "node"))]
+    lines += [" "] + changes.screen(COLUMNS, rows, groups, named, width)
+    if show_diff:
+        for name, label, body in diffs:
+            lines += [" "] + changes.diff_lines(label, name, body, DIFF_LINES, diff_file or "")
     # (the .diff file is written only when a file has a diff: not for header lines or OS settings alone)
-    if not show_diff and diff_file and any(n["diffs"] for n in prepared):
-        lines += _naming(["real diffs:"], diff_file, width)
-    return [title] + lines
-
-
-def _cut(line, width):
-    """A diff line ("      " + its text) on the screen in width: cut, each next part on a line of its own starting
-    with CONTINUED where the diff's own lines have their +, - or space (no line of a unified diff starts so; the
-    .diff file has it whole) -> [line]."""
-    head = "      "
-    line = line.expandtabs()  # (a tab takes up to 8 columns on the screen: counted as such)
-    if len(line) <= width:
-        return [line]
-    parts, rest = [line[:width]], line[width:]
-    room = max(10, width - len(head) - len(CONTINUED))
-    while rest:
-        parts.append(head + CONTINUED + rest[:room])
-        rest = rest[room:]
-    return parts
-
-
-def _diff_lines(name, names, every, by_name, diff_file, width):
-    """A file's unified diff under it: once per group of its nodes with the same one, DIFF_LINES at most, every line
-    in width (a diff line too long cut, _cut)."""
-    by_diff = []
-    for n in names:
-        diff = _diff_body(by_name[n]["diffs"].get(name, ""))
-        group = next((g for g in by_diff if g[1] == diff), None)
-        if group:
-            group[0].append(n)
-        else:
-            by_diff.append(([n], diff))
-    lines = []
-    for members, body in by_diff:
-        said = ("all %d nodes" % len(every)) if len(every) > 2 and sorted(members) == sorted(every) \
-            else out.nodes(members)
-        lines += out.fit(["    %s diff on %s:" % ("same" if len(members) > 1 else "its", said)], width)
-        lines += [cut for line in body[:DIFF_LINES] for cut in _cut("      " + line, width)]
-        if len(body) > DIFF_LINES and diff_file:
-            lines += _naming(["      (%d more lines: see" % (len(body) - DIFF_LINES)], diff_file + ")", width)
-        elif len(body) > DIFF_LINES:  # (no .diff file written)
-            lines.append("      (%d more lines not shown)" % (len(body) - DIFF_LINES))
+    if diff_file and diffs and not show_diff:
+        lines += [" "] + _naming(["full diff:"], diff_file, width)
     return lines
 
 
@@ -334,43 +278,29 @@ def _naming(words, path, width):
     return lines + [line]
 
 
-def cassandra_apply_config_diff_text(nodes, cluster="", check=False, asked=True):
-    """nodes: as cassandra_apply_config_diff takes them -> the text of the .diff file: every file's unified diff (masked
-    as the role's), once per group of nodes with the same one; "" when no file has one."""
-    prepared = [ac._prepare(n) for n in nodes or []]
-    every = [n["name"] for n in prepared]
-    files = sorted(set(f for n in prepared for f in n["diffs"]), key=ac._order)
-    text = []
-    for name in files:
-        by_diff = []
-        for node in prepared:
-            if name not in node["diffs"]:
-                continue
-            diff = _diff_body(node["diffs"][name])
-            group = next((g for g in by_diff if g[1] == diff), None)
-            if group:
-                group[0].append(node["name"])
-            else:
-                by_diff.append(([node["name"]], diff))
-        for members, diff in by_diff:
-            said = ("all %d nodes" % len(every)) if len(every) > 2 and sorted(members) == sorted(every) \
-                else out.full_list(members)
-            text += ["== %s  on %s" % (name, said)] + diff + [""]
-    if not text:
-        return ""
-    head = "%s: the files' diffs (%s), secrets masked" % (
-        " ".join(w for w in ("apply_config", "--check" if check else "", str(cluster or "")) if w),
-        "what a real run would write" if check else "what this run writes once you answer yes" if asked
-        else "what this run writes")
-    return "\n".join([head, ""] + text)
-
-
 def cassandra_apply_config_diff_warning(error, path, width=WIDTH):
     """The WARNING of a .diff file not written: the error as observed, then the file's path on lines of its own
     (cut after a /, _naming), then where another dir is set; every line in width -> [line]."""
     return _cut_words("WARNING  the files' diffs of this run were not written: %s" % (error or "no error said"),
                       int(width), "  ") + _naming(["  the file:"], str(path), int(width)) + [
         "  cassandra_run_report_dir can name another dir"]
+
+
+def cassandra_apply_config_diff_text(nodes, cluster="", check=False, asked=True, hostvars=None):
+    """nodes, hostvars: as cassandra_apply_config_changes takes them -> the text of the .diff file: the groups of nodes as the
+    screen names them, then every file's unified diff (masked as the role's), once per group of nodes with the same
+    one; "" when no file has one."""
+    dummy, groups, dummy2, diffs, dummy3 = _view(nodes, hostvars)
+    if not diffs:
+        return ""
+    head = "%s: the files' diffs (%s), secrets masked" % (
+        " ".join(w for w in ("apply_config", "--check" if check else "", str(cluster or "")) if w),
+        "what a real run would write" if check else "what this run writes once you answer yes" if asked
+        else "what this run writes")
+    text = [head, ""] + [line.rstrip() for line in groups.lines()]
+    for name, label, body in diffs:
+        text += [""] + changes.diff_lines(label, name, body)
+    return "\n".join(text)
 
 
 class FilterModule(object):

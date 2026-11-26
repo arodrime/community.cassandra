@@ -574,16 +574,19 @@ def test_apply_config_reads_every_node_and_puts_the_settings_side_by_side():
     live = {"node1": "concurrent_reads: 48\nkeystore_password: s3cret\n", "node2": "concurrent_reads: 32\nkeystore_password: s3cret\n",
             "node3": "concurrent_reads: 32\nkeystore_password: s3cret\n"}
     hostvars = dict((h, {"_cassandra_config_items": items[h], "cassandra_apply_config_live": {"results": [
-        {"cassandra_apply_config_file": "cassandra.yaml", "content": base64.b64encode(live[h].encode()).decode()}]}})
-        for h in items)
+        {"cassandra_apply_config_file": "cassandra.yaml", "content": base64.b64encode(live[h].encode()).decode()}]},
+        "cassandra_dc": "dc1", "cassandra_rack": "rack1"}) for h in items)
     variables = {"ansible_play_hosts": list(items), "hostvars": hostvars, "ansible_verbosity": 0}
     templar = templar_for(variables)
     assert templar.template(trust_as_template(listed["ansible.builtin.set_fact"]["_cassandra_apply_config_differ"])) == ["cassandra.yaml"]
     templar = templar_for(dict(variables, **dict(trusted(side["vars"]), _diff_path="/p/reports/c/apply_config-x.diff"),
                                ansible_check_mode=False, ansible_diff_mode=False))
     lines = templar.template(trust_as_template(side["ansible.builtin.set_fact"]["cassandra_apply_config_diff"]))
-    assert lines == ["WILL CHANGE", "on node1", "  cassandra.yaml  rewritten", "    concurrent_reads  48 -> 32",
-                     "real diffs: /p/reports/c/apply_config-x.diff"]
+    # (the change format: the variable, the line of the file under it, the group of nodes by DC/rack)
+    assert lines == ["WILL CHANGE  cassandra.yaml  1 node", " ", "variable / line in the file   now  inventory  nodes",
+                     " ", "cassandra.yaml", "  cassandra_concurrent_reads  48   32         group 1",
+                     "    - concurrent_reads: 48", "    + concurrent_reads: 32", " ", "group 1 (1)   dc1/rack1   node1",
+                     " ", "full diff: /p/reports/c/apply_config-x.diff"]
 
 
 # node_operation.yml and restart_batch.yml: test_check_mode_results.py

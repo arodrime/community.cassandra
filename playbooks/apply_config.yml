@@ -1466,16 +1466,17 @@
         # with --diff the files' diffs under them, else the .diff file named
         cassandra_apply_config_diff: >-
           {{ _nodes | community.cassandra.cassandra_apply_config_changes(check=ansible_check_mode, width='terminal',
-               margin=2, show_diff=ansible_diff_mode | bool, diff_file=_diff_path, cwd=lookup('ansible.builtin.env', 'PWD')) }}
+               margin=2, show_diff=ansible_diff_mode | bool, diff_file=_diff_path, cwd=lookup('ansible.builtin.env', 'PWD'),
+               hostvars=hostvars) }}
         # the same naming no .diff file: the view when it could not be written (below)
         _cassandra_apply_config_diff_unnamed: >-
           {{ _nodes | community.cassandra.cassandra_apply_config_changes(check=ansible_check_mode, width='terminal',
-               margin=2, show_diff=ansible_diff_mode | bool) }}
+               margin=2, show_diff=ansible_diff_mode | bool, hostvars=hostvars) }}
         # every file's diff, once per group of nodes with the same one: written next to the run's report (below)
         cassandra_apply_config_diff_path: "{{ _diff_path }}"
         cassandra_apply_config_diff_text: >-
           {{ _nodes | community.cassandra.cassandra_apply_config_diff_text(_cluster, ansible_check_mode,
-               cassandra_operation_confirm | default(true) | bool) }}
+               cassandra_operation_confirm | default(true) | bool, hostvars) }}
         # 5.0: the nodes the run moves to storage_compatibility_mode NONE (the plan says it is the point of no return):
         # their cassandra.yaml written with it, or at NONE already while Cassandra runs an earlier mode (restarted);
         # not one that runs NONE already (read over CQL or logged at its start: its file written back)

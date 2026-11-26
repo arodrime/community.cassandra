@@ -26,7 +26,9 @@ with warnings.catch_warnings():  # already done under ansible-test
     init_plugin_loader()
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config import (  # noqa: E402 pylint: disable=wrong-import-position
-    cassandra_apply_config_diff, cassandra_apply_config_outcomes, cassandra_apply_config_warnings)
+    cassandra_apply_config_outcomes, cassandra_apply_config_warnings)
+from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import (  # noqa: E402 pylint: disable=wrong-import-position
+    cassandra_apply_config_changes)
 from ansible_collections.community.cassandra.tests.unit.roles.config_reader import SNITCHES, compare  # noqa: E402 pylint: disable=wrong-import-position
 from ansible_collections.community.cassandra.tests.unit.task_files import load_tasks  # noqa: E402 pylint: disable=wrong-import-position
 from ansible_collections.community.cassandra.tests.unit.helpers import render_as_given, trusted, with_apply_config_view
@@ -204,12 +206,13 @@ def test_a_deleted_config_file_is_shown_and_written_back(tmp_path, series, delet
             mark + " n2: " + warning[len("WARNING  "):])
 
     # the view of what differs: the file, absent on n2, written whole
-    view = cassandra_apply_config_diff([
+    view = cassandra_apply_config_changes([
         {"name": "n1", "items": [], "live": [], "stats": [], "dir_stats": []},
         {"name": "n2", "items": role["_cassandra_config_items"],
          "live": [{"cassandra_apply_config_file": deleted}],  # read by apply_config: not there, no content
-         "stats": role["cassandra_config_live_stat"]["results"], "dir_stats": []}])
-    assert view[1:] == [deleted + "  on n2", "  file  absent  written whole"]
+         "stats": role["cassandra_config_live_stat"]["results"], "dir_stats": []}], width=79)
+    at = view.index(deleted)
+    assert view[at + 1].split()[-4:] == ["absent", "written", "group", "1"], view
 
 
 def test_the_role_reads_a_missing_live_cassandra_yaml_as_none():
@@ -280,10 +283,10 @@ def jmx_apply(role):
              {"name": "n2", "todo": facts["cassandra_apply_config_todo"] in (True, "True"), "then": facts["cassandra_apply_config_then"],
               "result": "nothing to apply", "notes": facts["cassandra_apply_config_notes"], "kept_running": facts["cassandra_apply_config_kept_running"],
               "why": facts["cassandra_apply_config_restart_why"]}]
-    view = cassandra_apply_config_diff([
+    view = cassandra_apply_config_changes([
         {"name": "n1", "items": [], "live": [], "stats": [], "dir_stats": []},
         {"name": "n2", "items": role["_cassandra_config_items"], "live": [], "stats": role["cassandra_config_live_stat"]["results"],
-         "dir_stats": []}])
+         "dir_stats": []}], width=79)
     return facts, cassandra_apply_config_outcomes(nodes, plan=True), view
 
 
@@ -307,7 +310,8 @@ def test_a_deleted_jmx_file_is_shown_and_written_back(tmp_path, deleted, initial
             "access": "write + restart (jmxremote.access: read at start)"}[deleted]
     assert plan == ["n2  %s" % said, "n1  up to date"]
     # the view: the file, absent on n2, written whole (never its content)
-    assert view[1:] == ["jmxremote.%s  on n2" % deleted, "  file  absent  written whole"]
+    at = view.index("jmxremote." + deleted)
+    assert view[at + 1].split()[-4:] == ["absent", "written", "group", "1"], view
     if deleted == "access":  # local JMX logs in no one: its rights change nothing
         facts, plan, dummy = jmx_apply(dict(role, cassandra_local_jmx=True))
         assert facts["cassandra_apply_config_then"] == "none"
@@ -388,11 +392,10 @@ def test_other_jmx_rights_restart_the_node(tmp_path):
     facts, plan, view = jmx_apply(role)
     assert facts["cassandra_apply_config_then"] == "restart"
     assert plan == ["n2  write + restart (jmxremote.access: read at start)", "n1  up to date"]
-    assert view == ["Item    Node                   Inventory",
-                    "jmxremote.password  on n2",
-                    "  file  other users or rights  written whole",
-                    "jmxremote.access  on n2",
-                    "  file  other users or rights  written whole"]
+    for name in ("jmxremote.password", "jmxremote.access"):  # (the long value by its name, whole below)
+        assert view[view.index(name) + 1].split() == ["(whole", "file:", "secrets)", "whole_file_secrets_1", "written",
+                                                      "group", "1"], view
+    assert view[view.index("whole_file_secrets_1") + 1] == "    other users or rights"
     assert not [line for line in view if "s3cret" in line or "ops " in line]  # no content shown
 
 

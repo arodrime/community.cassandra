@@ -41,6 +41,7 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious
     LINES as SUSPICIOUS_LINES, REPLACE, finding_lines, suspicious)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_output import terminal_width
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_jvm_options as jvm
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_differences as differences
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
@@ -1675,27 +1676,49 @@ def _variable(path):
     return path.split(".")[0]
 
 
-def _differs_entries(report, differs):
-    """Each setting that differs: a table of its values (every one, with its nodes), then where they are set; on the
-    screen, a value per node (more than 5 nodes with one of their own) is one row, each in the report."""
-    entries = []
-    plans = _differs_plans(report) if differs and not report.screen else {}
+def _places(report):
+    """{node: "dc1/rack1"} of the nodes read: the groups of nodes said by them."""
+    return dict((n["name"], "%s/%s" % (n["dc"], n.get("rack") or "?")) for n in report.layout.get("nodes") or []
+                if n.get("dc"))
+
+
+def _where_word(place):
+    """Where the import writes a value for a node, in a word: host_vars, the group of its group_vars, a file of
+    yours by its name."""
+    return place[len("group_vars/"):] if place.startswith("group_vars/") else os.path.basename(place) or "default"
+
+
+def _differs_table(report, differs):
+    """The settings that differ in the change format (plugin_utils/cassandra_changes.py): now (the nodes' value) |
+    inventory (what the import writes: the same) | where (host_vars, a group, a file of yours) | nodes, then the groups
+    of nodes, the long values; on the screen, a value per node (more than 5 nodes with one of their own) one row."""
+    groups, named, rows = changes.Groups(report.everyone, _places(report)), changes.Named(), []
     for path, values in differs:
         own = [(v, m) for v, m in values if len(m) == 1 and v not in (COLLECTION_DEFAULT, "(not set)")]
         own = own if report.screen and len(own) > 5 else []
-        rows = [(_shown_value(v, path), _who(report, members), "") for v, members in values if (v, members) not in own]
+        shown = [(_shown_value(v, path), m) for v, m in values if (v, m) not in own]
         if own:
-            rows.append(("%d values, one per node (each in the report)" % len(own),
-                         _who(report, [m[0] for dummy, m in own]), ""))
-        words = _say(report, path)
-        if words != path:
-            rows[0] = (rows[0][0], rows[0][1], words[len(path) + 1:])
-        table = out.settings_lines([(path, rows)], indent="    ", width=report.width)
-        if table[0] == "    %s:" % path or max(len(line) for line in table) > report.width:
-            # a long name, or a row that does not fit after it: the name on a line of its own, its values under it
-            # (a name longer than any column puts them there)
-            table = ["    %s:" % path] + out.settings_lines([("-" * 99, rows)], indent="     ", width=report.width)[1:]
-        entries += table
+            shown.append(("%d values, one per node (each in the report)" % len(own), [n for dummy, m in own for n in m]))
+        for i, (value, members) in enumerate(shown):
+            where = sorted(set(_where_word(_place_of(report, _variable(path), m)) for m in members))
+            where = where[0] if len(where) == 1 else "%d places" % len(where)  # (each: the report's "set in")
+            rows.append(changes.Row(path if i == 0 else "", [value, value, where], groups.label(members), variable=path))
+        line = changes.line_of(_variable(path))[1]
+        rows[-1].lines = [("", line)] if line else []
+    return changes.screen((changes.NOW, changes.INVENTORY, "where", "nodes"), rows, groups, named,
+                          min(report.width, changes.WIDTH), "    ", plain=(2,))
+
+
+def _differs_entries(report, differs):
+    """Each setting that differs: the table of their values (_differs_table); in the report, then for each where its
+    values are set and how to give every node one."""
+    if not differs:
+        return []
+    entries = _differs_table(report, differs) + [""]
+    if report.screen:  # (where each is set and how to give one value: in report.txt)
+        return entries
+    plans = _differs_plans(report)
+    for path, values in differs:
         places = []
         for dummy, members in values:
             for place in (_placed(report, _variable(path), members) or "").split(", "):
@@ -1704,9 +1727,7 @@ def _differs_entries(report, differs):
         if any(v.startswith("(in secrets.yml") for v, dummy in values):  # (a secret: in secrets.yml, never main.yml)
             places = [p.replace("/main.yml", "/secrets.yml") for p in places]
         moving = " Changing it moves data: a task for an experienced operator." if _variable(path) in DATA_DIRS else ""
-        if report.screen:  # (the table only: where it is set and how to give one value, in report.txt)
-            entries += [""]
-            continue
+        entries.append("    %s" % _say(report, path))
         entries += fill_text("set in %s.%s" % (", ".join(places) or "the collection's default", moving),
                              report.width, "      ")
         step = plans.get(path)
@@ -1901,21 +1922,21 @@ def _writes(report, self_check):
 
 
 def _writes_diff_lines(report, self_check):
-    """The details' section of the files the next apply_config rewrites with no effect: each file's diff, once per
-    group of nodes with the same one -> [line]; none when the self-check found differences (a file rewritten then
-    may carry them: SELF-CHECK says them)."""
+    """The details' section of the files the next apply_config rewrites with no effect: the groups of nodes, then each
+    file's diff once per group of nodes with the same one (plugin_utils/cassandra_changes.py) -> [line]; none when the
+    self-check found differences (a file rewritten then may carry them: SELF-CHECK says them)."""
     if any(check.get("differences") for check in (self_check or {}).values()):
         return []
-    found = {}
-    for name in report.names:
-        for w in ((self_check or {}).get(name) or {}).get("writes") or []:
-            if w["what"] != "header":
-                found.setdefault((w["file"], tuple(w["diff"])), []).append(name)
-    lines = []
-    for (f, diff), members in sorted(found.items()):
-        lines.append("  %s on %s:" % (f, out.nodes(members)))
-        lines += ["    " + line for line in diff] if diff else ["    (its diff not shown: passwords)"]
-    return ["", "%s  (their diffs)" % WRITES_DIFFS] + lines if lines else []
+    groups, lines = changes.Groups(report.names, _places(report)), []
+    files = sorted(set(w["file"] for name in report.names
+                       for w in ((self_check or {}).get(name) or {}).get("writes") or [] if w["what"] != "header"))
+    for f in files:
+        diffs = [(name, w["diff"]) for name in report.names for w in ((self_check or {}).get(name) or {}).get(
+            "writes") or [] if w["what"] != "header" and w["file"] == f]
+        for members, diff in changes.same_diffs(diffs):
+            lines += [""] + (changes.diff_lines(groups.counted(members), f, diff) if diff else [
+                "same diff on %s" % groups.counted(members), "(%s: its diff not shown, passwords)" % f])
+    return ["", "%s  (their diffs)" % WRITES_DIFFS, ""] + groups.lines() + lines if lines else []
 
 
 # the unit the next apply_config writes (cassandra_service): at the node's next restart, apply_config's note says
