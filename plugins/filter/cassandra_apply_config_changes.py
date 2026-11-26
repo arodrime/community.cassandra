@@ -70,7 +70,8 @@ def _active(name, lines):
             found.append(kept.strip(" \t\r"))
         return found
     if name.endswith((".yaml", ".yml")):
-        return [(lambda text: text if text.strip() else "")(_uncommented(line).rstrip(" \t\r")) for line in lines]
+        texts = [_uncommented(line).rstrip(" \t\r") for line in lines]
+        return [text if text.strip() else "" for text in texts]
     marks = "#!" if name.endswith(".properties") else "#"
     return [_uncommented(line, marks).strip(" \t\r") for line in lines]
 
