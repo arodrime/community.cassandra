@@ -65,11 +65,12 @@ def test_the_owner_s_logback_check_screen(tmp_path):
     # inventory | nodes, the groups once by DC/rack, the long values by name; the diffs only with --diff
     nodes, hostvars = logback_cluster(tmp_path)
     lines = cassandra_apply_config_changes(nodes, check=True, width=77, diff_file="reports/c/apply_config-check.diff",
-                                           hostvars=hostvars)
+                                           hostvars=hostvars, cluster="uat")
     assert lines == golden_lines(os.path.join(FIXTURES, "apply_config_changes_check.txt"), lines)
     assert "" not in lines and all(len(line) <= 77 for line in lines)  # (a blank line: a space, never a rule)
     shown = cassandra_apply_config_changes(nodes, check=True, width=77, show_diff=True,
-                                           diff_file="reports/c/apply_config-check.diff", hostvars=hostvars)
+                                           diff_file="reports/c/apply_config-check.diff", hostvars=hostvars,
+                                           cluster="uat")
     assert shown == golden_lines(os.path.join(FIXTURES, "apply_config_changes_check_diff.txt"), shown)
     assert shown[:len(lines) - 2] == lines[:-2]  # (the same, then the diffs instead of the .diff file's name)
     # a diff line is never cut: longer than the screen, as it is
@@ -95,6 +96,7 @@ def test_groups_of_nodes_and_a_changed_value(tmp_path):
         "  cassandra_concurrent_reads  48   32         group 1",
         "    - concurrent_reads: 48",
         "    + concurrent_reads: 32",
+        " ",
         "  cassandra_concurrent_reads  64   32         group 2",
         "    - concurrent_reads: 64",
         "    + concurrent_reads: 32",
@@ -146,9 +148,10 @@ def test_header_owner_and_mode(tmp_path):
                                         "before": "root:root 0640", "after": "cassandra:cassandra 0640"}])
     node.items.append({"item": "/etc/cassandra/conf/cassandra.yaml", "header": True})
     lines = changes(node)
-    assert lines[4:8] == [
+    assert lines[4:9] == [
         "cassandra.yaml",
         '  header "# Managed by Ansible"  absent          added               group 1',
+        " ",  # (a blank line between two files)
         "cassandra-env.sh",
         "  owner:group mode               root:root 0640  owner_group_mode_1  group 1"]
     assert lines[-2:] == ["owner_group_mode_1", "    cassandra:cassandra 0640"]

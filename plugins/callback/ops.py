@@ -356,24 +356,25 @@ def _import_head(texts, top):
 _TABLE_HEAD = re.compile(r"^(\s*)variable / line in the file\s+(now)\s+(inventory)\s+(\S)")
 _DIFF_HEAD = re.compile(r"^(\s*)--- \S.* \(now\)$")
 _FILE_LINE = re.compile(r"^\s+([-+]) ")
+# what follows a change table: its groups of nodes, its long values, a file diff, the .diff file named
+_TABLE_END = re.compile(r"^\s*(group \d+ +\(|\w+_\d+( \(default.*\))?$|same diff on |full diff: )")
 _DIFF_MARKS = {"+": "COLOR_DIFF_ADD", "-": "COLOR_DIFF_REMOVE", "@": "COLOR_DIFF_LINES"}
 
 
 class Changes(object):
-    """The colours of the change format in a message, line by line: under a change table's head (up to the blank
-    line after its rows), its now column red and its inventory column green, a file line under a variable by its
-    mark; in a file diff (from its --- line to a line that is none of a diff's), a + line green, a - line red, a @@
+    """The colours of the change format in a message, line by line: under a change table's head (up to what
+    follows it, _TABLE_END, or a line less indented than its head), its now column red and its inventory column
+    green, a file line under a variable by its mark; in a file diff (from its --- line to a line that is none of a diff's), a + line green, a - line red, a @@
     line as Ansible's diff lines (COLOR_DIFF_ADD, COLOR_DIFF_REMOVE, COLOR_DIFF_LINES). parts(line): [(text, colour
     name or None)], None for a line of no table nor diff."""
 
     def __init__(self):
         self.table = self.diff = None
-        self.rows = False
 
     def parts(self, line):
         head = _TABLE_HEAD.match(line)
         if head:
-            self.table, self.rows, self.diff = (head.start(2), head.start(3), head.start(4)), False, None
+            self.table, self.diff = (len(head.group(1)), head.start(2), head.start(3), head.start(4)), None
             return [(line, None)]
         if _DIFF_HEAD.match(line):
             self.diff, self.table = len(line) - len(line.lstrip(" ")), None
@@ -383,15 +384,14 @@ class Changes(object):
                 self.diff = None  # (past the diff)
                 return None
             return [(line, _DIFF_MARKS.get(line[at:at + 1]))]
-        if self.table:
-            if not line.strip():
-                self.table = None if self.rows else self.table
+        if self.table and line.strip():
+            indent, now, inventory, last = self.table
+            if _TABLE_END.match(line) or len(line) - len(line.lstrip()) < indent:
+                self.table = None  # (past the table)
                 return None
-            self.rows = True
             mark = _FILE_LINE.match(line)
-            if mark and len(line) - len(line.lstrip()) < self.table[0]:
+            if mark and len(line) - len(line.lstrip()) < now:
                 return [(line, _DIFF_MARKS[mark.group(1)])]
-            now, inventory, last = self.table
             return [(line[:now], None), (line[now:inventory], "COLOR_DIFF_REMOVE"),
                     (line[inventory:last], "COLOR_DIFF_ADD"), (line[last:], None)]
         return None

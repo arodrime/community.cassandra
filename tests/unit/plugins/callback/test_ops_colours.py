@@ -233,5 +233,10 @@ def test_the_change_format_now_red_inventory_green_diff_lines_by_their_mark():
     assert [p[0][1] for p in parts[9:16]] == ["COLOR_DIFF_REMOVE", "COLOR_DIFF_ADD", "COLOR_DIFF_LINES", None,
                                               "COLOR_DIFF_REMOVE", None, "COLOR_DIFF_ADD"]
     assert parts[16] is None and parts[17] is None  # (past the diff)
+    # (owner, 2026-11-26: air) a blank line between two variables: the table goes on, up to its groups
+    changes = Changes()
+    parts = [changes.parts(line) for line in [head, "   ", lines[3], "   ", lines[3], "  group 1 (2)   n1  n2"]]
+    assert parts[1] is None and parts[3] is None and parts[4] == parts[2] and parts[2][1][1] == "COLOR_DIFF_REMOVE"
+    assert parts[5] is None
     # drift's table (group 1 | group 2): no direction, no colour
     assert Changes().parts("  variable / line in the file  group 1  group 2") is None

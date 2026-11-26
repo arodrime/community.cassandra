@@ -44,11 +44,10 @@ WIDTH = 79
 HEAD = "variable / line in the file"
 NOW, INVENTORY = "now", "inventory"
 PER_LINE = 4  # node names per line in a group
-WHOLE_FROM = 25  # from this many nodes in the run, a group's whole DC or rack said by its name ("dc1  all 36 nodes")
+WHOLE_FROM = 50  # from this many nodes in the run, a group's whole DC or rack said by its name ("dc1  all 36 nodes")
 VALUE_MOST = 20  # a longer value is shown by a name, whole under the table
 NAME_MOST = 34  # a longer variable: its values on the next line
 GAP = "  "
-ELLIPSIS = u"…"
 
 
 def _natural(name):
@@ -192,16 +191,13 @@ def cell(variable, value, named, most=VALUE_MOST):
     return named.name(variable, value, tag, most)
 
 
-def _fit_line(text, width):
-    """A line of the file under its variable: cut to width with an ellipsis (whole in the diff)."""
-    return text if len(text) <= width else text[:max(1, width - 1)] + ELLIPSIS
-
-
 def table(columns, rows, named, width=WIDTH, indent="", plain=()):
     """The lines of a change table: its head (HEAD, then columns), a blank line, each row (a section's title: a row
-    without cells, a file's name; its rows 2 columns further in), its file lines under it. A value longer than its
-    column's room by its name (named; never in the columns of plain, their indexes), a name too long for its column
-    its values on the next line, in their columns."""
+    without cells, a file's name, a blank line above it; its rows 2 columns further in), its file lines under it
+    (a blank line between two variables when one has some). A value longer than its column's room by its name
+    (named; never in the columns of plain, their indexes), a name too long for its column its values on the next
+    line, in their columns; a line of the file longer than the width by its name too ("log_pattern_line_1"), never
+    cut."""
     if not rows:
         return []
     values = len(columns) - 1
@@ -220,18 +216,29 @@ def table(columns, rows, named, width=WIDTH, indent="", plain=()):
         return GAP.join(c.ljust(rooms[i]) for i, c in enumerate(texts)) + GAP + after
 
     lines = [(indent + HEAD.ljust(deep + name_room) + GAP + values_of(columns[:-1], columns[-1])).rstrip(), " "]
-    for row in rows:
+    # each variable's rows (its first row named, the next ones its other values): whether it has lines of the file
+    filed, at = [False] * len(rows), 0
+    for i, row in enumerate(rows):
+        at = i if row.name or not row.cells else at
+        filed[at] = filed[at] or bool(row.lines)
+    above = False  # (the variable above has lines of the file)
+    for i, row in enumerate(rows):
         if not row.cells:  # a section's title (a file)
-            lines.append(indent + row.name)
+            lines += ([" "] if lines[-1] != " " else []) + [indent + row.name]
+            above = False
             continue
         lead = indent + " " * deep
+        if row.name and (above or filed[i]) and i and rows[i - 1].cells:
+            lines.append(" ")  # (air between two variables when one has lines of the file)
+        above = filed[i] if row.name else above
         if len(row.name) <= name_room:
             lines.append((lead + row.name.ljust(name_room) + GAP + values_of(cells[id(row)], row.last)).rstrip())
         else:
             lines += [lead + row.name, (" " * start + values_of(cells[id(row)], row.last)).rstrip()]
         for mark, text in row.lines:
             head = lead + "  " + (mark + " " if mark else "")
-            lines.append(head + _fit_line(text, width - len(head)))
+            fits = len(head) + len(text) <= width
+            lines.append(head + (text if fits else named.name(row.variable + " line", text, most=VALUE_MOST)))
     return lines
 
 
@@ -286,7 +293,7 @@ PLACEHOLDER = u"\x00"
 
 class Written(object):
     """A line a template writes: its pattern (a regular expression of its fixed text, a value where the template
-    puts one), its shape ("<pattern>…</pattern>"), its variables (the first: the one the line is said by), the
+    puts one), its shape ("<pattern>{{ cassandra_log_pattern }}</pattern>"), its variables (the first: the one the line is said by), the
     group of the pattern that holds its value (None: none), the switch that writes the line (its variable is true:
     (variable, whether "not" turns it)), its YAML key path."""
 
@@ -298,7 +305,9 @@ class Written(object):
         self.size = len("".join(fixed).replace(" ", ""))
         words = [r"\s+".join(re.escape(w) for w in f.split()) for f in fixed]
         self.pattern = re.compile(r"\s*" + "(.*?)".join(words) + r"\s*$")
-        self.shape = ELLIPSIS.join(f for f in fixed).strip()
+        # (the line as the template writes it: its variable's value where it goes, the rest of its Jinja left out)
+        self.shape = "".join(f + ("{{ %s }}" % variables[0] if i + 1 == self.group else "")
+                             for i, f in enumerate(fixed)).strip()
         self.variables, self.switch, self.path = variables, switch, path
 
 
@@ -371,13 +380,14 @@ def variable_of(name, line, key=None):
 
 @functools.lru_cache(maxsize=None)
 def line_of(variable):
-    """The shape of the line of a file a variable writes ("<pattern>…</pattern>", "concurrent_reads: …"), its
-    file first ("logback.xml"), (None, None) when no template writes it alone on a line."""
+    """The line of a file a variable writes, as its template writes it ("<pattern>{{ cassandra_log_pattern
+    }}</pattern>", "<jmxConfigurator />" for a line written when it is true), its file first ("logback.xml"); (None,
+    None) when no template writes it on a line of its own."""
     for name in ("cassandra.yaml", "cassandra-env.sh", "jvm-server.options", "jvm11-server.options",
                  "jvm17-server.options", "cassandra-rackdc.properties", "logback.xml"):
         # (a line that writes its value, or that it writes when true)
         mine = [w for w in written(name) if w.variables[:1] == [variable] and (w.group or w.switch)]
         if mine:  # (the least fixed text: the line itself, not a line it is put in)
             w = min(mine, key=lambda w: w.size)
-            return name, w.shape.strip(ELLIPSIS + " ") if w.switch else w.shape.lstrip(ELLIPSIS + " ")
+            return name, w.shape
     return None, None

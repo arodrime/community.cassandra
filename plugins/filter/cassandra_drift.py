@@ -473,7 +473,7 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     look = [(row, text.format(nodes=who_text(names, everyone, groups, full=False)), fix)
             for row, names, text, fix in suspicious(values)]
     screen = {"nodes": len(everyone), "look": _look_screen(look, width),
-              "between": _between_screen(items, by_name, everyone, width),
+              "between": _between_screen(items, by_name, everyone, width, cluster),
               "fixes": _fix_guide(items, rows, commands, width, FIXES_SHOWN, room),
               "stock": _stock_screen(rows, kept, who, width)}
     # (a blank line inside a section: a space, as on the screen; an empty one is a rule there)
@@ -715,11 +715,12 @@ def _between_table(items, nodes, everyone, width, indent="", shown=None):
     return changes.screen(head, rows, groups, named, width, indent)
 
 
-def _between_screen(items, nodes, everyone, width):
-    """BETWEEN NODES on the screen: the table of BETWEEN_SHOWN settings at most (_between_table)."""
+def _between_screen(items, nodes, everyone, width, cluster=""):
+    """BETWEEN NODES on the screen: the cluster, the table of BETWEEN_SHOWN settings at most (_between_table)."""
+    head = "  ".join(w for w in ("BETWEEN NODES", str(cluster or "")) if w)
     if not items:
-        return ["BETWEEN NODES  none: every node has the same value of every setting"]
-    lines = ["BETWEEN NODES  %s" % out.plural(len(items), "setting differs", "settings differ"), " "]
+        return ["%s  none: every node has the same value of every setting" % head]
+    lines = ["%s  %s" % (head, out.plural(len(items), "setting differs", "settings differ")), " "]
     lines += _between_table(items, nodes, everyone, width, "  ", BETWEEN_SHOWN)
     if len(items) > BETWEEN_SHOWN:
         lines += [" ", "  %d more: see BETWEEN NODES in the report" % (len(items) - BETWEEN_SHOWN)]

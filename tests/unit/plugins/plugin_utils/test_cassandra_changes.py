@@ -6,8 +6,6 @@ __metaclass__ = type
 
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
 
-ELLIPSIS = u"…"
-
 
 def test_groups_each_set_once_all_and_fixed_columns_by_place():
     everyone = ["n%d" % i for i in range(1, 25)]
@@ -33,7 +31,7 @@ def test_groups_each_set_once_all_and_fixed_columns_by_place():
         "              cassandra-node-%02d.dc1.example.net" % i for i in range(2, 6)]
     assert changes.Groups(["a"]).lines() == []
     # a large cluster: a whole DC or rack by its name, its nodes counted
-    everyone = ["n%02d" % i for i in range(1, 41)]
+    everyone = ["n%02d" % i for i in range(1, changes.WHOLE_FROM + 1)]
     places = dict((n, "dc%d/r%d" % (1 if i < 20 else 2, i // 10)) for i, n in enumerate(everyone))
     groups = changes.Groups(everyone, places)
     groups.label(everyone[:20] + everyone[20:23])
@@ -70,15 +68,20 @@ def test_the_table_head_rows_sections_and_lines_of_the_file():
         "logback.xml",
         "  cassandra_log_jmx_configurator      true           false      group 1",
         "    - <jmxConfigurator />",
+        " ",  # (air between variables with lines of the file)
         "  cassandra_log_pattern               log_pattern_1  %msg%n     group 2",
         "    - <pattern>%d{ISO8601} %msg%n here and there</pattern>",
         "    + <pattern>%msg%n</pattern>",
+        " ",
         "  cassandra_a_rather_long_variable_name_here",
         "                                      1              2          all"]
-    # every line in the width, a line of the file cut there (whole in the diff)
-    rows[1].lines = [("-", "<x>" + "y" * 100 + "</x>")]
-    lines = changes.table(("now", "inventory", "nodes"), rows, changes.Named(), width=79)
-    assert all(len(line) <= 79 for line in lines) and lines[4].endswith(ELLIPSIS)
+    # (owner, 2026-11-26) a line of the file longer than the width: never cut, by its name, whole below
+    long = "<x>" + "y" * 100 + "</x>"
+    rows[1].lines = [("-", long)]
+    named = changes.Named()
+    lines = changes.table(("now", "inventory", "nodes"), rows, named, width=79)
+    assert all(len(line) <= 79 for line in lines) and lines[4] == "    - configurator_line_1"
+    assert ("configurator_line_1", long) in named.values
     assert changes.table(("now", "inventory", "nodes"), [], named) == []
 
 
@@ -106,6 +109,8 @@ def test_the_variable_a_line_of_the_file_comes_from():
     assert changes.variable_of("cassandra.yaml", "zorglub_option: 1", "zorglub_option") == (None, None, None)
     # and the other way: the line of the file a variable writes
     assert changes.line_of("cassandra_log_jmx_configurator") == ("logback.xml", "<jmxConfigurator />")
-    assert changes.line_of("cassandra_log_pattern") == ("logback.xml", "<pattern>%s</pattern>" % ELLIPSIS)
-    assert changes.line_of("cassandra_concurrent_reads") == ("cassandra.yaml", "concurrent_reads: " + ELLIPSIS)
+    # (as the template writes it: the variable where its value goes, the rest of its Jinja left out)
+    assert changes.line_of("cassandra_log_pattern") == ("logback.xml", "<pattern>{{ cassandra_log_pattern }}</pattern>")
+    assert changes.line_of("cassandra_concurrent_reads") == ("cassandra.yaml",
+                                                             "concurrent_reads: {{ cassandra_concurrent_reads }}")
     assert changes.line_of("cassandra_version") == (None, None)

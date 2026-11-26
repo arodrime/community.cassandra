@@ -1467,11 +1467,11 @@
         cassandra_apply_config_diff: >-
           {{ _nodes | community.cassandra.cassandra_apply_config_changes(check=ansible_check_mode, width='terminal',
                margin=2, show_diff=ansible_diff_mode | bool, diff_file=_diff_path, cwd=lookup('ansible.builtin.env', 'PWD'),
-               hostvars=hostvars) }}
+               hostvars=hostvars, cluster=_cluster) }}
         # the same naming no .diff file: the view when it could not be written (below)
         _cassandra_apply_config_diff_unnamed: >-
           {{ _nodes | community.cassandra.cassandra_apply_config_changes(check=ansible_check_mode, width='terminal',
-               margin=2, show_diff=ansible_diff_mode | bool, hostvars=hostvars) }}
+               margin=2, show_diff=ansible_diff_mode | bool, hostvars=hostvars, cluster=_cluster) }}
         # every file's diff, once per group of nodes with the same one: written next to the run's report (below)
         cassandra_apply_config_diff_path: "{{ _diff_path }}"
         cassandra_apply_config_diff_text: >-

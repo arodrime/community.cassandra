@@ -95,7 +95,7 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     shown = output.splitlines()
     for line in ["DRIFT  prod  3 nodes  not checked",
                  "NOT CHECKED  the nodes", "  -e drift_nodes=false: the inventory alone, no node contacted",
-                 "BETWEEN NODES  2 settings differ",
+                 "BETWEEN NODES  prod  2 settings differ",
                  "OFF STOCK  7 settings not at the collection's default",
                  "    move data by hand          1   data_dir",
                  "  kept by hand (cassandra_config_keep_files): logback.xml on db1 (1 node)"]:
@@ -103,7 +103,7 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     # (the change format: the settings split the nodes their own ways: a row per value, its group of nodes)
     at = shown.index("  variable / line in the file  value                 nodes")
     assert [line.split() for line in shown[at + 2:at + 5]] == [["cassandra_heap_size", "8G", "group", "1"],
-                                                               ["16G", "group", "2"], ['MAX_HEAP_SIZE="\u2026"']], output
+                                                               ["16G", "group", "2"], ['MAX_HEAP_SIZE="{{', 'cassandra_heap_size', '}}"']], output
     assert "  group 2 (1)   dc1/rack1   db3" in shown, output
     assert max(len(line) for line in shown[shown.index("DRIFT  prod  3 nodes  not checked"):]
                if not line.startswith("Report: ") and "ansible-playbook " not in line and "grep -Rnw" not in line) <= 79, \

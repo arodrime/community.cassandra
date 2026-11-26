@@ -206,10 +206,10 @@ def _view(nodes, hostvars=None):
 
 
 def cassandra_apply_config_changes(nodes, check=False, width="terminal", show_diff=False, diff_file="", margin=0,
-                                   cwd=None, hostvars=None):
+                                   cwd=None, hostvars=None, cluster=""):
     """nodes: the nodes' compare data (cassandra_apply_config's _prepare); hostvars: their DC and rack -> the view's
     lines: its title
-    (WILL CHANGE, WOULD CHANGE under check; what changes, on how many nodes), then the change table, the groups of
+    (WILL CHANGE, WOULD CHANGE under check; the cluster, what changes, on how many nodes), then the change table, the groups of
     nodes, the long values; [] when nothing changes.
     show_diff (--diff): each file's unified diff, once per group of nodes with the same one, DIFF_LINES at most (the
     rest: the .diff file, diff_file); without, a last line names diff_file. width: the lines fit in it ("terminal":
@@ -223,7 +223,8 @@ def cassandra_apply_config_changes(nodes, check=False, width="terminal", show_di
         return []
     sections = [r.name for r in rows if not r.cells]
     what = ", ".join(sections) if len(sections) <= 2 else out.plural(len(sections), "item")
-    lines = ["%s  %s  %s" % (WOULD if check else WILL, what, out.plural(len(changed), "node"))]
+    lines = ["  ".join(w for w in (WOULD if check else WILL, str(cluster or ""), what,
+                                   out.plural(len(changed), "node")) if w)]
     lines += [" "] + changes.screen(COLUMNS, rows, groups, named, width)
     if show_diff:
         for name, label, body in diffs:

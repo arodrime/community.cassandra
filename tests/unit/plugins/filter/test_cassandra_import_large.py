@@ -185,7 +185,7 @@ def test_one_node_off_the_rule_keeps_every_value_per_node():
     assert len(rows) == 88 and "other.example.net" in [r[1] for r in rows]
     screen = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=400, screen=True)
     rows = [r for r in differs(screen) if r[0] == "cassandra_medusa_nodetool_host"]
-    assert [(r[1], r[4]) for r in rows] == [("88 values, one per node (each in the report)", "all")]
+    assert [(r[1], r[3]) for r in rows] == [("88 values, one per node (each in the report)", "all")]
 
 
 def test_a_default_is_never_folded_into_the_value_per_node_row():
@@ -196,7 +196,7 @@ def test_a_default_is_never_folded_into_the_value_per_node_row():
     layout = cassandra_inventory_layout(nodes, "Big Cluster")
     screen = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=400, screen=True)
     rows = [r for r in differs(screen) if r[0] == "cassandra_concurrent_writes"]
-    assert [r[4] for r in rows if r[1] == "(collection's default)"] == ["db14"]
+    assert [r[3] for r in rows if r[1] == "(collection's default)"] == ["db14"]
     assert "87 values, one per node (each in the report)" in [r[1] for r in rows]
     del nodes[3]
     layout = cassandra_inventory_layout(nodes, "Big Cluster")

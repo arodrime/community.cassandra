@@ -18,15 +18,17 @@ WORTH A LOOK
     other than their owner can read Medusa's secrets
   what to do for each: WORTH A LOOK in the report
 
-BETWEEN NODES  3 settings differ
+BETWEEN NODES  uat  3 settings differ
  
   variable / line in the file     group 1        group 2
  
   cassandra_log_audit_compress    false          true (default)
+ 
   cassandra_log_jmx_configurator  true           false (default)
     <jmxConfigurator />
+ 
   cassandra_log_pattern           log_pattern_1  log_pattern_2 (default)
-    <pattern>…</pattern>
+    <pattern>{{ cassandra_log_pattern }}</pattern>
  
   group 1 (17)   dc1/r1   db01  db02  db03  db04
                           db05  db06  db07  db08
