@@ -175,7 +175,8 @@ class Named(object):
             lines += [" ", indent + name] if lines else [indent + name]
             for part in str(value).split("\n"):
                 lines += textwrap.wrap(part, max(20, width - len(indent) - 4), initial_indent=indent + "    ",
-                                       subsequent_indent=indent + "    ", break_on_hyphens=False) or [indent + "    "]
+                                       subsequent_indent=indent + "    ", break_long_words=False,
+                                       break_on_hyphens=False) or [indent + "    "]
         return lines
 
 
@@ -251,9 +252,10 @@ def _file_lines(row, cells, lead, named, width):
         if value and side is not None and side < len(cells) and cells[side] != row.cells[side]:
             text = text.replace(value, TAGGED.match(cells[side]).group(1), 1)
         shown.append((lead + "  " + (mark + " " if mark else ""), text))
-    if any(len(head) + len(text) > width for head, text in shown):
-        shown = [(head, named.name(row.variable + " line", text)) for head, text in shown]
-    return [head + text for head, text in shown]
+    # (a line too long for the width: by a name, whole below; a variable's two lines both so, a loose line alone)
+    both = row.cells and any(row.cells) and any(len(head) + len(text) > width for head, text in shown)
+    return [head + (named.name(row.variable + " line", text) if both or len(head) + len(text) > width else text)
+            for head, text in shown]
 
 
 def screen(columns, rows, groups, named, width=WIDTH, indent="", plain=()):
@@ -309,11 +311,13 @@ class Written(object):
     """A line a template writes: its pattern (a regular expression of its fixed text, a value where the template
     puts one), its shape ("<pattern>{{ cassandra_log_pattern }}</pattern>"), its variables (the first: the one the line is said by), the
     group of the pattern that holds its value (None: none), the switch that writes the line (its variable is true:
-    (variable, whether "not" turns it)), its YAML key path."""
+    (variable, whether "not" turns it)), its YAML key path, the XML appender it is in (context), and for each group
+    of the pattern its expression's variables (expressions)."""
 
-    def __init__(self, text, variables, switch, path):
+    def __init__(self, text, variables, switch, path, context=""):
         parts = _EXPRESSION.split(_TAG.sub("", text))
         fixed = parts[::2]
+        self.context, self.expressions = context, [e.strip() for e in parts[1::2]]
         self.group = next((i + 1 for i, e in enumerate(parts[1::2]) if variables[:1] and variables[0] in e
                            and _VALUE.match(e)), None)
         self.size = len("".join(fixed).replace(" ", ""))
@@ -340,7 +344,7 @@ def written(name):
             continue
         with open(path, encoding="utf-8") as f:
             text = f.read()
-        under, stack = [], []  # the {% if %} tags the line is under; the YAML keys above it
+        under, stack, context = [], [], ""  # the {% if %} tags the line is under; the YAML keys above it
         for raw in text.split("\n"):
             line = raw.strip()
             if line.startswith("{%") and not _EXPRESSION.sub("", _TAG.sub("", line)).strip():  # tags alone
@@ -373,25 +377,65 @@ def written(name):
             if re.match(r"^</[\w.:-]+>$", _EXPRESSION.sub("", _TAG.sub("", line)).strip()):
                 variables = []  # (a closing tag alone: the end of any element, no variable's line)
             switch = (switch.group(2), bool(switch.group(1))) if switch and switch.group(2) in variables[:1] else None
-            w = Written(line, variables, switch, keys)
+            opened = _APPENDER.search(_EXPRESSION.sub("", raw))
+            context = opened.group(1) if opened else context
+            w = Written(line, variables, switch, keys, context if name.endswith(".xml") else "")
             if w.size >= 3:
                 found.append(w)
+            if "</appender>" in raw or (opened and _EXPRESSION.sub("", raw).rstrip().endswith("/>")):
+                context = ""
     return sorted(found, key=lambda w: -w.size)
+
+
+_APPENDER = re.compile(r'<appender\s+name="([^"]+)"')
+
+
+def contexts(name, lines):
+    """The XML appender each line of a file is in ("" outside one; any other file: all "")."""
+    found, context = [], ""
+    for line in lines:
+        opened = _APPENDER.search(line) if name.endswith(".xml") else None
+        context = opened.group(1) if opened else context
+        found.append(context)
+        if name.endswith(".xml") and ("</appender>" in line or (opened and line.rstrip().endswith("/>"))):
+            context = ""
+    return found
+
+
+def attribute(name, line, context=""):
+    """The template line a line of a file comes from, when it is certain: every template line it matches (in the
+    same XML appender) writes the same variables -> Written, None when none or several do (a shared line: no
+    guess)."""
+    found = [w for w in written(name) if w.pattern.match(line) and (not name.endswith(".xml") or w.context == context)]
+    if not found or len(set(tuple(w.variables) for w in found)) > 1 or not found[0].variables:
+        return None
+    return found[0]
+
+
+_LITERALS = re.compile(r"^'([^']*)'\s+if\s+(not\s+)?(cassandra_\w+)(?:\s*\|\s*bool)?\s+else\s+'([^']*)'$")
+
+
+def switched(expression, text):
+    """An expression "'a' if x | bool else 'b'" and the text it wrote -> (x, "true" or "false"), None for another
+    expression or text."""
+    m = _LITERALS.match(expression)
+    if not m or text not in (m.group(1), m.group(4)):
+        return None
+    return m.group(3), "true" if (text == m.group(1)) != bool(m.group(2)) else "false"
 
 
 def variable_of(name, line, key=None):
     """The variable a line of a file comes from (key: its YAML path in cassandra.yaml) -> (variable, the switch that
     writes the line: (variable, inverted) or None, the variable's value in the line when the template puts one
     value in it, else None); (None, None, None) when no template line matches."""
-    for w in written(name):
-        found = w.pattern.match(line) if key is None else None
-        if (key is not None and w.path == key) or found:
-            if not w.variables:
-                break
-            return w.variables[0], w.switch, found.group(w.group) if found and w.group else None
-    if key is not None:  # (a line of the file read whole: by its text)
-        return variable_of(name, line)
-    return None, None, None
+    if key is not None:
+        mine = [w for w in written(name) if w.path == key]
+        if mine and len(set(tuple(w.variables) for w in mine)) == 1 and mine[0].variables:
+            return mine[0].variables[0], mine[0].switch, None
+        return None, None, None  # (no template key, or several variables write it: no guess)
+    w = attribute(name, line)
+    found = w.pattern.match(line) if w else None
+    return (w.variables[0], w.switch, found.group(w.group) if w.group else None) if w else (None, None, None)
 
 
 @functools.lru_cache(maxsize=None)

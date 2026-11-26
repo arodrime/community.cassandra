@@ -4,11 +4,11 @@
 
 cassandra_drift_values: hostvars, nodes -> {node: {variable: value}}: the variables of the roles' defaults the
     inventory sets on each node, as Ansible resolves them (read before any other play of the run sets a fact).
-cassandra_drift_sections: those values -> the lines of OFF STOCK (every setting whose value on a node is not the
-    collection's default: its values and nodes, the default, what going back costs and the grep that finds where the
-    inventory's files set it; the files kept by hand apart), BETWEEN NODES (the settings not the same on every node,
-    as import_cluster's convergence says them, a version's newest first) and FIXES. No file is named: where a value
-    is set is Ansible's precedence. The defaults made of other variables are resolved per node as the import
+cassandra_drift_sections: those values -> the lines of OFF STOCK (a table of every setting whose value on a node is
+    not the collection's default: its value, the default, its nodes; the files kept by hand apart), BETWEEN NODES
+    (the settings not the same on every node, as import_cluster's convergence says them, a version's newest first;
+    on the screen, the grep that finds where the inventory's files set each one) and FIXES. No file is named: where a
+    value is set is Ansible's precedence. The defaults made of other variables are resolved per node as the import
     resolves them (cassandra_import_layout's resolved); secrets are never shown.
 cassandra_drift_sync: the nodes as apply_config's compare left them (drift's IN SYNC) -> its lines: in sync, or
     what differs on each node and the command that shows it all.
@@ -49,23 +49,9 @@ UNKNOWN = "not known here"  # a default made of the node's facts, or of a filter
 ELLIPSIS = u"…"
 
 
-def _cut(text, room):
-    """text cut to room characters, its end an ellipsis (room None: as it is)."""
-    text = str(text)
-    return text if not room or len(text) <= room else text[:max(1, room - 1)] + ELLIPSIS
-
-
 def _long_name(name, width):
     """A setting's name that leaves its values less than 12 columns after it (aligned_rows: 2 before it, 3 after)."""
     return len(name) + 5 + 12 > width
-
-
-def _room(room, name, width):
-    """The most a value takes after a setting's name: room, less when the name leaves less; under a long name (a line
-    of its own, _setting_rows), room within the width; None: as it is."""
-    if not room:
-        return None
-    return min(room, width - 6) if _long_name(name, width) else min(room, width - len(name) - 5)
 
 
 def _setting_rows(name, text, width, room):
@@ -284,7 +270,7 @@ def _from_cwd(path, cwd):
 
 def _places(nodes, everyone):
     """{node: "dc1/rack1"} of the nodes whose DC is known: the groups of nodes said by them."""
-    return dict((n, "%s/%s" % (nodes[n].get("dc"), nodes[n].get("rack"))) for n in everyone
+    return dict((n, "/".join(str(p) for p in (nodes[n].get("dc"), nodes[n].get("rack")) if p)) for n in everyone
                 if (nodes.get(n) or {}).get("dc"))
 
 
@@ -450,7 +436,10 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     stock = _stock_lines(rows, other, per_node, kept, who, by_name, everyone, width)
     between, items = _between_lines(values, drift, by_name, cluster, everyone, width, commands, stock_of, room)
     screen = {"nodes": len(everyone), "between": _between_screen(items, by_name, everyone, width, commands, cluster),
-              "stock": _stock_screen(rows, kept, who, width)}
+              "stock": _stock_screen(rows, kept, who, width) + [
+                  " ", "settings to review (what could weaken the cluster): health_check",
+                  "  " + out.command("health_check", inventory=commands["inventory"], hosts=commands["hosts"],
+                                     cwd=commands["cwd"])]}
     # (a blank line inside a section: a space, as on the screen; an empty one is a rule there)
     return {"stock": [line.rstrip() or " " for line in stock], "between": [line.rstrip() or " " for line in between],
             "fixes": _fix_guide(items, commands, width), "screen": screen,
@@ -580,8 +569,8 @@ def _stock_screen(rows, kept, who, width):
     else:
         lines = ["OFF STOCK  %s not at the collection's default" % out.plural(len(rows), "setting"),
                  "  the list: -e drift_details=true, or the report"]
-    return lines + [_cut("  kept by hand (%s): %s on %s" % (KEEP_FILES, name, who(members)), width)
-                    for name, members in kept]
+    return lines + [line for name, members in kept for line in fill_text(
+        "kept by hand (%s): %s on %s" % (KEEP_FILES, name, who(members)), width, "  ", "  ")]
 
 
 def _yaml_text(text):

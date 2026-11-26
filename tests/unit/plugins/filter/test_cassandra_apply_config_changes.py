@@ -7,6 +7,8 @@ __metaclass__ = type
 
 import os
 
+import pytest
+
 from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import (
     DIFF_LINES, cassandra_apply_config_changes, cassandra_apply_config_diff_text)
 from ansible_collections.community.cassandra.tests.unit.helpers import golden_lines
@@ -110,12 +112,13 @@ def test_lines_moved_between_files_and_kept_at_another_line(tmp_path):
     lines = changes(*[owners_shape(tmp_path, "node%02d" % i) for i in range(1, 25)], diff_file="reports/c/x.diff")
     assert lines[0] == "WILL CHANGE  3 items  24 nodes"
     rows = [line.split() for line in lines if line.startswith("  ") and not line.startswith("    ")]
-    # (-Xss1024M kept at another line, a comment dropped: no setting changes)
+    # (a comment dropped: no setting changes; a line moved, the lines no certain variable writes: as they are)
     assert rows == [["(comments,", "layout)", "all"],
                     ["cassandra_jvm_removed_options", "absent", "present", "all"],
                     ["cassandra_heap_size", "absent", "512M", "all"], ["cassandra_heap_size", "absent", "512M", "all"],
-                    ["(comments,", "layout)", "all"], ["-Xms", "512M", "absent", "all"],
-                    ["-Xmx", "512M", "absent", "all"]]
+                    ["(no", "variable)", "all"], ["(no", "variable)", "all"]]
+    at = lines.index("jvm17-server.options")
+    assert lines[at + 2:at + 4] == ["    - -Xms512M", "    - -Xmx512M"]
     assert lines[-1] == "full diff: reports/c/x.diff"
 
 
@@ -262,16 +265,127 @@ def test_every_line_of_an_element_removed_or_added_has_its_mark(tmp_path):
     node = Node(tmp_path, "n1", files={"logback.xml": base % old}, targets={"logback.xml": base % new})
     lines = changes(node, show_diff=True)
     at = lines.index("logback.xml")
-    assert lines[at + 1:at + 9] == [
-        "  (no variable)              absent   present    group 1",
-        '    + <logger name="org.example.b"',
-        '    + level="INFO"/>',
-        " ",
-        "  (no variable)              present  absent     group 1",
+    assert lines[at + 1:at + 7] == [
+        "  (no variable)                              group 1",
         '    - <logger name="org.example.a" level="WARN">',
         '    - <appender-ref ref="A"/>',
-        "    - </logger>"]
+        "    - </logger>",
+        '    + <logger name="org.example.b"',
+        '    + level="INFO"/>']
     diff = lines[lines.index("--- logback.xml (now)"):]
     assert [line for line in diff if line[:1] in "+-" and not line.startswith(("---", "+++"))] == [
         '-  <logger name="org.example.a" level="WARN">', '-    <appender-ref ref="A"/>', "-  </logger>",
         '+  <logger name="org.example.b"', '+          level="INFO"/>']
+
+
+# --- (audit 2026-11-26, A1-A3, B1) the screen never hides nor mislabels a change ---------------------------------
+
+def rows_of(tmp_path, name, live, target):
+    """The table rows of one node's change of one file: [(name, now, inventory, [lines])]."""
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import _view
+    node = Node(tmp_path, "n1", files={name: live}, targets={name: target})
+    table = _view([node.data()])[0]
+    return [(r.name, r.cells[0], r.cells[1], [line[0] + " " + line[1] for line in r.lines]) for r in table if r.cells]
+
+
+DEBUG_ON = '    <appender-ref ref="ASYNCDEBUGLOG" /> <!-- Comment this line to disable debug.log -->\n'
+DEBUG_OFF = '    <!-- <appender-ref ref="ASYNCDEBUGLOG" /> --> <!-- Comment this line to disable debug.log -->\n'
+ROOT = '<configuration scan="true">\n  <root level="INFO">\n    <appender-ref ref="SYSTEMLOG" />\n%s  </root>\n' \
+       '</configuration>\n'
+
+
+def test_a_line_with_a_comment_after_it_is_a_setting(tmp_path):
+    # A1: <appender-ref .../> <!-- comment --> switched on and off: cassandra_debug_log_enabled, never "(comments,
+    # layout)"
+    on, off = ROOT % DEBUG_ON, ROOT % DEBUG_OFF
+    assert rows_of(tmp_path, "logback.xml", off, on) == [
+        ("cassandra_debug_log_enabled", "false", "true", ["- " + DEBUG_OFF.strip(), "+ " + DEBUG_ON.strip()])]
+    assert rows_of(tmp_path, "logback.xml", on, off)[0][:3] == ("cassandra_debug_log_enabled", "true", "false")
+
+
+def test_an_element_put_in_or_out_of_a_comment_over_lines(tmp_path):
+    # A1: the comment's own lines change, the element's line is kept: said with its mark all the same
+    out = '<configuration>\n  <!--\n  <logger name="org.example" level="TRACE"/>\n  -->\n</configuration>\n'
+    inside = '<configuration>\n  <logger name="org.example" level="TRACE"/>\n</configuration>\n'
+    assert rows_of(tmp_path, "logback.xml", out, inside)[0][3] == ['+ <logger name="org.example" level="TRACE"/>']
+    assert rows_of(tmp_path, "logback.xml", inside, out)[0][3] == ['- <logger name="org.example" level="TRACE"/>']
+
+
+def appenders(system_history=7, debug_history=7, debug_size="50MB", level="INFO"):
+    return ('<configuration scan="true">\n  <appender name="SYSTEMLOG">\n    <filter>\n      <level>%s</level>\n'
+            '    </filter>\n    <rollingPolicy>\n      <maxFileSize>50MB</maxFileSize>\n'
+            '      <maxHistory>%s</maxHistory>\n    </rollingPolicy>\n  </appender>\n  <appender name="DEBUGLOG">\n'
+            '    <rollingPolicy>\n      <maxFileSize>%s</maxFileSize>\n      <maxHistory>%s</maxHistory>\n'
+            '    </rollingPolicy>\n  </appender>\n</configuration>\n') % (level, system_history, debug_size, debug_history)
+
+
+def test_a_line_shared_by_appenders_is_said_by_its_own(tmp_path):
+    # A2: <maxHistory>, <maxFileSize>, <level> in several appenders: the variable of the appender the line is in, its
+    # two lines in one row
+    assert rows_of(tmp_path, "logback.xml", appenders(), appenders(debug_history=14)) == [
+        ("cassandra_log_debug_max_history", "7", "14", ["- <maxHistory>7</maxHistory>", "+ <maxHistory>14</maxHistory>"])]
+    assert rows_of(tmp_path, "logback.xml", appenders(), appenders(debug_size="100MB"))[0][:3] == (
+        "cassandra_log_debug_max_file_size", "50MB", "100MB")
+    assert rows_of(tmp_path, "logback.xml", appenders(), appenders(level="DEBUG")) == [
+        ("cassandra_log_system_level", "INFO", "DEBUG", ["- <level>INFO</level>", "+ <level>DEBUG</level>"])]
+
+
+def test_a_line_of_no_certain_variable_is_said_as_it_is(tmp_path):
+    # A2, A3: outside any appender a <maxHistory> could be any of them: no name, the lines with their marks
+    live = "<configuration>\n  <maxHistory>7</maxHistory>\n</configuration>\n"
+    assert rows_of(tmp_path, "logback.xml", live, live.replace(">7<", ">30<")) == [
+        ("(no variable)", "", "", ["- <maxHistory>7</maxHistory>", "+ <maxHistory>30</maxHistory>"])]
+
+
+def test_a_value_beats_its_switch(tmp_path):
+    # B1: an address changed in a line written when it is set: its values, not true -> false
+    env = ENV + 'JVM_OPTS="$JVM_OPTS -Djava.rmi.server.hostname=10.0.0.1"\n'
+    assert rows_of(tmp_path, "cassandra-env.sh", env, env.replace("10.0.0.1", "10.0.0.2"))[0][:3] == (
+        "cassandra_jmx_rmi_hostname", "10.0.0.1", "10.0.0.2")
+    removed = rows_of(tmp_path, "cassandra-env.sh", env, ENV)
+    assert removed[0][:3] == ("cassandra_jmx_rmi_hostname", "10.0.0.1", "absent")
+
+
+def test_comments_and_layout_only_when_the_settings_are_the_same(tmp_path):
+    # the guiding rule: (comments, layout) when the files are the same once comments and spaces are left out
+    assert rows_of(tmp_path, "cassandra.yaml", YAML, YAML.replace("# reads", "# the reads")) == [
+        ("(comments, layout)", "", "", [])]
+    assert rows_of(tmp_path, "jvm-server.options", JVM, JVM.replace("# G1", "# G1 garbage collector")) == [
+        ("(comments, layout)", "", "", [])]
+    # a key Cassandra reads the same way when absent: its line said all the same (a change of the file)
+    live = YAML + "auto_bootstrap: true\n"
+    assert rows_of(tmp_path, "cassandra.yaml", live, YAML) == [("(no variable)", "", "", ["- auto_bootstrap: true"])]
+
+
+def stock_logback(**variables):
+    """The role's 5.0 logback.xml rendered with its defaults (the ones made of other variables: one path), and
+    variables."""
+    import jinja2
+    import yaml
+    role = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "roles", "cassandra_config")
+    with open(os.path.join(role, "defaults", "main.yml"), encoding="utf-8") as f:
+        values = yaml.safe_load(f)
+    values = dict((k, "/var/log/cassandra" if isinstance(v, str) and "{{" in v else v) for k, v in values.items())
+    values.update(variables, _cassandra_config_logback_refs=[], _cassandra_config_log_levels=[])
+    env = jinja2.Environment(undefined=jinja2.ChainableUndefined, keep_trailing_newline=True)
+    env.filters["bool"] = lambda v: str(v).lower() in ("true", "yes", "1")
+    with open(os.path.join(role, "templates", "5.0", "logback.xml.j2"), encoding="utf-8") as f:
+        return env.from_string(f.read()).render(**values)
+
+
+@pytest.mark.parametrize("variables, row", [
+    ({"cassandra_log_debug_max_history": 30}, ("cassandra_log_debug_max_history", "7", "30")),
+    ({"cassandra_log_debug_total_size_cap": "20GB"}, ("cassandra_log_debug_total_size_cap", "5GB", "20GB")),
+    ({"cassandra_log_console": True}, ("cassandra_log_console", "false", "true")),
+    ({"cassandra_debug_log_enabled": False}, ("cassandra_debug_log_enabled", "true", "false")),
+])
+def test_the_stock_logback_s_settings_by_their_variables(tmp_path, variables, row):
+    # A3: 5.0's stock file holds a commented appender with <maxHistory>30</maxHistory>: a change is said all the same
+    rows = rows_of(tmp_path, "logback.xml", stock_logback(), stock_logback(**variables))
+    assert rows[0][:3] == row and "(comments, layout)" not in [r[0] for r in rows], rows
+
+
+def test_a_line_of_two_variables_by_the_one_that_changes(tmp_path):
+    # A2: <fileNamePattern>{{ dir }}/system.log...{{ '.zip' if compress }}: compress, not the dir
+    rows = rows_of(tmp_path, "logback.xml", stock_logback(), stock_logback(cassandra_log_compress=False))
+    assert [r[:3] for r in rows] == [("cassandra_log_compress", "true", "false")] * len(rows) and rows, rows

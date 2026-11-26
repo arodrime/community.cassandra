@@ -49,3 +49,6 @@ BETWEEN NODES  uat  3 settings differ
 
 OFF STOCK  135 settings not at the collection's default
   the list: -e drift_details=true, or the report
+ 
+settings to review (what could weaken the cluster): health_check
+  ansible-playbook -i inventories/prod.yml community.cassandra.health_check

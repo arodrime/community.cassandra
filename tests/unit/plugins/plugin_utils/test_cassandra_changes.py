@@ -97,7 +97,11 @@ def test_same_diffs_and_a_diff_never_cut():
 
 def test_the_variable_a_line_of_the_file_comes_from():
     # its value where the template puts one, a line a true variable writes, a YAML key by its path
-    assert changes.variable_of("logback.xml", "<pattern>%msg%n</pattern>") == ("cassandra_log_pattern", None, "%msg%n")
+    # (in its XML appender: the same line in another one writes another variable; none known: no guess)
+    assert changes.attribute("logback.xml", "<pattern>%msg%n</pattern>", "SYSTEMLOG").variables == ["cassandra_log_pattern"]
+    assert changes.attribute("logback.xml", "<maxHistory>7</maxHistory>", "DEBUGLOG").variables == [
+        "cassandra_log_debug_max_history"]
+    assert changes.attribute("logback.xml", "<maxHistory>7</maxHistory>", "") is None
     assert changes.variable_of("logback.xml", "<jmxConfigurator />") == (
         "cassandra_log_jmx_configurator", ("cassandra_log_jmx_configurator", False), None)
     assert changes.variable_of("cassandra.yaml", "concurrent_reads: 48", "concurrent_reads")[0] == \
@@ -114,3 +118,10 @@ def test_the_variable_a_line_of_the_file_comes_from():
     assert changes.line_of("cassandra_concurrent_reads") == ("cassandra.yaml",
                                                              "concurrent_reads: {{ cassandra_concurrent_reads }}")
     assert changes.line_of("cassandra_version") == (None, None)
+
+
+def test_a_long_value_s_words_are_never_broken():
+    # (audit C1) a token longer than the line: whole, past the width
+    named = changes.Named()
+    named.name("cassandra_log_pattern", "<fileNamePattern>" + "x" * 90 + "</fileNamePattern> -XX:+Use-G1")
+    assert named.lines(40)[1:] == ["    <fileNamePattern>" + "x" * 90 + "</fileNamePattern>", "    -XX:+Use-G1"]

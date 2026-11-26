@@ -75,7 +75,9 @@ def rows(nodes):
             section = row.name
             continue
         values = [dict(named.values).get(cell, cell) for cell in row.cells]
-        found.append((section, row.name) + tuple(values) + (
+        # (a row of lines no certain variable writes: by its lines, each with its mark)
+        name = row.name if row.name != "(no variable)" else " ".join(line[0] + line[1] for line in row.lines)
+        found.append((section, name) + tuple(values) + (
             row.last if row.last == "all" else ", ".join(groups.sets[int(row.last.split()[1]) - 1]),))
     return found
 
@@ -99,7 +101,7 @@ def test_the_four_drifts_per_file_from_to_the_nodes_last(tmp_path):
     assert view(*nodes) == [
         ("cassandra.yaml", "cassandra_max_hint_window", "6h", "3h", "node4"),
         ("cassandra-env.sh", "owner:group mode", "root:root 0640", "cassandra:cassandraops 0640", "node4"),
-        ("jvm-server.options", "-Ddemo.drift", "1", "absent", "node2"),
+        ("jvm-server.options", "--Ddemo.drift=1", "", "", "node2"),  # (no variable writes it: the line as it is)
         ("data dir /var/lib/cassandra/data", "owner:group mode", "root:root 0750", "cassandra:cassandra 0750", "node3")]
 
 
@@ -114,15 +116,17 @@ def test_every_other_value_with_its_nodes_and_a_value_the_inventory_adds(tmp_pat
     added = JVM + "-Dcassandra.ring_delay_ms=30000\n"
     lines = view(Node(tmp_path, "node1", files={"jvm-server.options": added}, targets={"jvm-server.options": added}),
                  Node(tmp_path, "node2", targets={"jvm-server.options": added}))
-    assert lines == [("jvm-server.options", "-Dcassandra.ring_delay_ms", "absent", "30000", "node2")]
+    assert lines == [("jvm-server.options", "+-Dcassandra.ring_delay_ms=30000", "", "", "node2")]
 
 
 def test_jvm_options_and_env_lines_as_settings(tmp_path):
     lines = view(Node(tmp_path, "node1"),
                  Node(tmp_path, "node2", files={"jvm-server.options": JVM.replace("256k", "512k"),
                                                 "cassandra-env.sh": ENV.replace("8G", "16G")}))
-    assert lines == [("cassandra-env.sh", "cassandra_heap_size", '"16G"', '"8G"', "node2"),
-                     ("jvm-server.options", "-Xss", "512k", "256k", "node2")]
+    # (-Xss256k: the role's own line, written unless removed; -Xss512k: a line no variable writes)
+    assert lines == [("cassandra-env.sh", "cassandra_heap_size", "16G", "8G", "node2"),
+                     ("jvm-server.options", "cassandra_jvm_removed_options", "absent", "present", "node2"),
+                     ("jvm-server.options", "--Xss512k", "", "", "node2")]
 
 
 def test_a_value_set_per_node_lists_no_node_on_it(tmp_path):
@@ -150,7 +154,8 @@ def test_secrets_masked_a_changed_password_still_said(tmp_path):
     assert lines == [
         ("cassandra.yaml", "cassandra_client_keystore_password", "****", "**** (another)", "node2"),
         ("cassandra.yaml", "ssl_private_key", "****", "**** (another)", "node3"),
-        ("jvm-server.options", "-Djavax.net.ssl.keyStorePassword", "****", "**** (another)", "node2")]
+        ("jvm-server.options", "--Djavax.net.ssl.keyStorePassword=**** +-Djavax.net.ssl.keyStorePassword=****", "****",
+         "**** (another)", "node2")]
 
 
 def test_nested_keys_lists_and_layout_only(tmp_path):
@@ -176,7 +181,7 @@ def test_a_new_file_a_line_ending_and_a_file_changed_since_compared(tmp_path):
     lines = view(*(nodes + [stale]))
     assert lines == [
         ("cassandra.yaml", "(not read, or changed since it was compared: run apply_config again)", "", "", "node4"),
-        ("cassandra-env.sh", "cassandra_heap_size", '"8G"\\r', '"8G"', "node2"),
+        ("cassandra-env.sh", '-MAX_HEAP_SIZE="8G"\\r +MAX_HEAP_SIZE="8G"', "", "", "node2"),  # (a \\r: no setting said)
         ("jvm17-server.options", "(the whole file)", "absent", "written", "node3")]
 
 
@@ -223,8 +228,8 @@ def test_a_masked_change_is_said_on_its_own_key(tmp_path):
         lines = view(Node(tmp_path / str(n), "node1", files={name: live}, targets={name: new}))
         said = [row for row in lines if "**** (another)" in row]
         assert bool(said) == (key is not None), (live, lines)
-        if key:
-            assert [row for row in said if row[1].startswith(key)], lines
+        if key and name == "cassandra.yaml":  # (a key of cassandra.yaml; another file's line: as it is, masked)
+            assert [row for row in said if key in row[1]], lines
             assert "(empty)" not in str(lines)  # (the value under the key: ****)
 
 
@@ -507,7 +512,7 @@ def test_auto_bootstrap_true_on_the_node_is_the_default_the_role_leaves_out(tmp_
     live = YAML + "auto_bootstrap: true\nfake_option: 42\n"
     assert view(Node(tmp_path, "node1", files={"cassandra.yaml": live})) == [
         ("cassandra.yaml", "fake_option", "42", "absent", "node1"),
-        ("cassandra.yaml", "(comments, layout)", "", "", "node1")]  # (auto_bootstrap: true left out)
+        ("cassandra.yaml", "-auto_bootstrap: true", "", "", "node1")]  # (left out: Cassandra's default, a line said)
     live = YAML + "auto_bootstrap: false\n"
     assert "auto_bootstrap" in str(view(Node(tmp_path, "node2", files={"cassandra.yaml": live})))
 
@@ -640,39 +645,40 @@ def test_every_file_on_the_same_nodes_says_them_once(tmp_path):
         ("jvm-server.options", "cassandra_heap_size", "8G", "absent", "all")]
 
 
-def test_an_item_too_long_has_its_values_on_the_next_line(tmp_path):
+def test_a_line_no_variable_writes_said_as_it_is(tmp_path):
     long_option = "--add-exports java.base/jdk.internal.util=ALL-UNNAMED"
     edited = JVM.replace("-Xss256k", "-Xss512k") + long_option + "\n"
     lines = cassandra_apply_config_changes([Node(tmp_path, "node1", files={"jvm-server.options": edited}).data()],
                                            width=64)
-    # (a key longer than its column: its values on the next line, in their columns; its line of the file under it)
-    at = lines.index("  --add-exports java.base/jdk.internal.util")
-    assert lines[at + 1].split() == ["ALL-UNNAMED", "absent", "group", "1"], lines
-    assert lines[at + 2] == "    - " + long_option
+    # (no variable writes them: the lines as they are, each with its mark, no name guessed)
+    at = lines.index("  (no variable)                                     group 1")
+    assert lines[at + 1:at + 3] == ["    - -Xss512k", "    - " + long_option], lines
     assert all(len(line) <= 64 for line in lines), lines
 
 
-def test_the_table_fits_79_columns_its_long_lines_cut(tmp_path, monkeypatch):
+def test_the_table_fits_79_columns_its_long_lines_by_name(tmp_path, monkeypatch):
     # (owner, rc1, 24 nodes) logback.xml's <fileNamePattern> lines made the table 112 columns wide on a wide terminal:
-    # at the terminal's width, 79 columns at most; a line of the file under its variable cut with an ellipsis (whole
-    # in the diff)
+    # at the terminal's width, 79 columns at most; a line of the file longer than that by a name, whole below (a
+    # word of it longer than a line: whole too, past the width)
     from ansible_collections.community.cassandra.plugins.filter import cassandra_apply_config
     pattern = "      <fileNamePattern>%s/system.log.%%d{yyyy-MM-dd}.%%i.zip</fileNamePattern>\n"
-    logback = "<configuration>\n" + pattern + "      <maxFileSize>%s</maxFileSize>\n</configuration>\n"
+    logback = ('<configuration>\n  <appender name="SYSTEMLOG">\n' + pattern + "      <maxFileSize>%s</maxFileSize>\n"
+               "  </appender>\n</configuration>\n")
     target = logback % ("/var/log/cassandra", "100MB")
     nodes = [Node(tmp_path, "cass-prod-%02d.dc1.example.net" % i, targets={"logback.xml": target},
                   files={"logback.xml": logback % ("${cassandra.logdir}", "50MB" if i % 2 else "100MB")}).data()
              for i in range(1, 25)]
     monkeypatch.setattr(cassandra_apply_config, "terminal_width", lambda: 200)
     lines = cassandra_apply_config_changes(nodes, width="terminal", margin=2)
-    assert max(len(line) for line in lines) <= 77, lines  # (the plan's 2 columns in: 79)
+    assert max(len(line) for line in lines if " " in line.strip()) <= 77, lines  # (the plan's 2 columns in: 79)
     assert next(line for line in lines if line.startswith("  cassandra_log_system_dir ")).split() == [
         "cassandra_log_system_dir", "log_system_dir_1", "/var/log/cassandra", "all"]
     assert lines[lines.index("log_system_dir_1") + 1] == "    ${cassandra.logdir}"
     at = lines.index("  cassandra_log_system_max_file_size")
     assert lines[at + 1].split() == ["50MB", "100MB", "group", "1"], lines
     monkeypatch.setattr(cassandra_apply_config, "terminal_width", lambda: 75)  # (a narrower terminal: within it)
-    assert max(len(line) for line in cassandra_apply_config_changes(nodes, width="terminal", margin=2)) <= 73
+    assert max(len(line) for line in cassandra_apply_config_changes(nodes, width="terminal", margin=2)
+               if " " in line.strip()) <= 73
 
 
 def test_the_recap_says_the_proofs_by_their_own_words():
