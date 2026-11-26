@@ -96,13 +96,13 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     shown = output.splitlines()
     for line in ["DRIFT  prod  3 nodes  not checked",
                  "NOT CHECKED  the nodes", "  -e drift_nodes=false: the inventory alone, no node contacted",
-                 "BETWEEN NODES  prod  2 settings differ",
-                 "OFF STOCK  7 settings not at the collection's default",
+                 "BETWEEN NODES  prod  2 settings differ in the inventory",
+                 "OFF STOCK  prod  7 inventory settings not at the collection's default",
                  "  the list: -e drift_details=true, or the report",
                  "  kept by hand (cassandra_config_keep_files): logback.xml on db1 (1 node)"]:
         assert line in shown, (line, output)
     # (the change format: the settings split the nodes their own ways: a row per value, its group of nodes)
-    at = shown.index("  variable / line in the file  value                 nodes")
+    at = next(i for i, line in enumerate(shown) if line.split() == "variable / line in the file inventory nodes".split())
     assert [line.split() for line in shown[at + 2:at + 5]] == [["cassandra_heap_size", "8G", "group", "1"],
                                                                ["16G", "group", "2"], ['MAX_HEAP_SIZE="{{', 'cassandra_heap_size', '}}"']], output
     assert "  group 2 (1)   dc1/rack1   db3" in shown, output
@@ -113,7 +113,8 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     rows = [("cassandra_concurrent_reads", "64", "32", "all"), ("cassandra_heap_size", "8G", '""', "db1, db2"),
             ("cassandra_heap_size", "16G", '""', "db3")]
     details = ["  logback.xml   kept on db1 (1 node)"]
-    assert not [line for line in shown if line.startswith(u"OFF STOCK \u2014")] and not set(details) & set(shown), output
+    assert not [line for line in shown if line.startswith("  the inventory's values, on ")] and \
+        not set(details) & set(shown), output
     # cassandra_hints_dir resolves to its default: not off stock
     assert "cassandra_hints_dir" not in output
     assert SECRET not in output
@@ -128,17 +129,17 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     for line in details + [u"NOT CHECKED — the nodes (-e drift_nodes=false: the inventory alone, no node contacted)"]:
         assert line in report.splitlines(), (line, report)
     lines = report.splitlines()
-    table = change_table(lines, lines.index(u"OFF STOCK \u2014 the settings not at the collection's default"))
+    table = change_table(lines, lines.index("OFF STOCK  prod  7 inventory settings not at the collection's default"))
     assert set(rows) <= set(table), table
     assert SECRET not in report
     rc, output = run(tmp_path, "-e", "drift_nodes=false", "-e", "drift_details=true")
     assert rc == 0, output
-    for line in details + ["OFF STOCK %s the settings not at the collection's default" % u"\u2014"]:
+    for line in details + ["  the inventory's values, on 3 nodes"]:
         assert line in output.splitlines(), (line, output)
     lines = output.splitlines()
-    table = change_table(lines, lines.index(u"OFF STOCK \u2014 the settings not at the collection's default"))
+    table = change_table(lines, lines.index("OFF STOCK  prod  7 inventory settings not at the collection's default"))
     assert set(rows) <= set(table), table
-    assert not any(line.startswith("OFF STOCK  ") for line in output.splitlines())  # (the summary)
+    assert "  the list: -e drift_details=true, or the report" not in output.splitlines()  # (the summary)
     # an unknown drift_ option is refused, as the collection's others
     rc, output = run(tmp_path, "-e", "drift_node=false")
     assert rc != 0 and "-e drift_node: not a variable of this collection" in output, output

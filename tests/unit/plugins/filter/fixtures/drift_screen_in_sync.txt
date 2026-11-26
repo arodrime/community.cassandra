@@ -4,7 +4,7 @@ DRIFT  uat  24 nodes  in sync
 IN SYNC
   all 24 nodes match the inventory: apply_config has nothing to apply
 
-BETWEEN NODES  uat  3 settings differ
+BETWEEN NODES  uat  3 settings differ in the inventory
  
   variable / line in the file     group 1        group 2
  
@@ -41,8 +41,9 @@ BETWEEN NODES  uat  3 settings differ
   after an inventory edit:
     ansible-playbook -i inventories/prod.yml community.cassandra.apply_config --check --diff
 
-OFF STOCK  135 settings not at the collection's default
+OFF STOCK  uat  135 inventory settings not at the collection's default
   the list: -e drift_details=true, or the report
  
 settings to review (what could weaken the cluster): health_check
   ansible-playbook -i inventories/prod.yml community.cassandra.health_check
+

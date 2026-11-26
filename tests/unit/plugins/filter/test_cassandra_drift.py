@@ -67,7 +67,7 @@ def test_a_setting_off_its_default_its_value_and_the_default():
     result = sections(every(cassandra_concurrent_reads=64))
     assert stock(result) == [("cassandra_concurrent_reads", "64", "32", "all")]
     assert result["counts"] == {"stock": 1, "between": 0, "kept": 0}
-    assert "every node has the same value of every setting" in result["between"][1]
+    assert result["between"][0] == "BETWEEN NODES  prod  none: the inventory gives every node the same value of every setting"
     one = sections(dict(every(), db2={"cassandra_concurrent_reads": 64}))
     assert stock(one) == [("cassandra_concurrent_reads", "64", "32", "db2")]
 
@@ -97,7 +97,7 @@ def test_a_value_equal_to_its_default_is_at_stock_whatever_its_type():
     # "32" (a string in the inventory) is the default 32; "true" is True: nothing off stock
     result = sections(every(cassandra_concurrent_reads="32", cassandra_linux_swap_off="true"))
     assert result["counts"]["stock"] == 0
-    assert "every setting of every node is at the collection's default" in result["stock"][1]
+    assert result["stock"][0] == "OFF STOCK  prod  none: the inventory gives every node the collection's default"
 
 
 def test_templated_defaults_resolved_per_node():
@@ -424,8 +424,8 @@ def test_between_nodes_on_the_screen_a_row_per_value_beyond_a_few_groups():
                                   cassandra_tombstone_warn_threshold=2000 + i % 2,
                                   cassandra_tombstone_failure_threshold=200000 + i % 2)
     screen = cassandra_drift_sections(values, nodes, "prod", width="terminal", **CMD)["screen"]["between"]
-    assert screen[0] == "BETWEEN NODES  prod  12 settings differ"
-    at = screen.index("  variable / line in the file         value             nodes")
+    assert screen[0] == "BETWEEN NODES  prod  12 settings differ in the inventory"  # (Ansible's values, not the nodes')
+    at = next(i for i, line in enumerate(screen) if line.split() == "variable / line in the file inventory nodes".split())
     assert [line.split() for line in screen[at + 2:at + 5]] == [
         ["cassandra_column_index_size", "8", "group", "1"], ["9", "group", "2"], ["column_index_size:", "{{", "cassandra_column_index_size", "}}"]]
     # (each set of nodes once: the 2 sets of alternate nodes, then the 3 sets of 2 of the values shown)
@@ -446,7 +446,7 @@ def test_between_nodes_with_one_node_in_each_group_a_row_per_value():
     values = dict(("db%d" % i, {"cassandra_concurrent_reads": 30 + i, "cassandra_concurrent_writes": 40 + i})
                   for i in range(1, 4))
     screen = cassandra_drift_sections(values, nodes, "prod", width="terminal", **CMD)["screen"]["between"]
-    assert screen[2] == "  variable / line in the file  value         nodes"
+    assert screen[2].split() == "variable / line in the file inventory nodes".split()
     assert [line.split() for line in screen[4:8]] == [
         ["cassandra_concurrent_reads", "31", "group", "1"], ["32", "(default)", "group", "2"], ["33", "group", "3"],
         ["concurrent_reads:", "{{", "cassandra_concurrent_reads", "}}"]]
@@ -455,12 +455,12 @@ def test_between_nodes_with_one_node_in_each_group_a_row_per_value():
 
 def test_the_details_on_the_screen_cut_long_values(monkeypatch):
     lines = owner_screen(monkeypatch, details=True)
-    assert not any(line.startswith("OFF STOCK  ") for line in lines)  # (the summary's)
-    assert any(line.startswith(u"OFF STOCK \u2014 ") for line in lines)
+    assert "  the list: -e drift_details=true, or the report" not in lines  # (the summary's)
+    assert "OFF STOCK  uat  135 inventory settings not at the collection's default" in lines
     assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), \
         [line for line in lines if len(line) > SCREEN_WIDTH and not COMMAND_LINE.search(line)]
     # (a long value by its name, whole under the table: never cut)
-    rows = change_table(lines, lines.index(u"OFF STOCK \u2014 the settings not at the collection's default"))
+    rows = change_table(lines, lines.index("OFF STOCK  uat  135 inventory settings not at the collection's default"))
     assert [r[1] for r in rows if r[0] == "cassandra_jvm_extra_options"][0].startswith('["-XX:+ZorglubOption1",')
     assert ELLIPSIS not in "\n".join(lines)
     assert not any("host_vars" in line or "group_vars" in line for line in lines)
@@ -714,7 +714,8 @@ def test_a_boolean_as_the_bool_filter_reads_it(monkeypatch):
                      "c": {"cassandra_log_audit_file": True}})
     assert not any("cassandra_log_audit_file" in line for line in one["between"])
     two = effective({"a": {"cassandra_log_console": "y"}, "b": {"cassandra_log_console": True}})
-    at = two["between"].index("  cassandra_log_console        true   group 1")
+    row = ["cassandra_log_console", "true", "group", "1"]
+    at = next(i for i, line in enumerate(two["between"]) if line.split() == row)
     assert two["between"][at + 1].split() == ["y", "group", "2"]
     empty = effective({"a": {"cassandra_log_dir": None}, "b": {}})
     assert stock(empty) == [("cassandra_log_dir", "(empty)", "/var/log/cassandra", "a")]

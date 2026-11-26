@@ -274,17 +274,20 @@ def _places(nodes, everyone):
                 if (nodes.get(n) or {}).get("dc"))
 
 
-def _stock_lines(rows, other, per_node, kept, who, nodes, everyone, width):
-    """OFF STOCK's lines (drift_details and the report): a table of each setting off the default, its value, the
-    default and the nodes (plugin_utils/cassandra_changes.py), then the variables not counted, the files kept by
-    hand."""
+def _heading(section, cluster, said):
+    """A section's first line, as on the screen: "OFF STOCK  prod  3 inventory settings ..."."""
+    return "  ".join(w for w in (section, str(cluster or ""), said) if w)
+
+
+def _stock_lines(rows, other, per_node, kept, who, nodes, everyone, width, cluster=""):
+    """OFF STOCK's lines (drift_details and the report): a table of each setting the inventory gives a node off the
+    default, its value there, the default and the nodes (plugin_utils/cassandra_changes.py), then the variables not
+    counted, the files kept by hand."""
     nodes_off = sorted(set(n for row in rows.values() for n in row["values"]))
-    title = "OFF STOCK %s the settings not at the collection's default" % DASH
-    if not rows:
-        lines = [title] + fill_text("every setting of every node is at the collection's default", width, "  ", "  ")
-    else:
-        lines = [title] + fill_text("%s off the default, on %s" % (
-            out.plural(len(rows), "setting"), out.plural(len(nodes_off), "node")), width, "  ", "  ") + [" "]
+    lines = [_heading("OFF STOCK", cluster, _stock_said(rows))]
+    if rows:
+        lines += fill_text("the inventory's values, on %s" % out.plural(len(nodes_off), "node"), width, "  ",
+                           "  ") + [" "]
         groups, named, table = changes.Groups(everyone, _places(nodes, everyone)), changes.Named(), []
         for path in sorted(rows):
             row = rows[path]
@@ -295,7 +298,7 @@ def _stock_lines(rows, other, per_node, kept, who, nodes, everyone, width):
                     defaults[0][0] if len(defaults) == 1 else "one per node"
                 table.append(changes.Row(path if i == 0 else "", [_secret_text(text), _secret_text(default)],
                                          groups.label(members), variable=row["key"]))
-        lines += changes.screen(("current", "default", "nodes"), table, groups, named, min(width, SCREEN_WIDTH), "  ")
+        lines += changes.screen(("inventory", "default", "nodes"), table, groups, named, min(width, SCREEN_WIDTH), "  ")
     if per_node:
         lines += [" "] + fill_text("Not counted, per node by nature or kept by each node for life: %s"
                                    % ", ".join(per_node), width, "  ", "  ")
@@ -366,11 +369,10 @@ def _between_lines(values, drift, nodes, cluster, everyone, width, commands, sto
     data = report_sections(layout, None)
     items, dummy = setting_items(layout, data, layout["nodes"])
     items = [_shown_values(i, set(n for n in everyone if i["key"] not in (drift.get(n) or {}))) for i in items]
-    title = "BETWEEN NODES %s the settings not the same on every node" % DASH
     if not items:
-        return [title] + fill_text("every node has the same value of every setting", width, "  ", "  "), []
-    lines = [title] + fill_text("%s not the same on every node: their values and nodes, then what changing the"
-                                " nodes to one value costs" % out.plural(len(items), "setting"), width, "  ", "  ")
+        return [_heading("BETWEEN NODES", cluster, BETWEEN_NONE)], []
+    lines = [_heading("BETWEEN NODES", cluster, _between_said(items))] + fill_text(
+        "the inventory's values of each node, then what changing the nodes to one value costs", width, "  ", "  ")
     lines += [" "] + _between_table(items, nodes, everyone, min(width, SCREEN_WIDTH), "  ") + [" "]
     for item in items:
         # (the same words as OFF STOCK's: a setting the convergence does not know by its coverage category)
@@ -404,7 +406,7 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     order; cluster: the cluster's group; facts: {node: its facts} when the nodes were read (a default made of them
     resolved); inventory, default_inventory, hosts, cwd: the commands' (cassandra_command's; the inventory's dirs:
     the grep's); width: the lines' ("terminal": the screen's, SCREEN_WIDTH at most, the values cut; default the
-    report's) -> {stock: [OFF STOCK's lines: the table setting, current, default, nodes], between: [BETWEEN NODES'
+    report's) -> {stock: [OFF STOCK's lines: the table setting, inventory, default, nodes], between: [BETWEEN NODES'
     lines], fixes: [FIXES' lines: the hand edits of each setting that differs], screen: {nodes, between, stock: the
     screen's blocks (cassandra_drift_screen)}, counts: {stock, between, kept}}. Secrets shown ****. No file is named:
     where a value is set is Ansible's precedence, the grep finds the files."""
@@ -433,13 +435,13 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
 
     rows, drift, other, per_node = _rows(values, facts)
     kept = _kept(values)
-    stock = _stock_lines(rows, other, per_node, kept, who, by_name, everyone, width)
+    stock = _stock_lines(rows, other, per_node, kept, who, by_name, everyone, width, cluster)
     between, items = _between_lines(values, drift, by_name, cluster, everyone, width, commands, stock_of, room)
     screen = {"nodes": len(everyone), "between": _between_screen(items, by_name, everyone, width, commands, cluster),
-              "stock": _stock_screen(rows, kept, who, width) + [
-                  " ", "settings to review (what could weaken the cluster): health_check",
-                  "  " + out.command("health_check", inventory=commands["inventory"], hosts=commands["hosts"],
-                                     cwd=commands["cwd"])]}
+              "stock": _stock_screen(rows, kept, who, width, cluster),
+              "review": ["settings to review (what could weaken the cluster): health_check",
+                         "  " + out.command("health_check", inventory=commands["inventory"], hosts=commands["hosts"],
+                                            cwd=commands["cwd"])]}
     # (a blank line inside a section: a space, as on the screen; an empty one is a rule there)
     return {"stock": [line.rstrip() or " " for line in stock], "between": [line.rstrip() or " " for line in between],
             "fixes": _fix_guide(items, commands, width), "screen": screen,
@@ -561,14 +563,24 @@ COLUMNS_MOST = 3  # value groups BETWEEN NODES puts in columns at most (more: ea
 VALUES_SHOWN = 3  # the values of a setting BETWEEN NODES names on the screen at most (no table)
 
 
-def _stock_screen(rows, kept, who, width):
+def _stock_said(rows):
+    return out.plural(len(rows), "inventory setting") + " not at the collection's default" if rows else \
+        "none: the inventory gives every node the collection's default"
+
+
+def _between_said(items):
+    return out.plural(len(items), "setting differs", "settings differ") + " in the inventory"
+
+
+BETWEEN_NONE = "none: the inventory gives every node the same value of every setting"
+
+
+def _stock_screen(rows, kept, who, width, cluster=""):
     """OFF STOCK on the screen: how many settings, a line (the table: drift_details and the report); the files kept
     by hand."""
-    if not rows:
-        lines = ["OFF STOCK  none: every setting of every node is at the collection's default"]
-    else:
-        lines = ["OFF STOCK  %s not at the collection's default" % out.plural(len(rows), "setting"),
-                 "  the list: -e drift_details=true, or the report"]
+    lines = [_heading("OFF STOCK", cluster, _stock_said(rows))]
+    if rows:
+        lines.append("  the list: -e drift_details=true, or the report")
     return lines + [line for name, members in kept for line in fill_text(
         "kept by hand (%s): %s on %s" % (KEEP_FILES, name, who(members)), width, "  ", "  ")]
 
@@ -612,17 +624,16 @@ def _between_table(items, nodes, everyone, width, indent="", shown=None):
             if len(values) < len(item["values"]):
                 rows.append(changes.Row("", ["(%d more: report)" % (len(item["values"]) - len(values))]))
             rows[-1].lines = file_line(item)
-        head = ["value", "nodes"]
+        head = ["inventory", "nodes"]
     return changes.screen(head, rows, groups, named, width, indent)
 
 
 def _between_screen(items, nodes, everyone, width, commands, cluster=""):
     """BETWEEN NODES on the screen: the cluster, the table of BETWEEN_SHOWN settings at most (_between_table), the
     grep that finds where the inventory's files set each one, the command that shows an edit's effect."""
-    head = "  ".join(w for w in ("BETWEEN NODES", str(cluster or "")) if w)
     if not items:
-        return ["%s  none: every node has the same value of every setting" % head]
-    lines = ["%s  %s" % (head, out.plural(len(items), "setting differs", "settings differ")), " "]
+        return [_heading("BETWEEN NODES", cluster, BETWEEN_NONE)]
+    lines = [_heading("BETWEEN NODES", cluster, _between_said(items)), " "]
     lines += _between_table(items, nodes, everyone, width, "  ", BETWEEN_SHOWN)
     if len(items) > BETWEEN_SHOWN:
         lines += [" ", "  %d more: see BETWEEN NODES in the report" % (len(items) - BETWEEN_SHOWN)]
@@ -686,9 +697,11 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
         lines += cassandra_drift_sync(nodes, stops, command, screen=True)
     else:
         lines += ["NOT CHECKED  the nodes", "  -e drift_nodes=false: the inventory alone, no node contacted"]
-    if boolean(details, strict=False):
-        return lines + [""] + sections["between"] + [""] + sections["stock"]
-    return lines + [""] + screen["between"] + [""] + screen["stock"]
+    # (the screen's sections, or the report's with details; what deserves a look: health_check's; a rule last,
+    # above the report's name)
+    shown = [sections["between"], sections["stock"]] if boolean(details, strict=False) else [screen["between"],
+                                                                                             screen["stock"]]
+    return lines + [""] + shown[0] + [""] + shown[1] + [" "] + screen["review"] + [""]
 
 
 class FilterModule(object):
