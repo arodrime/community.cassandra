@@ -635,13 +635,13 @@ def test_every_file_on_the_same_nodes_says_them_once(tmp_path):
     lines = cassandra_apply_config_changes([n.data() for n in same], width=79)
     assert lines[0] == "WILL CHANGE  cassandra-env.sh, jvm-server.options  12 nodes"
     assert view(*same) == [("cassandra-env.sh", "(comments, layout)", "", "", "all"),
-                           ("jvm-server.options", "cassandra_heap_size", "8G", "absent", "all")]
+                           ("jvm-server.options", "cassandra_heap_size", "8G", "(no line)", "all")]
     assert not [line for line in lines if "h-n" in line]
     # one node apart: each set of nodes by its group, once
     other = Node(tmp_path / "h-n1", "h-n1", files={"jvm-server.options": JVM + "-Xmx8G\n"})
     assert view(other, *same[1:]) == [
         ("cassandra-env.sh", "(comments, layout)", "", "", ", ".join(names[1:])),
-        ("jvm-server.options", "cassandra_heap_size", "8G", "absent", "all")]
+        ("jvm-server.options", "cassandra_heap_size", "8G", "(no line)", "all")]
 
 
 def test_a_line_no_variable_writes_said_as_it_is(tmp_path):
@@ -650,8 +650,8 @@ def test_a_line_no_variable_writes_said_as_it_is(tmp_path):
     lines = cassandra_apply_config_changes([Node(tmp_path, "node1", files={"jvm-server.options": edited}).data()],
                                            width=64)
     # (no variable writes them: the lines as they are, each with its mark, no name guessed)
-    at = lines.index("  (no variable)                                     group 1")
-    assert lines[at + 1:at + 3] == ["    - -Xss512k", "    - " + long_option], lines
+    at = next(i for i, line in enumerate(lines) if line.split() == ["(no", "variable)", "group", "1"])
+    assert lines[at + 1:at + 4] == ["    - -Xss512k", "    + -Xss256k", "    - " + long_option], lines
     assert all(len(line) <= 64 for line in lines), lines
 
 
