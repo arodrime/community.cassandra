@@ -34,15 +34,13 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_import_con
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_report import (
     ARROW_RIGHT, COLLECTION_DEFAULT, DASH, NOT_COUNTED, REPORT_WIDTH, aligned_rows, fill_text, named_groups,
     report_sections, unbreakable, who_text)
-from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious import how_to_keep, suspicious
 from ansible_collections.community.cassandra.plugins.filter.cassandra_output import _same_sources, terminal_width
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import block_title
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_apply_config_coverage import (
-    CATEGORIES, IMPOSSIBLE, LIVE, NOT_A_SETTING, RESTART, category)
+    CATEGORIES, IMPOSSIBLE, NOT_A_SETTING, category)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
 
 KEEP_FILES = "cassandra_config_keep_files"
@@ -245,11 +243,6 @@ def _cost(key, changing, unmanaged):
     return kind, then_text({"changing": changing, "unread": "", "kind": kind, "key": key, "unmanaged": unmanaged})
 
 
-def _keeps_release(row):
-    """A release pinned off the default "" (any release of the series): going back changes no node."""
-    return row["key"] == "cassandra_package_version" and set(row["stock"].values()) <= {""}
-
-
 # a cost line with no command that shows the change before it is made
 NO_CHECK = "none, apply_config does not show it"
 
@@ -289,49 +282,42 @@ def _from_cwd(path, cwd):
     return rel if cwd and not rel.startswith("..") else str(path)
 
 
-def _stock_lines(rows, other, per_node, kept, who, width, commands, room=None):
-    """OFF STOCK's lines; room: the most a value takes (cut, on the screen)."""
+def _places(nodes, everyone):
+    """{node: "dc1/rack1"} of the nodes whose DC is known: the groups of nodes said by them."""
+    return dict((n, "%s/%s" % (nodes[n].get("dc"), nodes[n].get("rack"))) for n in everyone
+                if (nodes.get(n) or {}).get("dc"))
+
+
+def _stock_lines(rows, other, per_node, kept, who, nodes, everyone, width):
+    """OFF STOCK's lines (drift_details and the report): a table of each setting off the default, its value, the
+    default and the nodes (plugin_utils/cassandra_changes.py), then the variables not counted, the files kept by
+    hand."""
     nodes_off = sorted(set(n for row in rows.values() for n in row["values"]))
     title = "OFF STOCK %s the settings not at the collection's default" % DASH
     if not rows:
         lines = [title] + fill_text("every setting of every node is at the collection's default", width, "  ", "  ")
     else:
-        lines = [title] + fill_text("%s off the default, on %s; each one: its values and nodes, the default, what"
-                                    " going back costs, and the grep that finds where the inventory's files set it"
-                                    " (%s)" % (
-                                        out.plural(len(rows), "setting"), out.plural(len(nodes_off), "node"),
-                                        GREP_NOTE), width, "  ", "  ")
-    for path in sorted(rows, key=lambda p: (setting_kind(rows[p]["key"]) not in ("none", "os", "logback"), p)):
-        row = rows[path]
-        key = row["key"]
-        values = "; ".join("%s on %s" % (unbreakable(_cut(text, _room(room, path, width))), who(members))
-                           for text, members in _grouped(row, path, "values"))
-        lines += _setting_rows(path, values, width, room)
-        stocks = _grouped(row, path, "stock")
-        if path == key and all(v is MISSING for v in row["stock"].values()):
-            stock = "default: %s (made of the node's facts, or of a filter)" % UNKNOWN
-        elif len(stocks) == 1:
-            stock = "default: %s" % _cut(stocks[0][0], room)
-        else:
-            stock = "default: %s" % "; ".join("%s on %s" % (_cut(text, room), who(members)) for text, members in stocks)
-        lines += fill_text(stock, width, "      ", "  ")
-        changing = sorted(row["values"])
-        unmanaged = [n for n in changing if commands["unmanaged"].get(n)]
-        kind, cost = _cost(key, changing, unmanaged)
-        cost = _cost_line(key, kind, cost, changing, commands)
-        if _keeps_release(row):
-            cost = "no node changes: the default keeps the release each node runs (a node added later gets the" \
-                   " repository's newest of the series)"  # (nothing to check)
-        lines += fill_text(cost, width, "      ", "  ")
-        lines.append("      where: " + _grep([key], commands))
+        lines = [title] + fill_text("%s off the default, on %s" % (
+            out.plural(len(rows), "setting"), out.plural(len(nodes_off), "node")), width, "  ", "  ") + [" "]
+        groups, named, table = changes.Groups(everyone, _places(nodes, everyone)), changes.Named(), []
+        for path in sorted(rows):
+            row = rows[path]
+            for i, (text, members) in enumerate(_grouped(row, path, "values")):
+                stock = row["stock"]
+                defaults = _grouped({"stock": dict((m, stock[m]) for m in members)}, path, "stock")
+                default = UNKNOWN if all(stock[m] is MISSING for m in members) and path == row["key"] else \
+                    defaults[0][0] if len(defaults) == 1 else "one per node"
+                table.append(changes.Row(path if i == 0 else "", [_secret_text(text), _secret_text(default)],
+                                         groups.label(members), variable=row["key"]))
+        lines += changes.screen(("current", "default", "nodes"), table, groups, named, min(width, SCREEN_WIDTH), "  ")
     if per_node:
-        lines += fill_text("Not counted, per node by nature or kept by each node for life: %s" % ", ".join(per_node),
-                           width, "  ", "  ")
+        lines += [" "] + fill_text("Not counted, per node by nature or kept by each node for life: %s"
+                                   % ", ".join(per_node), width, "  ", "  ")
     if other:
-        lines += fill_text("Also set, not settings of the nodes (how the roles and playbooks work): %s"
-                           % ", ".join(other), width, "  ", "  ")
+        lines += [" "] + fill_text("Also set, not settings of the nodes (how the roles and playbooks work): %s"
+                                   % ", ".join(other), width, "  ", "  ")
     if kept:
-        lines += ["", "  KEPT BY HAND %s %s: Ansible does not manage these files" % (DASH, KEEP_FILES)]
+        lines += [" ", "  KEPT BY HAND %s %s: Ansible does not manage these files" % (DASH, KEEP_FILES)]
         lines += aligned_rows([(f, "kept on %s" % who(members)) for f, members in kept], "  ", width)
         lines += fill_text("their settings are whatever the file on the node says, not the inventory's: give one back"
                            " to the roles by taking it out of %s (apply_config then writes it from the template and"
@@ -349,8 +335,6 @@ def _secret_text(text):
 
 # a setting whose default is no value drift knows: "" (cassandra_package_version) keeps the release each node runs
 RUNNING = "(each node's running release)"
-# a value group's tag: every node of it on its own default, or some of them
-DEFAULT_TAG = re.compile(r" \(default(?: on \d+ of them)?\)$")
 
 
 def _shown_values(item, at_default):
@@ -434,15 +418,10 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     order; cluster: the cluster's group; facts: {node: its facts} when the nodes were read (a default made of them
     resolved); inventory, default_inventory, hosts, cwd: the commands' (cassandra_command's; the inventory's dirs:
     the grep's); width: the lines' ("terminal": the screen's, SCREEN_WIDTH at most, the values cut; default the
-    report's) -> {stock: [OFF STOCK's lines], between: [BETWEEN NODES' lines], look: [WORTH A LOOK's lines: the
-    findings of cassandra_suspicious], fixes: [FIXES' lines: the hand edits of each setting that differs], screen:
-    {nodes, look, between, fixes, stock: the screen's blocks, summed up (cassandra_drift_screen)}, counts: {stock,
-    between, kept}}. Secrets shown ****. No file is named: where a value is set is Ansible's precedence, the grep
-    finds the files.
-    e.g. db1 with cassandra_concurrent_reads: 64 -> stock: ["OFF STOCK — ...",
-    "  cassandra_concurrent_reads   64 on db1 (1 node)", "      default: 32", "      1 node changes, then restart;
-    check: ansible-playbook ... apply_config --check --diff --limit db1", "      where: grep -Rnw
-    cassandra_concurrent_reads inventories"]."""
+    report's) -> {stock: [OFF STOCK's lines: the table setting, current, default, nodes], between: [BETWEEN NODES'
+    lines], fixes: [FIXES' lines: the hand edits of each setting that differs], screen: {nodes, between, stock: the
+    screen's blocks (cassandra_drift_screen)}, counts: {stock, between, kept}}. Secrets shown ****. No file is named:
+    where a value is set is Ansible's precedence, the grep finds the files."""
     # (the screen: at most SCREEN_WIDTH, its values cut)
     room = SCREEN_VALUE if width == "terminal" else None
     width = min(SCREEN_WIDTH, terminal_width()) if width == "terminal" else int(width) if width else REPORT_WIDTH
@@ -468,18 +447,14 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
 
     rows, drift, other, per_node = _rows(values, facts)
     kept = _kept(values)
-    stock = _stock_lines(rows, other, per_node, kept, who, width, commands, room)
+    stock = _stock_lines(rows, other, per_node, kept, who, by_name, everyone, width)
     between, items = _between_lines(values, drift, by_name, cluster, everyone, width, commands, stock_of, room)
-    look = [(row, text.format(nodes=who_text(names, everyone, groups, full=False)), fix)
-            for row, names, text, fix in suspicious(values)]
-    screen = {"nodes": len(everyone), "look": _look_screen(look, width),
-              "between": _between_screen(items, by_name, everyone, width, cluster),
-              "fixes": _fix_guide(items, rows, commands, width, FIXES_SHOWN, room),
+    screen = {"nodes": len(everyone), "between": _between_screen(items, by_name, everyone, width, commands, cluster),
               "stock": _stock_screen(rows, kept, who, width)}
     # (a blank line inside a section: a space, as on the screen; an empty one is a rule there)
-    return {"stock": [line.rstrip() for line in stock], "between": [line.rstrip() or " " for line in between],
-            "look": _look_lines(look, width), "fixes": _fix_guide(items, rows, commands, width),
-            "screen": screen, "counts": {"stock": len(rows), "between": len(items), "kept": len(kept)}}
+    return {"stock": [line.rstrip() or " " for line in stock], "between": [line.rstrip() or " " for line in between],
+            "fixes": _fix_guide(items, commands, width), "screen": screen,
+            "counts": {"stock": len(rows), "between": len(items), "kept": len(kept)}}
 
 
 def _sync_rows(nodes, stops):
@@ -587,84 +562,26 @@ def cassandra_drift_verdict(nodes, stops=None, compared=True):
     return ", ".join(said) or "in sync"
 
 
-# --- the screen: the verdict first, what deserves a look, then each section summed up (every setting in the report;
-# on the screen too with -e drift_details=true) ----------------------------------------------------------------------
+# --- the screen: the verdict first, IN SYNC, BETWEEN NODES, OFF STOCK in a line (its table with -e
+# drift_details=true, and in the report) ------------------------------------------------------------------------------
 
 SCREEN_WIDTH = 79  # the most a line of the screen takes, whatever the terminal (a command apart)
 SCREEN_VALUE = 40  # the most a value takes on the screen: cut (whole in the report)
 BETWEEN_SHOWN = 10  # the settings BETWEEN NODES names on the screen at most
 COLUMNS_MOST = 3  # value groups BETWEEN NODES puts in columns at most (more: each setting, then its values)
 VALUES_SHOWN = 3  # the values of a setting BETWEEN NODES names on the screen at most (no table)
-LOOK_SHOWN = 3  # the findings WORTH A LOOK says on the screen at most, each one whole
-AREAS_SHOWN = 8  # the areas named on the screen at most, the others counted as other
-# what going back to the default does, by the convergence's kind of the setting (KINDS: then restart, no restart, a
-# data move, a cluster-wide switch), the coverage map's category for one the convergence does not know; any other
-# (an upgrade, the playbooks' login, not known): other
-COSTS = (("restart", "restart the nodes"), ("live", "apply live"), ("move", "move data by hand"),
-         ("switch", "change a cluster switch"), ("other", "cost not known"))  # (other: an upgrade, a login...)
-COST_OF_KIND = {"restart": "restart", "timesync": "restart", "release": "restart", "java": "restart", "jmx": "restart",
-                "keystore": "restart", "none": "live", "logback": "live", "os": "live", "seeds": "live", "tool": "live",
-                "move": "move", "switch": "switch"}
-NAMED_COSTS = ("move", "switch")  # their settings named after their count
-# the area of a setting: the block of the import's main.yml that holds it (block_title), by a short name; any other
-# block: other
-AREAS = {"Cluster & topology": "topology", "Versions & packages": "install", "Directories": "directories",
-         "Account & file owners": "file owners", "Network & ports": "network", "JMX": "JMX",
-         "CQL login (the operations that read the replication)": "CQL login",
-         "JVM & heap (cassandra-env.sh, jvm*-server.options)": "JVM", "Prometheus exporter (its Java agent)": "exporter",
-         "Other cassandra.yaml settings": "cassandra.yaml", "cassandra.yaml settings no variable covers": "cassandra.yaml",
-         "Logging (logback.xml)": "logging", "OS tuning (found on the nodes, for the nodes added later)": "Linux",
-         "systemd unit & service": "systemd", "Medusa": "Medusa"}
-IN_THE_REPORT = "each one with its values, default, cost and grep: in the report"
-
-
-def _cost_of(row):
-    """A row of OFF STOCK -> the COSTS of going back to its default."""
-    if _keeps_release(row):  # (no node changes)
-        return "other"
-    kind = setting_kind(row["key"])
-    if kind == "unknown":
-        cat = category(row["key"])
-        return {LIVE: "live", RESTART: "restart"}.get(cat[0] if cat else None, "other")
-    return COST_OF_KIND.get(kind, "other")
-
-
-def _short_name(path):
-    return path[len("cassandra_"):] if path.startswith("cassandra_") else path
 
 
 def _stock_screen(rows, kept, who, width):
-    """OFF STOCK on the screen: how many settings, what going back would do and their areas, counted."""
+    """OFF STOCK on the screen: how many settings, a line (the table: drift_details and the report); the files kept
+    by hand."""
     if not rows:
         lines = ["OFF STOCK  none: every setting of every node is at the collection's default"]
     else:
         lines = ["OFF STOCK  %s not at the collection's default" % out.plural(len(rows), "setting"),
-                 "  going back to the default would:"]
-        costs = {}
-        for path in sorted(rows):
-            costs.setdefault(_cost_of(rows[path]), []).append(path)
-        room = max(len(label) for dummy, label in COSTS)
-        for cost, label in COSTS:
-            if cost in costs:
-                line = "    %s  %3d" % (label.ljust(room), len(costs[cost]))
-                if cost in NAMED_COSTS:
-                    line = _cut(line + "   " + ", ".join(_short_name(p) for p in costs[cost]), width)
-                lines.append(line)
-        areas = {}
-        for row in rows.values():
-            area = AREAS.get(block_title(row["key"]), "other")
-            areas[area] = areas.get(area, 0) + 1
-        ranked = sorted(areas.items(), key=lambda a: (a[0] == "other", -a[1], a[0]))
-        if len(ranked) > AREAS_SHOWN:
-            folded = sum(count for dummy, count in ranked[AREAS_SHOWN - 1:])
-            ranked = ranked[:AREAS_SHOWN - 1] + [("other", folded)]
-        room = max(len(name) for name, dummy in ranked)
-        cells = ["%s  %3d" % (name.ljust(room), count) for name, count in ranked]
-        lines.append("  by area:")
-        lines += ["    " + "    ".join(cells[i:i + 3]) for i in range(0, len(cells), 3)]
-        lines += ["  " + IN_THE_REPORT, "  (on this screen too: -e drift_details=true)"]
-    lines += [_cut("  kept by hand (%s): %s on %s" % (KEEP_FILES, name, who(members)), width) for name, members in kept]
-    return lines
+                 "  the list: -e drift_details=true, or the report"]
+    return lines + [_cut("  kept by hand (%s): %s on %s" % (KEEP_FILES, name, who(members)), width)
+                    for name, members in kept]
 
 
 def _yaml_text(text):
@@ -673,21 +590,16 @@ def _yaml_text(text):
     return {"True": "true", "False": "false", "None": EMPTY}.get(text, text)
 
 
-def _between_value(text, room):
-    """A value of a setting that differs as _shown_values says it, in room (cut, its default tag kept whole)."""
-    tag = DEFAULT_TAG.search(text)
-    tag = tag.group(0) if tag else ""
-    value = _secret_text(text[:len(text) - len(tag)] if tag else text)
-    return _cut(value, max(1, room - len(tag)) if room else None) + tag
+def _between_value(text):
+    """A value of a setting that differs as _shown_values says it (its secrets as drift says them)."""
+    return _secret_text(text)
 
 
 def _between_table(items, nodes, everyone, width, indent="", shown=None):
     """BETWEEN NODES' table (plugin_utils/cassandra_changes.py): a column per group of nodes when every setting
     splits the nodes the same way into COLUMNS_MOST groups at most (no direction: group 1 | group 2), else a row
     per value of each setting (VALUES_SHOWN at most with shown); then the groups, the long values -> [line]."""
-    places = dict((n, "%s/%s" % (nodes[n].get("dc"), nodes[n].get("rack"))) for n in everyone
-                  if (nodes.get(n) or {}).get("dc"))
-    groups, named = changes.Groups(everyone, places), changes.Named()
+    groups, named = changes.Groups(everyone, _places(nodes, everyone)), changes.Named()
     splits = set(frozenset(frozenset(members) for dummy, members in item["values"]) for item in items)
     columns = [frozenset(members) for dummy, members in items[0]["values"]]
     rows = []
@@ -715,8 +627,9 @@ def _between_table(items, nodes, everyone, width, indent="", shown=None):
     return changes.screen(head, rows, groups, named, width, indent)
 
 
-def _between_screen(items, nodes, everyone, width, cluster=""):
-    """BETWEEN NODES on the screen: the cluster, the table of BETWEEN_SHOWN settings at most (_between_table)."""
+def _between_screen(items, nodes, everyone, width, commands, cluster=""):
+    """BETWEEN NODES on the screen: the cluster, the table of BETWEEN_SHOWN settings at most (_between_table), the
+    grep that finds where the inventory's files set each one, the command that shows an edit's effect."""
     head = "  ".join(w for w in ("BETWEEN NODES", str(cluster or "")) if w)
     if not items:
         return ["%s  none: every node has the same value of every setting" % head]
@@ -724,60 +637,31 @@ def _between_screen(items, nodes, everyone, width, cluster=""):
     lines += _between_table(items, nodes, everyone, width, "  ", BETWEEN_SHOWN)
     if len(items) > BETWEEN_SHOWN:
         lines += [" ", "  %d more: see BETWEEN NODES in the report" % (len(items) - BETWEEN_SHOWN)]
-    return lines
-
-
-def _look_screen(look, width):
-    """WORTH A LOOK on the screen: LOOK_SHOWN findings at most, each whole (wrapped); what to do in the report."""
-    if not look:
-        return []
-    lines = ["WORTH A LOOK"]
-    for dummy, text, dummy2 in look[:LOOK_SHOWN]:
-        lines += fill_text(text, width, "  ", "  ")
-    more = len(look) - LOOK_SHOWN
-    lines.append("  %swhat to do for each: WORTH A LOOK in the report" % ("%d more, and " % more if more > 0 else ""))
-    return lines
-
-
-def _look_lines(look, width):
-    """WORTH A LOOK in the report: each finding (health_check's and import_cluster's checks of the settings), what to
-    do and how to keep it on purpose."""
-    if not look:
-        return []
-    lines = ["WORTH A LOOK %s the settings health_check and import_cluster say could weaken the cluster" % DASH]
-    for row, text, fix in look:
-        lines += fill_text(text, width, "  ", "  ")
-        lines += fill_text("%s %s; %s" % (ARROW_RIGHT, fix, how_to_keep(row)), width, "      ", "  ")
-    return lines
+    lines += [" ", "  where it is set:"] + ["    " + _grep([item["key"]], commands) for item in items[:BETWEEN_SHOWN]]
+    check = out.command("apply_config", inventory=commands["inventory"], hosts=commands["hosts"],
+                        extra=["--check", "--diff"], cwd=commands["cwd"])
+    return lines + fill_text("(%s; no line found: the default applies)" % GREP_NOTE, width, "      ", "  ") + [
+        " ", "  after an inventory edit:", "    " + check]
 
 
 # --- FIXES: the hand edits that give every node one value of a setting that differs ---------------------------------
 
-FIXES_SHOWN = 5  # the settings FIXES names on the screen at most (all in the report)
-
-
-def _fix_guide(items, rows, commands, width, shown=None, room=None):
-    """FIXES' lines: each setting that differs (BETWEEN NODES' items), its values as Ansible gives them to the nodes
-    (the newest first for a version), a word of care; then the command that finds where the inventory's files set
-    them, and how to check the edits; shown: the settings named at most, VALUES_SHOWN values each (the others
-    counted), room: the most a value takes (cut). Where a value comes from is Ansible's to say (precedence, -e,
-    plugins): not modelled."""
+def _fix_guide(items, commands, width):
+    """FIXES' lines (the report): each setting that differs (BETWEEN NODES' items), its values as Ansible gives them
+    to the nodes (the newest first for a version), a word of care; then the command that finds where the
+    inventory's files set them, and how to check the edits. Where a value comes from is Ansible's to say
+    (precedence, -e, plugins): not modelled."""
     if not items:
         return []
     lines = ["FIXES  by hand: to give every node one value, edit where the inventory sets it"]
-    for item in items[:shown]:
-        lines.append(_cut("  " + item["name"], width))
-        values = item["values"][:VALUES_SHOWN] if shown else item["values"]
-        for i, (text, members) in enumerate(values):
+    for item in items:
+        lines.append("  " + item["name"])
+        for i, (text, members) in enumerate(item["values"]):
             newest = "newest: " if i == 0 and item.get("newest") else ""
-            lines += fill_text("%s%s on %s" % (newest, _between_value(text, room),
+            lines += fill_text("%s%s on %s" % (newest, _between_value(text),
                                                out.nodes(members)), width, "    ", "  ")
-        if len(item["values"]) > len(values):
-            lines.append("    %d more values: FIXES in the report" % (len(item["values"]) - len(values)))
         lines += [line for care in _care(item) for line in fill_text("take care: " + care, width, "    ", "  ")]
-    if shown and len(items) > shown:
-        lines.append("  %d more: FIXES in the report" % (len(items) - shown))
-    keys = sorted(set(item["key"] for item in items[:shown]))
+    keys = sorted(set(item["key"] for item in items))
     check = out.command("apply_config", inventory=commands["inventory"], hosts=commands["hosts"],
                         extra=["--check", "--diff"], cwd=commands["cwd"])
     return lines + ["  where: " + _grep(keys, commands)] + fill_text("(%s)" % GREP_NOTE, width, "    ", "  ") + [
@@ -800,9 +684,9 @@ def _care(item):
 
 def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster="", compared=True, details=False):
     """sections: cassandra_drift_sections' at the screen's width; nodes, stops, command: cassandra_drift_sync's;
-    compared: false when no node was read (-e drift_nodes=false); details: every setting with its values, default,
-    files and edit (the report's sections), else each section summed up -> the screen's lines: DRIFT, the cluster,
-    its nodes and the verdict; IN SYNC (or NOT IN SYNC); WORTH A LOOK; BETWEEN NODES; OFF STOCK (summed up, or whole)."""
+    compared: false when no node was read (-e drift_nodes=false); details: BETWEEN NODES with what changing costs and
+    OFF STOCK's table (the report's sections), else OFF STOCK in a line -> the screen's lines: DRIFT, the cluster, its
+    nodes and the verdict; IN SYNC (or NOT IN SYNC); BETWEEN NODES; OFF STOCK."""
     screen = sections["screen"]
     compared = boolean(compared, strict=False)
     # (the state in a word or two: the block under it says how many nodes differ, how many were not compared)
@@ -813,12 +697,9 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
         lines += cassandra_drift_sync(nodes, stops, command, screen=True)
     else:
         lines += ["NOT CHECKED  the nodes", "  -e drift_nodes=false: the inventory alone, no node contacted"]
-    if screen["look"]:
-        lines += [""] + screen["look"]
-    fixes = [""] + screen["fixes"] if screen["fixes"] else []
     if boolean(details, strict=False):
-        return lines + [""] + sections["between"] + fixes + [""] + sections["stock"]
-    return lines + [""] + screen["between"] + fixes + [""] + screen["stock"]
+        return lines + [""] + sections["between"] + [""] + sections["stock"]
+    return lines + [""] + screen["between"] + [""] + screen["stock"]
 
 
 class FilterModule(object):

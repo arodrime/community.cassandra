@@ -231,3 +231,58 @@ def with_apply_config_view(variables):
         variables["_cassandra_apply_config_down_ok_all"] = render_as_given(
             down["_cassandra_apply_config_down_ok_all"], dict({"ansible_check_mode": False}, **variables))
     return variables
+
+
+def change_table(lines, start=0):
+    """The first change table (plugin_utils/cassandra_changes.py) of lines from start: [(variable or key, its values
+    (a long value whole: the name it is said by, read below the table), its nodes by name ("all": every node))]."""
+    at = next(i for i in range(start, len(lines)) if lines[i].strip().startswith("variable / line in the file"))
+    head = lines[at]
+    indent = len(head) - len(head.lstrip())
+    first = indent + len("variable / line in the file") + len(re.match(r"\s*", head[indent + 27:]).group(0))
+
+    def deep(line):
+        return len(line) - len(line.lstrip())
+    end = next((i for i in range(at + 2, len(lines)) if lines[i].strip() and (
+        deep(lines[i]) < indent or re.match(r"^\s*group \d+ +\(\d+\)", lines[i]))), len(lines))
+    groups, named, label, value = {}, {}, None, None
+    for line in lines[end:]:
+        if line.strip() and deep(line) < indent:
+            break
+        group = re.match(r"^\s*group (\d+) +\(\d+\)\s+(.*)$", line)
+        name = re.match(r"^\s*(\w+_\d+)$", line) if deep(line) == indent else None
+        if group:
+            label, value, text = "group " + group.group(1), None, group.group(2)
+        elif name:
+            label, value, text = None, name.group(1), ""
+            named[value] = []
+        elif line.strip() and value and deep(line) > indent:
+            named[value].append(line.strip())
+            continue
+        elif line.strip() and label and deep(line) > indent + 10:
+            text = line
+        else:
+            label = None if not line.strip() else label
+            value = None
+            continue
+        if label:
+            groups.setdefault(label, []).extend(w for w in text.split() if "/" not in w)
+    named = dict((k, " ".join(v)) for k, v in named.items())
+    rows, setting = [], ""
+    for line in lines[at + 2:end]:
+        if not line.strip():
+            continue
+        if re.match(r"^\s*\S+$", line) and deep(line) <= indent + 2:
+            setting = line.strip()  # (a section's title, or a long name: its values on the next line)
+            continue
+        if not line[first:].strip():
+            continue  # (a line of the file under its variable)
+        if deep(line) > indent + 2 and line[:first].strip():
+            continue  # (a line of the file, long)
+        setting = line[:first].strip() or setting
+        cells = re.split(r"\s{2,}", line[first:].strip())
+        tag = re.compile(r"^(\w+_\d+)( \(default.*\))?$")
+        values = [named[tag.match(c).group(1)] + (tag.match(c).group(2) or "")
+                  if tag.match(c) and tag.match(c).group(1) in named else c for c in cells[:-1]]
+        rows.append(tuple([setting] + values + [", ".join(groups.get(cells[-1], [cells[-1]]))]))
+    return rows

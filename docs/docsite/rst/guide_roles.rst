@@ -1239,50 +1239,43 @@ far is it from stock, and are its nodes alike? It changes nothing, on the nodes 
    $ ansible-playbook -i inventory community.cassandra.drift -e drift_nodes=false   # the inventory alone
 
 The screen gives the verdict first (``DRIFT  prod  24 nodes  in sync``, ``not in sync``, ``not all compared``, ``none
-compared``) and sums each section up within 79 columns: IN SYNC (or NOT IN SYNC, NOT CHECKED with ``-e
-drift_nodes=false``, how many nodes differ from the inventory, each node with what differs), WORTH A LOOK (the
-findings of the settings checks, below), BETWEEN NODES (a table when the nodes split into a few groups, not all of one
-node, else each setting then its values and their nodes, ten settings at most) and OFF STOCK (how many settings, what
-going back to the default would do: restart the nodes, apply live, move data by hand, change a cluster switch, cost
-not known (an upgrade, a setting apply_config does not write); and their areas). Every line is in ``reports/<cluster
-group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (next to the inventory's dir, as ``apply_config``'s reports;
-``cassandra_run_report_dir`` gives another dir); ``-e drift_details=true`` shows them on the screen too, long values
-cut. They come in these sections:
+compared``), then within 79 columns: IN SYNC (or NOT IN SYNC, NOT CHECKED with ``-e drift_nodes=false``, how many
+nodes differ from the inventory, each node with what differs), BETWEEN NODES (in the change format of every screen:
+the variable and the line of the file it writes, a column per group of nodes when the nodes split into a few groups,
+else a row per value; each group of nodes once, by DC/rack; ten settings at most), the ``grep -Rnw`` that finds where
+the inventory's files set each one and the ``apply_config --check --diff`` to run after an edit, and OFF STOCK in a
+line (how many settings). Every line is in ``reports/<cluster group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (next to the
+inventory's dir, as ``apply_config``'s reports; ``cassandra_run_report_dir`` gives another dir); ``-e
+drift_details=true`` shows BETWEEN NODES and OFF STOCK whole on the screen too. They come in these sections:
 
-- **OFF STOCK**: every setting whose value on a node, as Ansible resolves the inventory for it, is not the
-  collection's default (a role default made of other variables resolved for each node, as ``import_cluster``
-  resolves them: ``cassandra_data_file_directories`` from that node's ``cassandra_data_dir``; one made of the node's
-  facts is known only when the nodes are read). Each one with its values and nodes, the default, what going back
-  costs, in ``import_cluster``'s convergence words (``then restart``, ``no restart (cassandra_linux, applied live)``,
-  an upgrade, a data move) with the ``apply_config --check --diff`` that shows it, and the ``grep -Rnw`` that finds
-  where the inventory's files set it. The settings per node by nature (the cluster's
-  name, the addresses, dc and rack) are listed apart, and so are the variables that are not node settings (the
-  playbooks' logins, the options of the runs). The files kept as edited by hand (``cassandra_config_keep_files``, which
-  ``import_keep_hand_edits`` sets) come last: Ansible does not manage them, their settings are the file's on the node.
-- **BETWEEN NODES**: the settings not the same on every node, as ``import_cluster``'s convergence says them (a node
-  without the variable has its own default, rendered for that node: a setting is said only when the nodes get
-  different values; "(default)" marks a value every node of it has as its own default; a version's newest first,
-  ``cassandra_package_version``'s default being the release each node runs): each value with its nodes, what giving
-  every node one value costs and its check.
 - **IN SYNC**: whether the nodes still match the inventory, from ``apply_config``'s own compare (the one a real run
   does before its plan, read only: no question, no stop, nothing written): ``in sync``, or each node with what differs
   (its config files, OS settings, Medusa, packages, Java, its unit) and whether ``apply_config`` would restart it, then
   the ``apply_config --check --diff`` command that shows the values. A change that is a procedure of its own (an
   upgrade, a host to add or remove) is said with its command. ``-e drift_nodes=false`` leaves this section out: the
   inventory alone, no node contacted.
-- **WORTH A LOOK**: the settings that could weaken the cluster, as ``health_check``'s SETTINGS TO REVIEW and the
-  ``import_cluster`` report find them (the checks: Taking over an existing cluster), each with what to do and how to
-  keep it on purpose.
+- **BETWEEN NODES**: the settings not the same on every node, as ``import_cluster``'s convergence says them (a node
+  without the variable has its own default, rendered for that node: a setting is said only when the nodes get
+  different values; "(default)" marks a value every node of it has as its own default; a version's newest first,
+  ``cassandra_package_version``'s default being the release each node runs): each value with its nodes, then (report
+  and ``drift_details``) what giving every node one value costs and its check.
+- **FIXES** (the report): a guide to the hand edits that give every node one value of each setting that differs: its
+  values as Ansible gives them to the nodes, each with its nodes (the newest first for a version, which a node never
+  goes down), a word of care (a data move, a cluster-wide switch, a version, a keystore, a value sized for the
+  machine), then the ``grep -RnwE`` that finds where the inventory's files set them, and how to check the edits
+  (``git diff`` in a git repository, then ``apply_config --check --diff``).
+- **OFF STOCK** (the report and ``drift_details``): a table of every setting whose value on a node, as Ansible
+  resolves the inventory for it, is not the collection's default (a role default made of other variables resolved
+  for each node, as ``import_cluster`` resolves them; one made of the node's facts is known only when the nodes are
+  read): its value, the default and its nodes. The settings per node by nature (the cluster's name, the addresses,
+  dc and rack) are listed apart, and so are the variables that are not node settings (the playbooks' logins, the
+  options of the runs). The files kept as edited by hand (``cassandra_config_keep_files``, which
+  ``import_keep_hand_edits`` sets) come last: Ansible does not manage them, their settings are the file's on the node.
 
-The screen's FIXES block is a guide to the hand edits that give every node one value of each setting that differs:
-its values as Ansible gives them to the nodes, each with its nodes (the newest first for a version, which a node
-never goes down), a word of care (a data move, a cluster-wide switch, a version, a keystore, a value sized for the
-machine), then the ``grep -RnwE`` that finds where the inventory's files set them (``-e``, vars plugins and
-vaulted files and inventory plugins or scripts are not seen), and how to check the edits (``git
-diff`` in a git repository, then ``apply_config --check --diff``). drift writes nothing and names no file anywhere:
-which file gives a node its value is Ansible's precedence. Five settings on the screen at most; all of them in the
-report. A node the compare gave no result for is said "not compared", with the way out; when every node compared
-is in sync, the verdict is ``not all compared`` (``none compared`` when no node was).
+What deserves a look on a running cluster (a setting that could weaken it, a JVM option worth a look) is
+``health_check``'s SETTINGS TO REVIEW, not drift's. drift writes nothing and names no file anywhere: which file gives a
+node its value is Ansible's precedence. A node the compare gave no result for is said "not compared", with the way
+out; when every node compared is in sync, the verdict is ``not all compared`` (``none compared`` when no node was).
 
 Secrets are never shown (``****``). drift reads the values Ansible gives each node, not the inventory's files: the
 ``grep`` reads the ``-i`` sources and the ``group_vars`` and ``host_vars`` next to a source file (not seen: ``-e``,
@@ -1700,6 +1693,9 @@ setting ``apply_config`` writes shows in its differences table, as any other cha
   (``jmx_passwords_readable``);
 - ``medusa.ini`` or Medusa's storage key file readable by other users than its owner, ``cassandra_medusa_config_mode``
   or ``cassandra_medusa_key_file_mode`` (``medusa_secrets_readable``).
+- a JVM option of ``cassandra_jvm*_extra_options`` (or of the role's own files) worth a look for the node's Java, as
+  the plans of the operations warn about it: ``-XX:-UseBiasedLocking`` on Java 17 (gone on Java 21), a ``-Xss`` far
+  from the usual range (``jvm_options``).
 
 A node that keeps one on purpose lists its id in ``cassandra_settings_kept_on_purpose`` (``host_vars`` or a group), e.g.
 ``cassandra_settings_kept_on_purpose: [heap_size]``; each finding says so, and an id no check has gets a line of its own.

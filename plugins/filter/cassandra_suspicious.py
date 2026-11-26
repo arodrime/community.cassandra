@@ -13,7 +13,9 @@ import re
 
 from ansible.module_utils.parsing.convert_bool import boolean
 
+from ansible_collections.community.cassandra.plugins.filter.cassandra_jvm_options import cassandra_jvm_option_checks
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import as_bool
 
 KEPT = "cassandra_settings_kept_on_purpose"
@@ -271,6 +273,23 @@ def _medusa_secrets_readable(values, node):
     return found
 
 
+# the JVM options a node's Java reads that are worth a look (-XX:-UseBiasedLocking on Java 17, a -Xss far off): the
+# checks the plans of the operations warn about (preflight's), said here as the other findings
+_WAY_OUT = re.compile(r"\s+(?=(?:Fix or remove it|The role writes it) )")
+
+
+def _jvm_options(values, node):
+    series = values.get("cassandra_version") or role_file("cassandra_install")["cassandra_version"]
+    java = values.get("cassandra_java_version") or (values.get("cassandra_java_versions") or {}).get(series, "")
+    options = dict((name, values.get(name) or []) for name in JVM_OPTIONS)
+    found = []
+    for text in cassandra_jvm_option_checks(options, series, java if str(java).isdigit() else "",
+                                            kept=values.get("cassandra_config_keep_files") or []):
+        finding, fix = (_WAY_OUT.split(text, 1) + [""])[:2]
+        found.append(("{nodes}: " + finding, fix.rstrip(".")))
+    return found
+
+
 # (id, the check: (the node's variables, {name, member}) -> [(the finding, "{nodes}" where the nodes go, what to
 # do)]); add a row for another one
 SUSPICIOUS = [
@@ -282,6 +301,7 @@ SUSPICIOUS = [
     ("large_sizes", _large),
     ("jmx_passwords_readable", _jmx_passwords_readable),
     ("medusa_secrets_readable", _medusa_secrets_readable),
+    ("jvm_options", _jvm_options),
 ]
 
 

@@ -382,7 +382,9 @@
           {%-   set _ = out.append('WARNING  ' ~ hosts | community.cassandra.cassandra_node_list(all_nodes=_run) ~ ': ' ~ w) -%}
           {%- endfor -%}
           {{ out | join(_nl) }}
-      when: ansible_play_hosts | map('extract', hostvars, '_cassandra_preflight_jvm') | flatten | length > 0
+      when:
+        - ansible_play_hosts | map('extract', hostvars, '_cassandra_preflight_jvm') | flatten | length > 0
+        - not _cassandra_apply_config_compare_only | default(false) | bool  # (drift: health_check says them)
       run_once: true  # (its when reads every node: once, not on each node)
 
     # cassandra_seed_True / cassandra_seed_False, used by the other playbooks

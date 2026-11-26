@@ -284,3 +284,16 @@ def test_medusa_secrets_readable(values, found):
     lines = cassandra_suspicious_settings({"node4": values})
     assert lines[::2] == found
     assert all(line.startswith("  remove cassandra_medusa_") for line in lines[1::2])
+
+
+def test_a_jvm_option_worth_a_look_moved_from_the_plans():
+    # (owner, 2026-11-26: what deserves a look on a running cluster is health_check's, drift says it no more)
+    biased = {"cassandra_jvm_extra_options": ["-XX:-UseBiasedLocking"], "cassandra_java_version": "17"}
+    lines = cassandra_suspicious_settings({"n1": dict(biased), "n2": dict(biased), "n3": {}})
+    assert lines[0].startswith("n1, n2: -XX:-UseBiasedLocking (cassandra_jvm_extra_options, Java 17): biased locking")
+    assert lines[1] == ("  Fix or remove it in cassandra_jvm_extra_options: it is kept as it is until then; kept on"
+                        " purpose: list jvm_options in cassandra_settings_kept_on_purpose")
+    kept = dict(biased, cassandra_settings_kept_on_purpose=["jvm_options"])
+    assert cassandra_suspicious_settings({"n1": kept}) == []
+    assert cassandra_suspicious_settings({"n1": {"cassandra_jvm_extra_options": ["-XX:-UseBiasedLocking"],
+                                                 "cassandra_java_version": "11"}}) == []

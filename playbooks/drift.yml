@@ -3,11 +3,13 @@
 #
 #   ansible-playbook community.cassandra.drift
 #
-# IN SYNC: apply_config's compare, nothing changed. WORTH A LOOK, BETWEEN
-# NODES and FIXES (the values to give every node one value of a setting, and
-# the grep that finds where the inventory sets it), OFF STOCK: the settings
-# off the collection's default. The screen sums them up (-e
-# drift_details=true: every setting); all in reports/<cluster>/drift-*.txt.
+# The verdict first; IN SYNC: apply_config's compare, nothing changed;
+# BETWEEN NODES: the settings not the same on every node (the change format
+# of every screen), the grep that finds where the inventory sets each one;
+# OFF STOCK: how many settings are off the collection's default (their table:
+# -e drift_details=true). The report, reports/<cluster>/drift-*.txt, has them
+# all, and FIXES: the values to give every node one value of a setting.
+# What deserves a look on a running cluster: health_check.
 # -e drift_nodes=false: the inventory alone, no node contacted.
 #
 # Options and defaults: ansible-playbook community.cassandra.help -e help_topic=drift
@@ -147,7 +149,7 @@
              else ['NOT CHECKED ' ~ _dash ~ ' the nodes (-e drift_nodes=false: the inventory alone, no node contacted)'] }}
       no_log: true  # (its inputs hold secrets; its lines mask them, shown next)
 
-    # the verdict first, then each section summed up (-e drift_details=true: every setting, as in the report)
+    # the verdict first, IN SYNC, BETWEEN NODES, OFF STOCK in a line (-e drift_details=true: its table, as in the report)
     - name: Show the drift
       ansible.builtin.debug:
         msg: >-
@@ -168,8 +170,7 @@
         _cassandra_run_report_run: >-
           read only, nothing was changed{{ '' if _compared | bool else ' (-e drift_nodes=false: no node contacted)' }}
         _cassandra_run_report_sections:
-          - lines: "{{ _cassandra_drift_report.stock }}"
-          - lines: "{{ _cassandra_drift_report.between }}"
           - lines: "{{ _cassandra_drift_in_sync }}"
-          - lines: "{{ _cassandra_drift_report.look }}"
+          - lines: "{{ _cassandra_drift_report.between }}"
           - lines: "{{ _cassandra_drift_report.fixes }}"
+          - lines: "{{ _cassandra_drift_report.stock }}"

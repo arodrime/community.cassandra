@@ -10,6 +10,7 @@ import re
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import import cassandra_inventory_layout
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_report import (
     KEPT_PARTS_VAR, _compress, _self_check_items, cassandra_import_report, cassandra_import_self_check_advice, node_list)
+from ansible_collections.community.cassandra.tests.unit.helpers import change_table
 from ansible_collections.community.cassandra.tests.unit.task_files import find_play
 
 ARROW = u"←"
@@ -1521,40 +1522,8 @@ SYNC = "  in sync with Ansible: "
 
 
 def differs(lines):
-    """DIFFERENT ON SOME NODES' table (the change format): [(setting, value, where, its nodes)], a long value
-    whole (by its name below the table), the nodes by name."""
-    at = next(i for i, line in enumerate(lines) if line.strip().startswith("variable / line in the file"))
-    head = lines[at]
-    now = head.index(" value ") + 1
-    end = next(i for i in range(at + 2, len(lines)) if re.match(r"^\s+group \d+ +\(|\S", lines[i]))
-    groups, named, label, rest = {}, {}, None, lines[end:]
-    for i, line in enumerate(rest):
-        group = re.match(r"^\s+group (\d+) +\(\d+\)\s+(.*)$", line)
-        if group:
-            label = "group " + group.group(1)
-        elif label and line.startswith(" " * 20) and line.strip():
-            group = re.match(r"^()(.*)$", line)
-        else:
-            label = label if group else None
-        if group and label:
-            groups.setdefault(label, []).extend(w for w in group.group(2).split() if "/" not in w)
-        name = re.match(r"^    (\w+_\d+)$", line)
-        if name and i + 1 < len(rest):
-            named[name.group(1)] = rest[i + 1].strip()
-    rows, setting = [], ""
-    for line in lines[at + 2:end]:
-        if not line.strip():
-            continue  # (air between the variables)
-        if line.startswith("      ") and line[:now].strip():
-            continue  # (a line of the file under its variable)
-        if re.match(r"^    \S+$", line):
-            setting = line.strip()  # (a long name: its values on the next line)
-            continue
-        setting = line[:now].strip() or setting
-        cells = re.split(r"\s{2,}", line[now:].strip())
-        values = [named.get(c, c) for c in cells[:2]]
-        rows.append(tuple([setting] + values + [", ".join(groups.get(cells[2], [cells[2]]))]))
-    return rows
+    """DIFFERENT ON SOME NODES' table (the change format): [(setting, value, where, its nodes)]."""
+    return change_table(lines)
 
 
 def sync(lines):
