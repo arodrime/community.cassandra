@@ -26,35 +26,79 @@ DIFF_LINES = 20
 LAYOUT = "(comments, layout)"  # a file's lines that change no setting
 LOOSE = "(no variable)"  # lines of a file no variable writes, removed or added together (an XML element)
 HEADER = 'header "# Managed by Ansible"'
-_YAML_COMMENT = re.compile(r"(^|\s)#.*$")
 _LEADING = re.compile(r"^[\s(]*(cassandra_\w+)")  # (an expression that writes a variable's value: "x if y else z")
+LINE_ENDINGS = "line endings (CRLF)"  # lines that differ by their "\r" alone: one row
+NO_LINE = "(no line)"  # the side of a line removed, or added: no such line there
+
+
+def _uncommented(line, marks="#"):
+    """A line without its comment: from a mark that starts it or follows a space or a tab, outside quotes."""
+    quote = None
+    for at, char in enumerate(line):
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char in marks and (at == 0 or line[at - 1] in " \t" or not line[:at].strip()):
+            return line[:at]
+    return line
 
 
 def _active(name, lines):
-    """Each line's text outside comments (an XML comment over several lines too; a # line of the other files; a
-    YAML comment after a value), spaces and tabs at its ends left out ("": a comment, a blank line)."""
+    """Each line's text outside comments (an XML comment over several lines too; a # line, and a # comment after a
+    value outside quotes, of the other files; a ! line of a properties file), spaces, tabs and a "\r" at its end left
+    out, a YAML line's indentation kept ("": a comment, a blank line)."""
     if name.endswith(".xml"):
-        found, inside = [], False
+        found, inside = [], None  # (inside: in a comment, "-->" its end; in a CDATA section, "]]>": its text kept)
         for line in lines:
             kept, at = "", 0
             while at < len(line):
-                end = line.find("-->", at) if inside else line.find("<!--", at)
-                if end < 0:
-                    kept += "" if inside else line[at:]
+                if inside:
+                    end = line.find(inside, at)
+                    stop = len(line) if end < 0 else end + len(inside)
+                    kept += line[at:stop] if inside == "]]>" else ""
+                    at, inside = stop, inside if end < 0 else None
+                    continue
+                starts = [(line.find(mark, at), mark, close) for mark, close in (("<!--", "-->"), ("<![CDATA[", "]]>"))]
+                starts = sorted((i, mark, close) for i, mark, close in starts if i >= 0)
+                if not starts:
+                    kept += line[at:]
                     break
-                kept += "" if inside else line[at:end]
-                at, inside = end + (3 if inside else 4), not inside
-            found.append(kept.strip(" \t"))
+                i, mark, close = starts[0]
+                kept += line[at:i] + (mark if close == "]]>" else "")
+                at, inside = i + len(mark), close
+            found.append(kept.strip(" \t\r"))
         return found
     if name.endswith((".yaml", ".yml")):
-        return [_YAML_COMMENT.sub("", line).strip(" \t") for line in lines]
-    return ["" if line.lstrip().startswith("#") else line.strip(" \t") for line in lines]
+        return [(lambda text: text if text.strip() else "")(_uncommented(line).rstrip(" \t\r")) for line in lines]
+    marks = "#!" if name.endswith(".properties") else "#"
+    return [_uncommented(line, marks).strip(" \t\r") for line in lines]
 
 
 def _content(name, lines):
-    """A file's lines that are no comment, spaces and tabs inside them made one: two files with the same change no
-    setting (comments, layout)."""
+    """A file's lines that are no comment, the spaces and tabs inside them made one (a YAML line's indentation
+    kept): two files with the same change no setting (comments, layout)."""
+    if name.endswith((".yaml", ".yml")):
+        return [re.sub(r"(?<=\S)[ \t]+", " ", line) for line in _active(name, lines) if line]
     return [re.sub(r"[ \t]+", " ", line) for line in _active(name, lines) if line]
+
+
+def _same_yaml(live, new):
+    """Whether two YAML files read the same (either one not YAML: no)."""
+    import yaml
+    try:
+        return yaml.safe_load("\n".join(live)) == yaml.safe_load("\n".join(new))
+    except yaml.YAMLError:
+        return False
+
+
+def _endings(live, new):
+    """The row of lines that differ by their "\r" alone, [] when none do."""
+    crlf = [sum(1 for line in lines if line.endswith("\r")) for lines in (live, new)]
+    if crlf[0] == crlf[1]:
+        return []
+    said = ["%s CRLF" % out.plural(n, "line") if n else "LF" for n in crlf]
+    return [(LINE_ENDINGS, said[0], said[1], [])]
 
 
 def _blocks(diff, same=None):
@@ -87,50 +131,89 @@ def _blocks(diff, same=None):
     return blocks
 
 
+def _value_variable(expression):
+    """The variable an expression writes the value of, when that is certain: "x", "x if y else z"; None for a chain of
+    defaults ("x | default(y)": which one is set is not known here), or no value."""
+    variables = changes._variables(expression)
+    if "default(" in expression and len(variables) > 1:
+        return None
+    found = _LEADING.findall(expression)
+    return found[0] if found else (variables[0] if len(variables) == 1 else None)
+
+
 def _said(w, groups, active):
     """The value a line says of its template's variable: true/false for a line written when it is true (its text
-    outside comments: there or not), the value in it, else there or not."""
-    if not active:  # (the value of a line not there: absent; a line written when true: false)
-        return ("false" if not w.switch[1] else "true") if w.switch and not w.group else ac.ABSENT
+    outside comments: there or not), the value in it, else there or not; NO_LINE for a value line not there."""
+    if not active:
+        return ("false" if not w.switch[1] else "true") if w.switch and not w.group else NO_LINE
     if w.group:
         return groups[w.group - 1] or "(empty)"
     return ("true" if not w.switch[1] else "false") if w.switch else ac.PRESENT
 
 
-def _pair_row(name, w, before, after):
-    """A line of the file and the line the inventory writes there (before, after: (text, active text) or None), both
-    from the same template line w -> (variable, now, inventory, lines), or None when the change is in comments."""
+def _pair_row(w, before, after):
+    """A line of the file and the line the inventory writes there (before, after: (text, active text, the text the
+    template line matches) or None), both from the same template line w -> (variable, now, inventory, lines);
+    LOOSE when the variable is not certain; None when the change is in comments."""
     if not (before and before[1]) and not (after and after[1]):
         return None
-    lines = [(mark, side[0].strip(" \t").replace("\r", "\\r")) for mark, side in (("-", before), ("+", after)) if side]
+    lines = [(mark, side[0].strip(" \t\r")) for mark, side in (("-", before), ("+", after)) if side]
+    sides = [side for side in (before, after) if side]
     if before and after and before[1] and after[1]:
-        groups = [w.pattern.match(side[0]).groups() for side in (before, after)]
+        groups = [w.pattern.match(side[2]).groups() for side in (before, after)]
         changed = [i for i in range(len(groups[0])) if groups[0][i] != groups[1][i]]
         # (each changed value's variable: the one an expression writes the value of, else all of its own)
-        names = set(v for i in changed for v in (_LEADING.findall(w.expressions[i])[:1]
-                                                 or changes._variables(w.expressions[i])))
-        if before[0] == after[0] and ac.MASK in before[0]:  # (a secret the inventory changes: masked both sides)
+        names = set(_value_variable(w.expressions[i]) for i in changed)
+        if before[2] == after[2] and ac.MASK in before[2]:  # (a secret the inventory changes: masked both sides)
             return w.variables[0], ac.MASK, ac.OTHER_SECRET, lines
-        if len(names) != 1:
-            return LOOSE, "", "", lines  # (no change of a value, or of several: the lines as they are)
+        if len(names) != 1 or None in names:
+            return LOOSE, "", "", lines  # (no change of a value, of several, or not certain: the lines as they are)
         i = changed[0]
         flags = [changes.switched(w.expressions[i], g[i]) for g in groups]
         if all(flags):
             return flags[0][0], flags[0][1], flags[1][1], lines
         values = [g[i] or "(empty)" for g in groups]
         return names.pop(), values[0], values[1], [line + (value,) for line, value in zip(lines, values)]
-    groups = [w.pattern.match(side[0]).groups() if side else () for side in (before, after)]
+    variable = w.switch[0] if w.switch and not w.group else _value_variable(w.expressions[w.group - 1]) \
+        if w.group else w.variables[0]
+    if variable is None:
+        return LOOSE, "", "", lines
+    groups = [w.pattern.match(side[2]).groups() if side else () for side in (before, after)]
     said = [_said(w, g, bool(side and side[1])) for side, g in zip((before, after), groups)]
-    variable = w.switch[0] if w.switch and not w.group else w.variables[0]
-    return variable, said[0], said[1], [line + ((value,) if w.group else ()) for line, value in zip(lines, [
-        v for v, side in zip(said, (before, after)) if side])]
+    return variable, said[0], said[1], [line + ((value,) if w.group else ()) for line, value in zip(
+        lines, [v for v, side in zip(said, (before, after)) if side])]
+
+
+def _bare(live, new, removed, added):
+    """A run's removed and added lines without the ones that differ by their "\r" alone (LINE_ENDINGS)."""
+    left, kept = list(added), []
+    for i in removed:
+        j = next((j for j in left if new[j] != live[i] and new[j].rstrip("\r") == live[i].rstrip("\r")), None)
+        if j is None:
+            kept.append(i)
+        else:
+            left.remove(j)
+    return kept, left
+
+
+def _read(name, line, active, context):
+    """A line's template line, when certain, and the text it matches (the line, else its text outside comments; a
+    line of two JVM options: none) -> (Written or None, text)."""
+    if name.endswith(".options") and len(active.split()) > 1:
+        return None, line
+    for text in ((line, active) if name.endswith(".xml") else (active, line)):
+        w = changes.attribute(name, text, context) if text else None
+        if w:
+            return w, text
+    return None, line
 
 
 def _text_rows(name, live, new, diff):
     """The changes of a file read by its lines (not YAML): each line the diff changes, outside comments, with its
-    -/+; a line with the template's variable when that is certain (its template line is the only one it matches in
-    its XML appender, the one value that changes in it), else as it is (LOOSE) -> [(variable, now, inventory,
-    lines)]; the lines changed in comments alone, LAYOUT."""
+    -/+; a run of changed lines with the template's variables when they are certain (each line's template line the
+    only one it matches in its XML appender, the one value that changes in it), else its lines as they are (LOOSE);
+    lines that differ by their "\r" alone: LINE_ENDINGS -> [(variable, now, inventory, lines)]; the lines changed
+    in comments alone, LAYOUT."""
     active = (_active(name, live), _active(name, new))
     places = (changes.contexts(name, live), changes.contexts(name, new))
     rows, quiet, kept = [], False, []
@@ -141,36 +224,40 @@ def _text_rows(name, live, new, diff):
     # (a line the diff keeps, put in or out of an XML comment around it: a change of its own)
     blocks += [([i], [j]) for i, j in kept if j < len(new) and active[0][i] != active[1][j]]
     for removed, added in blocks:
-        sides = [[(i, (lines[i], active[k][i]), changes.attribute(name, lines[i], places[k][i])) for i in indexes]
+        removed, added = _bare(live, new, removed, added)
+        sides = [[(i, (lines[i], active[k][i], text), w) for i in indexes
+                  for w, text in [_read(name, lines[i], active[k][i], places[k][i])]]
                  for k, (lines, indexes) in enumerate(((live, removed), (new, added)))]
-        loose, used = [], set()
-        for i, before, w in sides[0]:
-            match = next((j for j, after, x in sides[1] if j not in used and w and x and
-                          (x.pattern.pattern, x.variables, x.context) == (w.pattern.pattern, w.variables, w.context)), None)
-            after = next((side for j, side, x in sides[1] if j == match), None)
-            used.update([match] if match is not None else [])
-            row = _pair_row(name, w, before, after) if w else None
-            if row and row[0] == LOOSE:
-                loose += row[3]
-            elif row:
-                rows.append(row)
-            elif before[1]:
-                loose.append(("-", before[0].strip(" \t")))
-            quiet = quiet or (not before[1] and row is None)
-        for j, after, x in sides[1]:
-            if j in used:
-                continue
-            row = _pair_row(name, x, None, after) if x else None
-            if row:
-                rows.append(row)
-            elif after[1]:
-                loose.append(("+", after[0].strip(" \t")))
-            quiet = quiet or not after[1]
+        if any(side[1] and not w for i, side, w in sides[0] + sides[1]):  # (a line of no certain variable: all as is)
+            loose = [(mark, side[0].strip(" \t\r")) for mark, k in (("-", 0), ("+", 1)) for i, side, w in sides[k]
+                     if side[1]]
+            quiet = quiet or any(not side[1] for i, side, w in sides[0] + sides[1])
+        else:
+            loose, used = [], set()
+            quiet = quiet or any(not w for i, side, w in sides[0] + sides[1])  # (comment lines of no variable)
+            sides = [[s for s in side if s[2]] for side in sides]
+            for i, before, w in sides[0]:
+                key = (w.pattern.pattern, w.variables, w.context)
+                same = [(j, after) for j, after, x in sides[1] if j not in used
+                        and (x.pattern.pattern, x.variables, x.context) == key]
+                # (a line there paired with a line there first: "-Xmx8G" with "-Xmx8G", not with "#-Xmx8G")
+                after = next((p for p in same if bool(p[1][1]) == bool(before[1])), same[0] if same else None)
+                used.update([after[0]] if after else [])
+                row = _pair_row(w, before, after[1] if after else None)
+                loose += row[3] if row and row[0] == LOOSE else []
+                rows += [row] if row and row[0] != LOOSE else []
+                quiet = quiet or row is None
+            for j, after, x in sides[1]:
+                if j not in used:
+                    row = _pair_row(x, None, after)
+                    loose += row[3] if row and row[0] == LOOSE else []
+                    rows += [row] if row and row[0] != LOOSE else []
+                    quiet = quiet or row is None
         if loose:  # (a secret the inventory changes: the same **** both sides, said so)
             masked = ac.MASK in " ".join(t for m, t in loose if m == "-") and \
                 sorted(t for m, t in loose if m == "-") == sorted(t for m, t in loose if m == "+")
             rows.append((LOOSE, ac.MASK if masked else "", ac.OTHER_SECRET if masked else "", loose))
-    return rows + ([(LAYOUT, "", "", [])] if quiet or not rows else [])
+    return rows + _endings(live, new) + ([(LAYOUT, "", "", [])] if quiet or not rows else [])
 
 
 def _value(key, setting):
@@ -217,9 +304,12 @@ def _file_rows(name, node):
     live = ac._masked(node["texts"][name])
     new = ac._patched(live, node["diffs"][name])[0]
     before, after, (secrets, secret_lines) = per_node[node["name"]]
-    if not secrets and _content(name, live) == _content(name, new):  # (a secret written: the same **** both sides)
-        return [(LAYOUT, "", "", [])]
-    if not name.endswith((".yaml", ".yml")):
+    yaml_file = name.endswith((".yaml", ".yml"))
+    # (a secret written: the same **** both sides; YAML: its indentation is meaning, both files read the same too)
+    if not secrets and _content(name, live) == _content(name, new) and (not yaml_file or _same_yaml(live, new)):
+        others = [line.rstrip("\r") for line in live] != [line.rstrip("\r") for line in new]
+        return _endings(live, new) + ([(LAYOUT, "", "", [])] if others or not _endings(live, new) else [])
+    if not yaml_file:
         return _loose(_text_rows(name, live, new, node["diffs"][name]))
     removed, added = _touched(node["diffs"][name])
     spans = [_spans(before, len(live)), _spans(after, len(new))]
@@ -239,13 +329,13 @@ def _file_rows(name, node):
                  for text in [_file_line(key, v)]]
         rows.append((read[0] or key, now, inventory, lines))
     # (the other lines: comments, blank lines, a line kept at another place; any other change as it is)
-    gone = [live[i].strip() for i in sorted(removed) if _active(name, [live[i]])[0]]
-    came = [new[i].strip() for i in sorted(added) if _active(name, [new[i]])[0]]
+    gone = [live[i].rstrip(" \t\r") for i in sorted(removed) if _active(name, [live[i]])[0]]
+    came = [new[i].rstrip(" \t\r") for i in sorted(added) if _active(name, [new[i]])[0]]
     if sorted(_content(name, gone)) != sorted(_content(name, came)):
-        rows.append((LOOSE, "", "", [("-", t) for t in gone] + [("+", t) for t in came]))
+        rows.append((LOOSE, "", "", [("-", t.strip()) for t in gone] + [("+", t.strip()) for t in came]))
     elif removed or added:
         rows.append((LAYOUT, "", "", []))
-    return rows
+    return rows + _endings(live, new)
 
 
 def _loose(rows):

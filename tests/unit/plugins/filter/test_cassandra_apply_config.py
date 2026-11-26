@@ -123,10 +123,9 @@ def test_jvm_options_and_env_lines_as_settings(tmp_path):
     lines = view(Node(tmp_path, "node1"),
                  Node(tmp_path, "node2", files={"jvm-server.options": JVM.replace("256k", "512k"),
                                                 "cassandra-env.sh": ENV.replace("8G", "16G")}))
-    # (-Xss256k: the role's own line, written unless removed; -Xss512k: a line no variable writes)
+    # (-Xss512k: a line no variable writes, and the line written in its place: as they are)
     assert lines == [("cassandra-env.sh", "cassandra_heap_size", "16G", "8G", "node2"),
-                     ("jvm-server.options", "cassandra_jvm_removed_options", "absent", "present", "node2"),
-                     ("jvm-server.options", "--Xss512k", "", "", "node2")]
+                     ("jvm-server.options", "--Xss512k +-Xss256k", "", "", "node2")]
 
 
 def test_a_value_set_per_node_lists_no_node_on_it(tmp_path):
@@ -181,7 +180,7 @@ def test_a_new_file_a_line_ending_and_a_file_changed_since_compared(tmp_path):
     lines = view(*(nodes + [stale]))
     assert lines == [
         ("cassandra.yaml", "(not read, or changed since it was compared: run apply_config again)", "", "", "node4"),
-        ("cassandra-env.sh", '-MAX_HEAP_SIZE="8G"\\r +MAX_HEAP_SIZE="8G"', "", "", "node2"),  # (a \\r: no setting said)
+        ("cassandra-env.sh", "line endings (CRLF)", "1 line CRLF", "LF", "node2"),  # (a \\r: no setting said)
         ("jvm17-server.options", "(the whole file)", "absent", "written", "node3")]
 
 

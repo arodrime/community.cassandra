@@ -113,10 +113,11 @@ def test_lines_moved_between_files_and_kept_at_another_line(tmp_path):
     assert lines[0] == "WILL CHANGE  3 items  24 nodes"
     rows = [line.split() for line in lines if line.startswith("  ") and not line.startswith("    ")]
     # (a comment dropped: no setting changes; a line moved, the lines no certain variable writes: as they are)
-    assert rows == [["(comments,", "layout)", "all"],
-                    ["cassandra_jvm_removed_options", "absent", "present", "all"],
-                    ["cassandra_heap_size", "absent", "512M", "all"], ["cassandra_heap_size", "absent", "512M", "all"],
-                    ["(no", "variable)", "all"], ["(no", "variable)", "all"]]
+    # (a run of lines with one no certain variable writes, -XX:+UseG1GC moved: all of its lines as they are)
+    assert rows == [["(comments,", "layout)", "all"], ["(no", "variable)", "all"], ["(no", "variable)", "all"]]
+    at = lines.index("jvm-server.options")
+    assert lines[at + 2:at + 7] == ["    + -Xss256k", "    + -XX:+UseG1GC", "    + -Xms512M", "    + -Xmx512M",
+                                    "    - -XX:+UseG1GC"]
     at = lines.index("jvm17-server.options")
     assert lines[at + 2:at + 4] == ["    - -Xms512M", "    - -Xmx512M"]
     assert lines[-1] == "full diff: reports/c/x.diff"
@@ -343,7 +344,7 @@ def test_a_value_beats_its_switch(tmp_path):
     assert rows_of(tmp_path, "cassandra-env.sh", env, env.replace("10.0.0.1", "10.0.0.2"))[0][:3] == (
         "cassandra_jmx_rmi_hostname", "10.0.0.1", "10.0.0.2")
     removed = rows_of(tmp_path, "cassandra-env.sh", env, ENV)
-    assert removed[0][:3] == ("cassandra_jmx_rmi_hostname", "10.0.0.1", "absent")
+    assert removed[0][:3] == ("cassandra_jmx_rmi_hostname", "10.0.0.1", "(no line)")
 
 
 def test_comments_and_layout_only_when_the_settings_are_the_same(tmp_path):
@@ -389,3 +390,83 @@ def test_a_line_of_two_variables_by_the_one_that_changes(tmp_path):
     # A2: <fileNamePattern>{{ dir }}/system.log...{{ '.zip' if compress }}: compress, not the dir
     rows = rows_of(tmp_path, "logback.xml", stock_logback(), stock_logback(cassandra_log_compress=False))
     assert [r[:3] for r in rows] == [("cassandra_log_compress", "true", "false")] * len(rows) and rows, rows
+
+
+# --- (re-audit 2026-11-26) the role's own files: YAML indentation, CRLF, lines no template line matches -----------
+
+def rendered(name, **variables):
+    """The role's 5.0 rendering of one of its files, with variables."""
+    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import (
+        load_role, render_template)
+    env, ctx, dummy = load_role("50x", {"os_family": "Debian"})
+    return "\n".join(render_template(env, "50x", name, dict(ctx, **variables))[1]) + "\n"
+
+
+def test_a_yaml_value_with_a_hash_and_a_key_moved_out_of_its_parent(tmp_path):
+    # A1: ' #' inside quotes is no comment; YAML's indentation is meaning: never "(comments, layout)"
+    rows = rows_of(tmp_path, "cassandra.yaml", rendered("cassandra.yaml", cassandra_cluster_name="Prod #1"),
+                   rendered("cassandra.yaml", cassandra_cluster_name="Prod #2"))
+    assert rows[0][:3] == ("cassandra_cluster_name", "Prod #1", "Prod #2"), rows
+    stock = rendered("cassandra.yaml")
+    dedented = stock.replace("  class_name: AllowAllCIDRAuthorizer", "class_name: AllowAllCIDRAuthorizer", 1)
+    assert dedented != stock
+    rows = rows_of(tmp_path, "cassandra.yaml", dedented, stock)
+    assert rows and "(comments, layout)" not in [r[0] for r in rows], rows
+    item = stock.replace("data_file_directories:\n    - ", "data_file_directories:\n- ", 1)
+    if item != stock:  # (the same once read: a layout, but its lines said all the same)
+        assert rows_of(tmp_path, "cassandra.yaml", item, stock)[0][0] in ("(no variable)", "(comments, layout)")
+
+
+def test_line_endings_one_row_and_never_a_false_value(tmp_path):
+    # A2 (a): a "\r" alone is no setting: one row for the file, a CRLF on a commented line no "true -> false"
+    stock = rendered("logback.xml")
+    assert rows_of(tmp_path, "logback.xml", stock.replace("\n", "\r\n"), stock) == [
+        ("line endings (CRLF)", "%d lines CRLF" % stock.count("\n"), "LF", [])]
+    one = stock.replace('<!-- <appender-ref ref="STDOUT" /> -->', '<!-- <appender-ref ref="STDOUT" /> -->\r', 1)
+    assert one != stock and rows_of(tmp_path, "logback.xml", one, stock) == [
+        ("line endings (CRLF)", "1 line CRLF", "LF", [])]
+
+
+def test_lines_no_template_line_matches_are_said_as_they_are(tmp_path):
+    # A2 (b): a run with a line no template line matches: all its lines as they are, no "absent" said
+    env = rendered("cassandra-env.sh", cassandra_local_jmx=False)
+    rows = rows_of(tmp_path, "cassandra-env.sh", env.replace('JMX_PORT="7199"', 'JMX_PORT="7299"; LOCAL_JMX=yes'), env)
+    assert rows == [("(no variable)", "", "", ['- JMX_PORT="7299"; LOCAL_JMX=yes', '+ JMX_PORT="7199"'])]
+    rackdc = rendered("cassandra-rackdc.properties")
+    rows = rows_of(tmp_path, "cassandra-rackdc.properties", rackdc.replace("dc=dc1", "dc = dc2"), rackdc)
+    assert rows == [("(no variable)", "", "", ["- dc = dc2", "+ dc=dc1"])]
+    # B2: two JVM options on one line
+    jvm = rendered("jvm-server.options", cassandra_heap_size="8G", cassandra_heap_in_jvm_options=True)
+    rows = rows_of(tmp_path, "jvm-server.options", jvm.replace("-Xms8G\n-Xmx8G", "-Xms8G -Xmx8G"), jvm)
+    assert rows == [("(no variable)", "", "", ["- -Xms8G -Xmx8G", "+ -Xms8G", "+ -Xmx8G"])]
+    # (a value's line there twice on the node: the one removed, no "absent")
+    rows = rows_of(tmp_path, "jvm-server.options", jvm.replace("-Xmx8G", "-Xmx8G\n-Xmx16G"), jvm)
+    assert rows == [("cassandra_heap_size", "16G", "(no line)", ["- -Xmx16G"])]
+
+
+def test_a_value_s_comment_left_out_and_a_trailing_xml_comment(tmp_path):
+    # C: LOCAL_JMX=yes  # was no -> its value yes (a shell comment outside quotes); A2 (b): an XML comment after it
+    env = rendered("cassandra-env.sh", cassandra_local_jmx=False)
+    rows = rows_of(tmp_path, "cassandra-env.sh", env.replace("LOCAL_JMX=no", "  LOCAL_JMX=yes  # was no"), env)
+    assert rows[0][:3] == ("cassandra_local_jmx", "true", "false"), rows
+    assert rows_of(tmp_path, "cassandra-env.sh", env.replace('JMX_PORT="7199"', 'JMX_PORT="7199" # "#"'), env) == [
+        ("(comments, layout)", "", "", [])]
+    stock = rendered("logback.xml")
+    i = stock.index('<appender name="SYSTEMLOG"')
+    live = stock[:i] + stock[i:].replace("<maxHistory>7</maxHistory>", "<maxHistory>30</maxHistory> <!-- keep -->", 1)
+    assert rows_of(tmp_path, "logback.xml", live, stock)[0][:3] == ("cassandra_log_system_max_history", "30", "7")
+
+
+def test_a_chain_of_defaults_names_no_variable(tmp_path):
+    # B1: x | default(y): which one is set is not known here
+    rows = rows_of(tmp_path, "jvm17-server.options", rendered("jvm17-server.options"),
+                   rendered("jvm17-server.options", cassandra_jvm_parallel_gc_threads=8))
+    assert [r[0] for r in rows] == ["(no variable)"], rows
+
+
+def test_a_cdata_section_is_no_comment(tmp_path):
+    # (re-audit p4 m) <![CDATA[<!-- ]]> in a pattern opens no comment: the lines after it are settings still
+    stock = rendered("logback.xml")
+    live = stock.replace("<pattern>", "<pattern><![CDATA[<!-- ]]>", 1)
+    rows = rows_of(tmp_path, "logback.xml", live, stock)
+    assert [r[0] for r in rows] == ["cassandra_log_pattern"], rows
