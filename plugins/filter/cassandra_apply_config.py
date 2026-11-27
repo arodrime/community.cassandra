@@ -29,11 +29,13 @@ import re
 import shlex
 import textwrap
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 from collections import OrderedDict
 
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible_collections.community.cassandra.plugins.filter import cassandra_jvm_args as jvm_args
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_config_read as config_read
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import _secret_words
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import earlier_env
 from ansible_collections.community.cassandra.plugins.filter.cassandra_output import terminal_width
 from ansible_collections.community.cassandra.plugins.filter.cassandra_permissions import stat_fields
@@ -419,17 +421,80 @@ def _prepare(node, verbose=False):
             perms[name[:-len(_PERMS)].rsplit("/", 1)[-1]] = (item.get("before"), item.get("after"))
         else:  # the RPM conf dir alternative, or nothing installed yet
             other.append((name, str(item.get("before") or "(none)"), str(item.get("after") or "")))
+    texts = _live_texts(node)
+    _logback_masked(texts, diffs)
     return {"name": str(node.get("name")), "diffs": diffs, "perms": perms, "dirs": dirs, "other": other, "wholes": wholes,
             "headers": headers,
             "medusa": [(str(i.get("item")), "absent" if i.get("before") is None else str(i.get("before")),
                         str(i.get("after"))) for i in node.get("medusa") or []],
             "extra": [(str(i.get("section")), str(i.get("item")), "absent" if i.get("before") is None else str(i.get("before")),
                        str(i.get("after"))) for i in node.get("extra") or []],
-            "texts": _live_texts(node), "stats": _stats(node.get("stats"), _file_key),
+            "texts": texts, "stats": _stats(node.get("stats"), _file_key),
             "dir_stats": _stats(node.get("dir_stats"), _dir_key),
             "os": [(("service " if i.get("service") else "") + _os_item(i.get("item"), verbose),
                     "unknown" if i.get("before") is None else str(i.get("before")), str(i.get("after")))
                    for i in node.get("os") or []]}
+
+
+def _logback_secret_lines(lines):
+    """The indexes of logback.xml's lines that may hold a secret, as the import tells a secret (import_files'
+    _secret_words): the lines of each element whose text (its comments left out) is one, but the ones of an element
+    in it that is one too (<appender> around a <password>: the password's lines), and each line that is one by
+    itself (a comment too); the file not read as XML: those lines only."""
+    spans, opened = [], []
+    parser = expat.ParserCreate()
+
+    def start(tag, attrs):
+        opened.append(parser.CurrentLineNumber - 1)
+
+    def end(tag):
+        first = opened.pop()
+        if opened:  # (not the root element: the whole file)
+            spans.append((first, parser.CurrentLineNumber - 1))
+
+    parser.StartElementHandler, parser.EndElementHandler = start, end
+    found = set(i for i, line in enumerate(lines) if _secret_words(line))
+    try:
+        parser.Parse("\n".join(line.rstrip("\r") for line in lines), True)
+    except expat.ExpatError:
+        return found
+    text = lambda first, last: re.sub(r"(?s)<!--.*?-->", "", "\n".join(lines[first:last + 1]))
+    secret = [(first, last) for first, last in spans if _secret_words(text(first, last))]
+    for first, last in secret:
+        if not any((f, l) != (first, last) and first <= f and l <= last for f, l in secret):
+            found.update(range(first, last + 1))
+    return found
+
+
+def _logback_masked(texts, diffs):
+    """logback.xml's live lines and diff (the node's masking: a secret setting's value) with each line of a secret
+    of logback's own (_logback_secret_lines: <property name="db.password" value="..."/>, a <password> over lines)
+    as its indent and ****, on both sides of the diff alike."""
+    live, diff = texts.get("logback.xml"), diffs.get("logback.xml")
+    new = _patched(_masked(live), diff)[0] if live is not None and diff else None
+    if live is not None and diff and new is None:  # (a diff the live file no longer fits: said unread, masked alone)
+        new = []
+    if live is None and diff:  # (written whole: the diff's + lines)
+        new = [line[1:] for line in _lines(diff) if line[:1] == "+" and not line.startswith("+++")]
+    shown = lambda line: line[:len(line) - len(line.lstrip())] + MASK if line.strip() else line
+    if live is not None:
+        gone = _logback_secret_lines(live)
+        texts["logback.xml"] = [shown(line) if i in gone else line for i, line in enumerate(live)]
+    if not diff:
+        return
+    gone, came = _logback_secret_lines(_masked(live) if live is not None else []), _logback_secret_lines(new or [])
+    out, at, to = [], None, None  # (at, to: the live and the new line of the hunk's next line; None: the headers)
+    for line in _lines(diff):
+        numbers = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+        if numbers:  # (an empty side's hunk starts after its line)
+            at = int(numbers.group(1)) - (numbers.group(2) != "0")
+            to = int(numbers.group(3)) - (numbers.group(4) != "0")
+        elif at is not None and line[:1] in (" ", "-", "+"):
+            hidden = (line[:1] in " -" and at in gone) or (line[:1] in " +" and to in came)
+            at, to = at + (line[:1] in " -"), to + (line[:1] in " +")
+            line = line[:1] + shown(line[1:]) if hidden else line
+        out.append(line)
+    diffs["logback.xml"] = "\n".join(out) + ("\n" if diff.endswith("\n") else "")
 
 
 def _os_item(item, verbose=False):

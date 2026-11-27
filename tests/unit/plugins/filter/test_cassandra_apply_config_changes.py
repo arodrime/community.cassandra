@@ -547,3 +547,42 @@ def test_a_comment_mark_in_an_attribute_value_opens_no_comment(tmp_path):
                                   '<property name="d" value="-->"/>\n<root', 1)
     rows = rows_of(tmp_path, "logback.xml", live, stock)
     assert '- <logger name="n1" level="TRACE"/>' in [line for row in rows for line in row[3]], rows
+
+
+@pytest.mark.parametrize("name, live, target", [
+    ("cassandra.yaml", YAML.replace("max_hint_window: 3h", "# cqlsh -u n1 -p <n1_pass>\nmax_hint_window: 3h")
+     .replace("concurrent_reads: 32", "concurrent_reads: 64"), YAML),
+    ("jvm-server.options", JVM.replace("-Xss256k", "# set with <token>\n-Xss512k"), JVM),
+    ("cassandra-env.sh", ENV.replace('MAX_HEAP_SIZE="8G"', '# the file holds <password>\nMAX_HEAP_SIZE="16G"'), ENV),
+])
+def test_a_secret_word_in_a_comment_masks_no_later_line(tmp_path, name, live, target):
+    # (round 4 A1) a "<password>" or "<token>" in a comment: no line after it masked, its changes said as they are
+    node = Node(tmp_path, "n1", files={name: live}, targets={name: target})
+    screen = "\n".join(cassandra_apply_config_changes([node.data()]))
+    diff = cassandra_apply_config_diff_text([node.data()])
+    assert "****" not in screen and "\n-****" not in diff and "\n+****" not in diff, (screen, diff)
+    assert any(v in screen for v in ("concurrent_reads: 64", "-Xss512k", 'MAX_HEAP_SIZE="16G"')), screen
+
+
+LOGBACK_SECRETS = [
+    '  <property name="db.password"\n            value="hunter2XX"/>\n',  # (a tag over two lines)
+    '  <property name="db.password" value="hun\'ter2XX"/>\n',  # (a quote in the value)
+    '  <property name="db.password" value="hun>ter2XX"/>\n',  # (a > in the value)
+    '  <appender name="DB" class="ch.qos.logback.core.ConsoleAppender">\n    <password>\n      hunter2XX\n'
+    '    </password>\n  </appender>\n',  # (an element's text on a line of its own)
+]
+
+
+@pytest.mark.parametrize("secret", LOGBACK_SECRETS)
+@pytest.mark.parametrize("side", ["live", "target"])
+def test_a_logback_secret_is_masked_on_the_screen_and_in_the_diff_file(tmp_path, secret, side):
+    # (round 4 A2, B4) as the import tells a secret (import_files._secret_words): every line of it masked
+    stock = rendered("logback.xml")
+    with_secret = stock.replace("  <root", secret + "  <root", 1)
+    live, target = (with_secret, stock) if side == "live" else (stock, with_secret)
+    node = Node(tmp_path, "n1", files={"logback.xml": live}, targets={"logback.xml": target})
+    screen = "\n".join(cassandra_apply_config_changes([node.data()]))
+    diff = cassandra_apply_config_diff_text([node.data()])
+    assert "ter2XX" not in screen and "ter2XX" not in diff, (screen, diff)
+    assert "****" in screen and "****" in diff
+    assert '<root level="INFO">' in stock  # (the lines around it as they are)
