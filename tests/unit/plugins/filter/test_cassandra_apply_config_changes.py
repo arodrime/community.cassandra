@@ -592,3 +592,11 @@ def test_an_indentation_only_change_is_seen(tmp_path):
     # (round 4 B1) a line of no variable said as it is: its leading spaces and tabs kept
     rows = rows_of(tmp_path, "jvm-server.options", JVM.replace("-Xss256k", "\t-Xss256k"), JVM)
     assert rows == [("(no variable)", "", "", ["- \t-Xss256k", "+ -Xss256k"])], rows
+
+
+def test_a_logback_comment_with_a_secret_word_stays_a_comment(tmp_path):
+    # (round 4 p3) the comment line masked, its comment kept: the change after it by its variable
+    stock = rendered("logback.xml")
+    live = stock.replace('<root level="INFO">', '<!-- the DB appender takes its <password>\n-->\n<root level="DEBUG">', 1)
+    rows = rows_of(tmp_path, "logback.xml", live, stock)
+    assert ("cassandra_log_level", "DEBUG", "INFO") in [r[:3] for r in rows], rows

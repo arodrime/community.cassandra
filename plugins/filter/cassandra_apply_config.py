@@ -466,6 +466,16 @@ def _logback_secret_lines(lines):
     return found
 
 
+def _masked_logback_line(line):
+    """A logback.xml line that holds a secret -> its indent and ****, the comment it opens or closes kept (the lines
+    after it in a comment or not, as they were)."""
+    if not line.strip():
+        return line
+    opens = line.lstrip().startswith("<!--") or line.rfind("<!--") > line.rfind("-->")
+    closes = line.rfind("-->") > line.rfind("<!--")
+    return line[:len(line) - len(line.lstrip())] + ("<!-- " if opens else "") + MASK + (" -->" if closes else "")
+
+
 def _logback_masked(texts, diffs):
     """logback.xml's live lines and diff (the node's masking: a secret setting's value) with each line of a secret
     of logback's own (_logback_secret_lines: <property name="db.password" value="..."/>, a <password> over lines)
@@ -476,7 +486,7 @@ def _logback_masked(texts, diffs):
         new = []
     if live is None and diff:  # (written whole: the diff's + lines)
         new = [line[1:] for line in _lines(diff) if line[:1] == "+" and not line.startswith("+++")]
-    shown = lambda line: line[:len(line) - len(line.lstrip())] + MASK if line.strip() else line
+    shown = _masked_logback_line
     if live is not None:
         gone = _logback_secret_lines(live)
         texts["logback.xml"] = [shown(line) if i in gone else line for i, line in enumerate(live)]
