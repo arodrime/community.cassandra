@@ -97,7 +97,7 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     for line in ["DRIFT  prod  3 nodes  not checked",
                  "NOT CHECKED  the nodes", "  -e drift_nodes=false: the inventory alone, no node contacted",
                  "BETWEEN NODES  prod  2 settings differ in the inventory",
-                 "OFF STOCK  prod  7 inventory settings not at the collection's default",
+                 "OFF STOCK  prod  7 inventory settings not at the default",
                  "  the list: -e drift_details=true, or the report",
                  "  kept by hand (cassandra_config_keep_files): logback.xml on db1 (1 node)"]:
         assert line in shown, (line, output)
@@ -129,7 +129,7 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     for line in details + [u"NOT CHECKED — the nodes (-e drift_nodes=false: the inventory alone, no node contacted)"]:
         assert line in report.splitlines(), (line, report)
     lines = report.splitlines()
-    table = change_table(lines, lines.index("OFF STOCK  prod  7 inventory settings not at the collection's default"))
+    table = change_table(lines, lines.index("OFF STOCK  prod  7 inventory settings not at the default"))
     assert set(rows) <= set(table), table
     assert SECRET not in report
     rc, output = run(tmp_path, "-e", "drift_nodes=false", "-e", "drift_details=true")
@@ -137,7 +137,7 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     for line in details + ["  the inventory's values, on 3 nodes"]:
         assert line in output.splitlines(), (line, output)
     lines = output.splitlines()
-    table = change_table(lines, lines.index("OFF STOCK  prod  7 inventory settings not at the collection's default"))
+    table = change_table(lines, lines.index("OFF STOCK  prod  7 inventory settings not at the default"))
     assert set(rows) <= set(table), table
     assert "  the list: -e drift_details=true, or the report" not in output.splitlines()  # (the summary)
     # an unknown drift_ option is refused, as the collection's others

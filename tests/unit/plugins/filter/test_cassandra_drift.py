@@ -67,7 +67,9 @@ def test_a_setting_off_its_default_its_value_and_the_default():
     result = sections(every(cassandra_concurrent_reads=64))
     assert stock(result) == [("cassandra_concurrent_reads", "64", "32", "all")]
     assert result["counts"] == {"stock": 1, "between": 0, "kept": 0}
-    assert result["between"][0] == "BETWEEN NODES  prod  none: the inventory gives every node the same value of every setting"
+    # (a heading longer than the screen: its words on the next line)
+    assert result["between"][:2] == ["BETWEEN NODES  prod",
+                                     "  none: the inventory gives every node the same value of every setting"]
     one = sections(dict(every(), db2={"cassandra_concurrent_reads": 64}))
     assert stock(one) == [("cassandra_concurrent_reads", "64", "32", "db2")]
 
@@ -226,7 +228,7 @@ def test_screen_width_and_default_inventory():
     values["db3"]["cassandra_concurrent_reads"] = 128
     result = sections(values, width=80, inventory=["/x/inv"], default_inventory="/x/inv")
     assert all(len(line) <= 80 or COMMAND_LINE.search(line) for line in result["stock"])
-    assert "ansible-playbook community.cassandra.apply_config" in text(result)  # (no -i: ansible.cfg's)
+    assert "ansible-playbook \\" in text(result) and "-i" not in text(result).split()  # (no -i: ansible.cfg's)
 
 
 # --- the values ---------------------------------------------------------------------------------------------------
@@ -456,11 +458,13 @@ def test_between_nodes_with_one_node_in_each_group_a_row_per_value():
 def test_the_details_on_the_screen_cut_long_values(monkeypatch):
     lines = owner_screen(monkeypatch, details=True)
     assert "  the list: -e drift_details=true, or the report" not in lines  # (the summary's)
-    assert "OFF STOCK  uat  135 inventory settings not at the collection's default" in lines
-    assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), \
-        [line for line in lines if len(line) > SCREEN_WIDTH and not COMMAND_LINE.search(line)]
+    assert "OFF STOCK  uat  135 inventory settings not at the default" in lines
+    # (a command cut " \" then 2 columns in: an argument longer than the room whole on its line)
+    long = [line for line in lines if len(line) > SCREEN_WIDTH and not COMMAND_LINE.search(line)
+            and not (line.endswith(" \\") and len(line.split()) <= 3)]
+    assert not long, long
     # (a long value by its name, whole under the table: never cut)
-    rows = change_table(lines, lines.index("OFF STOCK  uat  135 inventory settings not at the collection's default"))
+    rows = change_table(lines, lines.index("OFF STOCK  uat  135 inventory settings not at the default"))
     assert [r[1] for r in rows if r[0] == "cassandra_jvm_extra_options"][0].startswith('["-XX:+ZorglubOption1",')
     assert ELLIPSIS not in "\n".join(lines)
     assert not any("host_vars" in line or "group_vars" in line for line in lines)
@@ -719,3 +723,22 @@ def test_a_boolean_as_the_bool_filter_reads_it(monkeypatch):
     assert two["between"][at + 1].split() == ["y", "group", "2"]
     empty = effective({"a": {"cassandra_log_dir": None}, "b": {}})
     assert stock(empty) == [("cassandra_log_dir", "(empty)", "/var/log/cassandra", "a")]
+
+
+def test_headings_and_check_commands_in_79_columns_for_a_long_cluster_name():
+    # (rc3-ui screens: "OFF STOCK  <cluster>  19 inventory settings ..." in 81 columns; the details' "check:"
+    # command past 79): a heading's words on its next line, a command cut " \" then 2 columns in
+    values = every(cassandra_concurrent_reads=64, cassandra_concurrent_writes=64)
+    values["db3"]["cassandra_concurrent_reads"] = 128
+    long_nodes = [dict(n, name="n%d-long-host-name-in-dc1" % i) for i, n in enumerate(NODES, 1)]
+    values = dict((m["name"], values[n["name"]]) for n, m in zip(NODES, long_nodes))
+    result = cassandra_drift_sections(values, long_nodes, "a_cluster_with_a_long_long_long_long_name",
+                                      **dict(CMD, width=SCREEN_WIDTH))
+    for part in ("stock", "between"):
+        lines = result[part]
+        assert lines[0] == {"stock": "OFF STOCK", "between": "BETWEEN NODES"}[part] + \
+            "  a_cluster_with_a_long_long_long_long_name", lines[:3]
+        assert lines[1].startswith("  ") and lines[1].strip(), lines[:3]
+        assert all(len(line) <= SCREEN_WIDTH for line in lines), [line for line in lines if len(line) > 79]
+    commands = [i for i, line in enumerate(result["between"]) if "ansible-playbook" in line]
+    assert commands and result["between"][commands[0]].endswith(" \\"), result["between"]

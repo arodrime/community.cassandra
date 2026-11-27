@@ -57,8 +57,12 @@ def _long_name(name, width):
 def _setting_rows(name, text, width, room):
     """A setting's name, its values after it (aligned_rows); on the screen (room), under a long name."""
     if room and _long_name(name, width):
-        return ["  " + name] + fill_text(text, width, "      ", "  ")
-    return aligned_rows([(name, text)], "  ", width)
+        lines = ["  " + name] + fill_text(text, width, "      ", "  ")
+    else:
+        lines = aligned_rows([(name, text)], "  ", width)
+    # (a command on a line of its own: cut between its arguments, " \" then 2 columns in, as every command)
+    return [part for line in lines for part in (out.fit([line.replace(out.NBSP, " ")], min(width, SCREEN_WIDTH))
+            if width and len(line) > width and line.lstrip().startswith("ansible") else [line])]
 
 
 def _plain(value):
@@ -275,8 +279,12 @@ def _places(nodes, everyone):
 
 
 def _heading(section, cluster, said):
-    """A section's first line, as on the screen: "OFF STOCK  prod  3 inventory settings ..."."""
-    return "  ".join(w for w in (section, str(cluster or ""), said) if w)
+    """A section's first lines, as on the screen: ["OFF STOCK  prod  3 inventory settings ..."]; longer than
+    SCREEN_WIDTH (a long cluster name): what it says on the next lines, 2 columns in."""
+    line = "  ".join(w for w in (section, str(cluster or ""), said) if w)
+    if len(line) <= SCREEN_WIDTH or not said:
+        return [line]
+    return ["  ".join(w for w in (section, str(cluster or "")) if w)] + fill_text(said, SCREEN_WIDTH, "  ", "  ")
 
 
 def _stock_lines(rows, other, per_node, kept, who, nodes, everyone, width, cluster=""):
@@ -284,7 +292,7 @@ def _stock_lines(rows, other, per_node, kept, who, nodes, everyone, width, clust
     default, its value there, the default and the nodes (plugin_utils/cassandra_changes.py), then the variables not
     counted, the files kept by hand."""
     nodes_off = sorted(set(n for row in rows.values() for n in row["values"]))
-    lines = [_heading("OFF STOCK", cluster, _stock_said(rows))]
+    lines = _heading("OFF STOCK", cluster, _stock_said(rows))
     if rows:
         lines += fill_text("the inventory's values, on %s" % out.plural(len(nodes_off), "node"), width, "  ",
                            "  ") + [" "]
@@ -370,8 +378,8 @@ def _between_lines(values, drift, nodes, cluster, everyone, width, commands, sto
     items, dummy = setting_items(layout, data, layout["nodes"])
     items = [_shown_values(i, set(n for n in everyone if i["key"] not in (drift.get(n) or {}))) for i in items]
     if not items:
-        return [_heading("BETWEEN NODES", cluster, BETWEEN_NONE)], []
-    lines = [_heading("BETWEEN NODES", cluster, _between_said(items))] + fill_text(
+        return _heading("BETWEEN NODES", cluster, BETWEEN_NONE), []
+    lines = _heading("BETWEEN NODES", cluster, _between_said(items)) + fill_text(
         "the inventory's values of each node, then what changing the nodes to one value costs", width, "  ", "  ")
     lines += [" "] + _between_table(items, nodes, everyone, min(width, SCREEN_WIDTH), "  ") + [" "]
     for item in items:
@@ -564,7 +572,7 @@ VALUES_SHOWN = 3  # the values of a setting BETWEEN NODES names on the screen at
 
 
 def _stock_said(rows):
-    return out.plural(len(rows), "inventory setting") + " not at the collection's default" if rows else \
+    return out.plural(len(rows), "inventory setting") + " not at the default" if rows else \
         "none: the inventory gives every node the collection's default"
 
 
@@ -578,7 +586,7 @@ BETWEEN_NONE = "none: the inventory gives every node the same value of every set
 def _stock_screen(rows, kept, who, width, cluster=""):
     """OFF STOCK on the screen: how many settings, a line (the table: drift_details and the report); the files kept
     by hand."""
-    lines = [_heading("OFF STOCK", cluster, _stock_said(rows))]
+    lines = _heading("OFF STOCK", cluster, _stock_said(rows))
     if rows:
         lines.append("  the list: -e drift_details=true, or the report")
     return lines + [line for name, members in kept for line in fill_text(
@@ -632,8 +640,8 @@ def _between_screen(items, nodes, everyone, width, commands, cluster=""):
     """BETWEEN NODES on the screen: the cluster, the table of BETWEEN_SHOWN settings at most (_between_table), the
     grep that finds where the inventory's files set each one, the command that shows an edit's effect."""
     if not items:
-        return [_heading("BETWEEN NODES", cluster, BETWEEN_NONE)]
-    lines = [_heading("BETWEEN NODES", cluster, _between_said(items)), " "]
+        return _heading("BETWEEN NODES", cluster, BETWEEN_NONE)
+    lines = _heading("BETWEEN NODES", cluster, _between_said(items)) + [" "]
     lines += _between_table(items, nodes, everyone, width, "  ", BETWEEN_SHOWN)
     if len(items) > BETWEEN_SHOWN:
         lines += [" ", "  %d more: see BETWEEN NODES in the report" % (len(items) - BETWEEN_SHOWN)]
