@@ -349,8 +349,10 @@ def test_a_value_beats_its_switch(tmp_path):
 
 def test_comments_and_layout_only_when_the_settings_are_the_same(tmp_path):
     # the guiding rule: (comments, layout) when the files are the same once comments and spaces are left out
+    assert rows_of(tmp_path, "cassandra.yaml", YAML, YAML + "# the reads\n") == [("(comments, layout)", "", "", [])]
+    # (a comment after a value: the line said as it is, only a whole-line comment is no change)
     assert rows_of(tmp_path, "cassandra.yaml", YAML, YAML.replace("# reads", "# the reads")) == [
-        ("(comments, layout)", "", "", [])]
+        ("(no variable)", "", "", ["- concurrent_reads: 32  # reads", "+ concurrent_reads: 32  # the reads"])]
     assert rows_of(tmp_path, "jvm-server.options", JVM, JVM.replace("# G1", "# G1 garbage collector")) == [
         ("(comments, layout)", "", "", [])]
     # a key Cassandra reads the same way when absent: its line said all the same (a change of the file)
@@ -449,8 +451,9 @@ def test_a_value_s_comment_left_out_and_a_trailing_xml_comment(tmp_path):
     env = rendered("cassandra-env.sh", cassandra_local_jmx=False)
     rows = rows_of(tmp_path, "cassandra-env.sh", env.replace("LOCAL_JMX=no", "  LOCAL_JMX=yes  # was no"), env)
     assert rows[0][:3] == ("cassandra_local_jmx", "true", "false"), rows
-    assert rows_of(tmp_path, "cassandra-env.sh", env.replace('JMX_PORT="7199"', 'JMX_PORT="7199" # "#"'), env) == [
-        ("(comments, layout)", "", "", [])]
+    # (a comment after a value: the line said as it is; only a whole-line comment is no change)
+    assert rows_of(tmp_path, "cassandra-env.sh", env.replace('JMX_PORT="7199"', 'JMX_PORT="7199" # "#"'), env)[0][3] == [
+        '- JMX_PORT="7199" # "#"', '+ JMX_PORT="7199"']
     stock = rendered("logback.xml")
     i = stock.index('<appender name="SYSTEMLOG"')
     live = stock[:i] + stock[i:].replace("<maxHistory>7</maxHistory>", "<maxHistory>30</maxHistory> <!-- keep -->", 1)
@@ -470,3 +473,77 @@ def test_a_cdata_section_is_no_comment(tmp_path):
     live = stock.replace("<pattern>", "<pattern><![CDATA[<!-- ]]>", 1)
     rows = rows_of(tmp_path, "logback.xml", live, stock)
     assert [r[0] for r in rows] == ["cassandra_log_pattern"], rows
+
+
+def names_of(rows):
+    return [r[0] for r in rows]
+
+
+@pytest.mark.parametrize("old, new", [
+    ("-Xss256k", "-Xss256k #small"),  # (the JVM gets "#small" too)
+    ("-Xss256k", "  -Xss256k"),  # (an indented option: bin/cassandra leaves it out)
+    ("-XX:+UseG1GC", "-XX:+UseG1GC -XX:+UseNUMA"),
+])
+def test_a_jvm_option_line_that_differs_is_said_as_it_is(tmp_path, old, new):
+    # (round 3 A1) only a blank line or a whole-line comment is "(comments, layout)"
+    rows = rows_of(tmp_path, "jvm-server.options", JVM.replace(old, new), JVM)
+    assert rows == [("(no variable)", "", "", ["- " + new.strip(), "+ " + old])], rows
+    assert rows_of(tmp_path, "jvm-server.options", JVM.replace(old, "  # " + old), JVM.replace(old, "# " + old)) \
+        == [("(comments, layout)", "", "", [])]
+
+
+@pytest.mark.parametrize("extra", [
+    'JVM_OPTS="$JVM_OPTS \\\n#-Dn1.option=1"\n',  # (a line after a backslash)
+    'JVM_OPTS="$JVM_OPTS\n# -Dn1.option=1"\n',  # (inside a quoted string)
+    'cat > /tmp/n1 <<EOF\n# kept\nEOF\n',  # (a here-document)
+])
+def test_a_shell_line_that_looks_like_a_comment_is_said_as_it_is(tmp_path, extra):
+    # (round 3 A2) a # line inside a string, a here-document or a continuation is no comment
+    rows = rows_of(tmp_path, "cassandra-env.sh", ENV + extra, ENV)
+    assert names_of(rows) == ["(no variable)"], rows
+    assert [line for line in rows[0][3] if line.startswith("- #")], rows
+    assert rows_of(tmp_path, "cassandra-env.sh", ENV + "# n1 note\n", ENV) == [("(comments, layout)", "", "", [])]
+
+
+def test_a_yaml_row_is_checked_against_the_file_yaml_reads(tmp_path):
+    stock = rendered("cassandra.yaml")
+    assert "num_tokens: 16\n" in stock and "concurrent_writes: 32\n" in stock
+    # (round 3 A3) a flow style list: never a value YAML does not read
+    flow = stock.replace("data_file_directories:\n    - /var/lib/cassandra/data", "data_file_directories: [/d1, /d2]")
+    assert flow != stock
+    rows = rows_of(tmp_path, "cassandra.yaml", flow, stock)
+    assert names_of(rows) == ["(no variable)"] and "- data_file_directories: [/d1, /d2]" in rows[0][3], rows
+    # (round 3 A4) a quoted key
+    rows = rows_of(tmp_path, "cassandra.yaml", stock.replace("num_tokens: 16", "'num_tokens': 8"), stock)
+    assert names_of(rows) == ["(no variable)"] and rows[0][3] == ["- 'num_tokens': 8", "+ num_tokens: 16"], rows
+    # (B2) an alias drives a value
+    aliased = stock.replace("concurrent_reads: 32", "concurrent_reads: &a 64").replace(
+        "concurrent_writes: 32", "concurrent_writes: *a")
+    rows = rows_of(tmp_path, "cassandra.yaml", aliased, stock)
+    assert names_of(rows) == ["(no variable)"] and "- concurrent_writes: *a" in rows[0][3], rows
+    # (B3) a key there twice: YAML reads the last one
+    rows = rows_of(tmp_path, "cassandra.yaml", stock.replace("num_tokens: 16", "num_tokens: 8\nnum_tokens: 16"), stock)
+    assert rows == [("(no variable)", "", "", ["- num_tokens: 8"])], rows
+    # (a file YAML does not read: its lines as they are)
+    rows = rows_of(tmp_path, "cassandra.yaml", stock.replace("num_tokens: 16", "num_tokens: 4\n\tbad: 1"), stock)
+    assert names_of(rows) == ["(no variable)"], rows
+    # (a plain change still by its variable)
+    assert rows_of(tmp_path, "cassandra.yaml", stock.replace("num_tokens: 16", "num_tokens: 4"), stock) == [
+        ("cassandra_num_tokens", "4", "16", ["- num_tokens: 4", "+ num_tokens: 16"])]
+
+
+def test_a_line_of_a_yaml_block_value_is_no_comment(tmp_path):
+    # (round 3 B1) "# x" inside a block value "key: |" is its text
+    stock = rendered("cassandra.yaml")
+    rows = rows_of(tmp_path, "cassandra.yaml", stock.replace("cluster_name: 'Test Cluster'", "cluster_name: |\n"
+                                                             "  Test Cluster\n  # x"), stock)
+    assert names_of(rows) == ["(no variable)"] and "- # x" in rows[0][3], rows
+
+
+def test_a_comment_mark_in_an_attribute_value_opens_no_comment(tmp_path):
+    # (round 3 B5) "<!--" in a value: the element after it is no comment
+    stock = rendered("logback.xml")
+    live = stock.replace("<root", '<property name="c" value="<!--"/>\n<logger name="n1" level="TRACE"/>\n'
+                                  '<property name="d" value="-->"/>\n<root', 1)
+    rows = rows_of(tmp_path, "logback.xml", live, stock)
+    assert '- <logger name="n1" level="TRACE"/>' in [line for row in rows for line in row[3]], rows

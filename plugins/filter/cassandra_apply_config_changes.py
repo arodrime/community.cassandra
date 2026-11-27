@@ -44,44 +44,106 @@ def _uncommented(line, marks="#"):
     return line
 
 
+def _comment_lines(name, lines):
+    """The indexes of a file's lines that are a whole-line comment by the file's own rule: its first character other
+    than a space a # (a properties file's a ! too); not a line of a YAML block value, nor one of cassandra-env.sh
+    inside a quoted string, a here-document or after a line ending with a backslash (a properties file's too)."""
+    found, block, quote, heredoc, going = set(), None, None, None, False
+    for i, raw in enumerate(lines):
+        line = raw.rstrip("\r")
+        text = line.lstrip(" \t")
+        indent = len(line) - len(text)
+        if name.endswith((".yaml", ".yml")):
+            if block is not None and (not text or indent > block):
+                continue  # (a line of a block value "key: |": its text)
+            block = indent if re.search(r":\s*[|>][-+0-9]*\s*(#.*)?$", line) else None
+            found.update([i] if text.startswith("#") else [])
+            continue
+        if name.endswith(".sh"):
+            if heredoc:
+                heredoc = None if text == heredoc else heredoc
+                continue
+            if not (quote or going) and text.startswith("#"):
+                found.add(i)
+                continue
+            # (a masked secret took the rest of its line, its closing quote too: closed)
+            quote = None if ac.MASK in line else _quote_after(line, quote)
+            opened = re.search(r"<<-?\s*['\"]?(\w+)['\"]?", _uncommented(line)) if not quote else None
+            heredoc = opened.group(1) if opened else None
+            going = line.endswith("\\")
+            continue
+        marks = "#!" if name.endswith(".properties") else "#"
+        if text[:1] in marks and text and not going:
+            found.add(i)
+        going = name.endswith(".properties") and line.endswith("\\") and i not in found
+    return found
+
+
+def _quote_after(line, quote):
+    """The quote a shell line leaves open (None: none), from the one open before it."""
+    at = 0
+    while at < len(line):
+        char = line[at]
+        if quote:
+            if char == quote:
+                quote = None
+            elif char == "\\" and quote == '"':
+                at += 1
+        elif char == "\\":
+            at += 1
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (at == 0 or line[at - 1] in " \t"):
+            break
+        at += 1
+    return quote
+
+
 def _active(name, lines):
-    """Each line's text outside comments (an XML comment over several lines too; a # line, and a # comment after a
-    value outside quotes, of the other files; a ! line of a properties file), spaces, tabs and a "\r" at its end left
-    out, a YAML line's indentation kept ("": a comment, a blank line)."""
+    """Each line as it counts: "" for a blank line, a whole-line comment (_comment_lines) or an XML line inside a
+    comment; else an XML line's text outside its comments (CDATA kept), any other line as it is but its "\r"."""
     if name.endswith(".xml"):
-        found, inside = [], None  # (inside: in a comment, "-->" its end; in a CDATA section, "]]>": its text kept)
-        for line in lines:
-            kept, at = "", 0
-            while at < len(line):
-                if inside:
-                    end = line.find(inside, at)
-                    stop = len(line) if end < 0 else end + len(inside)
-                    kept += line[at:stop] if inside == "]]>" else ""
-                    at, inside = stop, inside if end < 0 else None
-                    continue
-                starts = [(line.find(mark, at), mark, close) for mark, close in (("<!--", "-->"), ("<![CDATA[", "]]>"))]
-                starts = sorted((i, mark, close) for i, mark, close in starts if i >= 0)
-                if not starts:
-                    kept += line[at:]
-                    break
-                i, mark, close = starts[0]
-                kept += line[at:i] + (mark if close == "]]>" else "")
-                at, inside = i + len(mark), close
-            found.append(kept.strip(" \t\r"))
-        return found
-    if name.endswith((".yaml", ".yml")):
-        texts = [_uncommented(line).rstrip(" \t\r") for line in lines]
-        return [text if text.strip() else "" for text in texts]
-    marks = "#!" if name.endswith(".properties") else "#"
-    return [_uncommented(line, marks).strip(" \t\r") for line in lines]
+        return _xml_active(lines)
+    comments = _comment_lines(name, lines)
+    return ["" if i in comments or not line.strip(" \t\r") else line.rstrip("\r") for i, line in enumerate(lines)]
+
+
+def _xml_active(lines):
+    """Each XML line's text outside comments (a CDATA section's text kept, a quoted attribute value's too: a "<!--"
+    in it opens no comment), spaces, tabs and its "\r" at its ends left out."""
+    found, inside = [], None  # (inside: what ends where the scan is: "-->" a comment, "]]>" a CDATA, ">" a tag)
+    quote = None  # (in a tag: the quote of the attribute value the scan is in)
+    for line in lines:
+        kept, at = [], 0
+        while at < len(line):
+            if inside in ("-->", "]]>"):
+                end = line.find(inside, at)
+                stop = len(line) if end < 0 else end + len(inside)
+                kept += [line[at:stop]] if inside == "]]>" else []
+                at, inside = stop, inside if end < 0 else None
+            elif inside == ">":
+                char = line[at]
+                quote = (None if char == quote else quote) if quote else char if char in "'\"" else None
+                inside = None if char == ">" and not quote else inside
+                kept.append(char)
+                at += 1
+            elif line.startswith("<!--", at):
+                at, inside = at + 4, "-->"
+            elif line.startswith("<![CDATA[", at):
+                kept.append("<![CDATA[")
+                at, inside = at + 9, "]]>"
+            else:
+                inside = ">" if line[at] == "<" else None
+                kept.append(line[at])
+                at += 1
+        found.append("".join(kept).strip(" \t\r"))
+    return found
 
 
 def _content(name, lines):
-    """A file's lines that are no comment, the spaces and tabs inside them made one (a YAML line's indentation
-    kept): two files with the same change no setting (comments, layout)."""
-    if name.endswith((".yaml", ".yml")):
-        return [re.sub(r"(?<=\S)[ \t]+", " ", line) for line in _active(name, lines) if line]
-    return [re.sub(r"[ \t]+", " ", line) for line in _active(name, lines) if line]
+    """A file's lines as they count, the blank ones and the whole-line comments left out (an XML line: whole): two
+    files with the same ones change no setting (comments, layout)."""
+    return [line.rstrip("\r") for line, active in zip(lines, _active(name, lines)) if active]
 
 
 def _same_yaml(live, new):
@@ -198,11 +260,15 @@ def _bare(live, new, removed, added):
 
 
 def _read(name, line, active, context):
-    """A line's template line, when certain, and the text it matches (the line, else its text outside comments; a
-    line of two JVM options: none) -> (Written or None, text)."""
-    if name.endswith(".options") and len(active.split()) > 1:
-        return None, line
-    for text in ((line, active) if name.endswith(".xml") else (active, line)):
+    """A line's template line, when certain, and the text it matches -> (Written or None, text): the line as it is
+    (but its "\r"), else an XML line's text outside its comments, a shell line's without its comment (the value
+    of a row whose variable is certain); a line of two JVM options: none."""
+    line = line.rstrip("\r")
+    if name.endswith(".options") and (len(line.split()) > 1 or line[:1] in " \t"):
+        return None, line  # (two options on a line; an indented one, which bin/cassandra leaves out)
+    texts = [line, active] if name.endswith(".xml") else [_uncommented(line).rstrip(" \t"), line] \
+        if name.endswith(".sh") else [line]
+    for text in texts:
         w = changes.attribute(name, text, context) if text else None
         if w:
             return w, text
@@ -314,29 +380,83 @@ def _file_rows(name, node):
         return _loose(_text_rows(name, live, new, node["diffs"][name]))
     removed, added = _touched(node["diffs"][name])
     spans = [_spans(before, len(live)), _spans(after, len(new))]
+    docs = _parsed_yaml(live), _parsed_yaml(new)
     rows = []
     for key in list(after) + [k for k in before if k not in after]:
         a, b = before.get(key), after.get(key)
         if not ac._key_changed(key, before, after, secrets, secret_lines, True):
             continue
+        said = (_value(key, a), _value(key, b))
+        # (a key said by its lines only when YAML reads the same values from both files: flow style, anchors and
+        # aliases, a key quoted or there twice: its lines as they are)
+        if not all(doc is not _BROKEN and (_yaml_value(doc, key) == value or ac.MASK in value
+                                           and _yaml_value(doc, key) != ac.ABSENT) for doc, value in zip(docs, said)):
+            continue  # (a secret: its key there, its value not read here)
         for lines, setting, span in ((removed, a, spans[0]), (added, b, spans[1])):
             if setting:
                 lines.difference_update(range(setting[1], span.get(setting[1], setting[1] + 1)))
         read = changes.variable_of(name, "", key)
-        now, inventory = ac._change(_value(key, a), _value(key, b))
+        now, inventory = ac._change(*said)
         # (each line with the value its column shows, when the line holds it: the table names both alike)
         lines = [(mark, text, value if value and value in text else None)
                  for mark, v, value in (("-", a, now), ("+", b, inventory)) if v is not None
                  for text in [_file_line(key, v)]]
         rows.append((read[0] or key, now, inventory, lines))
-    # (the other lines: comments, blank lines, a line kept at another place; any other change as it is)
-    gone = [live[i].rstrip(" \t\r") for i in sorted(removed) if _active(name, [live[i]])[0]]
-    came = [new[i].rstrip(" \t\r") for i in sorted(added) if _active(name, [new[i]])[0]]
-    if sorted(_content(name, gone)) != sorted(_content(name, came)):
-        rows.append((LOOSE, "", "", [("-", t.strip()) for t in gone] + [("+", t.strip()) for t in came]))
-    elif removed or added:
-        rows.append((LAYOUT, "", "", []))
+    # (the other lines that change: a blank line, a whole-line comment no change; any other as it is)
+    active = _active(name, live), _active(name, new)
+    gone, came = _bare(live, new, sorted(removed), sorted(added))
+    loose = [("-", live[i].strip(" \t\r")) for i in gone if active[0][i]] + [
+        ("+", new[j].strip(" \t\r")) for j in came if active[1][j]]
+    masked = ac.MASK in " ".join(t for m, t in loose) and sorted(t for m, t in loose if m == "-") == sorted(
+        t for m, t in loose if m == "+")  # (a secret the inventory changes: the same **** both sides)
+    rows += [(LOOSE, ac.MASK if masked else "", ac.OTHER_SECRET if masked else "", loose)] if loose else []
+    rows += [(LAYOUT, "", "", [])] if any(not active[0][i] for i in gone) or any(not active[1][j] for j in came) \
+        or not rows else []
     return rows + _endings(live, new)
+
+
+_BROKEN = object()  # (a file YAML does not read)
+
+
+_MASKED_VALUE = re.compile(r"^(\s*(?:-\s+)?(?:[^\s'\"#][^:]*:\s+)?)\*\*\*\*(?=\s*(?:#.*)?$)")
+
+
+def _parsed_yaml(lines):
+    """A masked YAML file as YAML reads it (a **** value quoted: no alias), _BROKEN when YAML does not read it."""
+    import yaml
+    try:
+        return yaml.safe_load("\n".join(_MASKED_VALUE.sub(r'\1"****"', line.rstrip("\r")) for line in lines
+                                         if line.strip(" \t\r") != ac.MASK))  # (a secret's lines: its value)
+    except yaml.YAMLError:
+        return _BROKEN
+
+
+def _yaml_value(doc, path):
+    """The value of a key path (_yaml_settings': "a.b", the items of a list of mappings looked into) as the table
+    says it, None when not one value."""
+    found = [doc]
+    for part in path.split("."):
+        nxt = []
+        for value in found:
+            for item in (value if isinstance(value, list) else [value]):
+                if isinstance(item, dict) and part in item:
+                    nxt.append(item[part])
+        found = nxt
+    if not found:
+        return ac.ABSENT
+    if len(found) > 1:
+        return None
+    value = found[0]
+    leaf = path.rsplit(".", 1)[-1]
+    if isinstance(value, list) and all(not isinstance(v, (dict, list)) for v in value):
+        return ", ".join(_scalar(leaf, v) for v in value)
+    return None if isinstance(value, (dict, list)) else _scalar(leaf, value)
+
+
+def _scalar(key, value):
+    if value is None or value == "":
+        return "(empty)"
+    return ac._one_line(out.shown(key, value if not isinstance(value, bool) else str(value).lower()))
 
 
 def _loose(rows):

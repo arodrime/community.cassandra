@@ -167,7 +167,7 @@ def test_nested_keys_lists_and_layout_only(tmp_path):
         ("cassandra.yaml", "cassandra_client_encryption_enabled", "false", "true", "node1"),
         ("cassandra.yaml", "cassandra_seeds", "10.0.0.1:7000", "10.0.0.1:7000,10.0.0.2:7000", "node1"),
         ("cassandra.yaml", "data_file_directories", "/var/lib/cassandra/data", "/var/lib/cassandra/data, /data2", "node1"),
-        ("cassandra.yaml", "(comments, layout)", "", "", "node2")]
+        ("cassandra.yaml", "-concurrent_reads: 32  # reads +concurrent_reads: 32  # the reads", "", "", "node2")]
 
 
 def test_a_new_file_a_line_ending_and_a_file_changed_since_compared(tmp_path):
