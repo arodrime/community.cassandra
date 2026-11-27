@@ -458,8 +458,8 @@ def _logback_secret_lines(lines):
         parser.Parse("\n".join(line.rstrip("\r") for line in lines), True)
     except expat.ExpatError:
         return found
-    text = lambda first, last: re.sub(r"(?s)<!--.*?-->", "", "\n".join(lines[first:last + 1]))
-    secret = [(first, last) for first, last in spans if _secret_words(text(first, last))]
+    secret = [(first, last) for first, last in spans
+              if _secret_words(re.sub(r"(?s)<!--.*?-->", "", "\n".join(lines[first:last + 1])))]
     for first, last in secret:
         if not any((f, l) != (first, last) and first <= f and l <= last for f, l in secret):
             found.update(range(first, last + 1))
