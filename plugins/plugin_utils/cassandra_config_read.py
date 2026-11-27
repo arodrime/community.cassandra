@@ -370,37 +370,13 @@ USERINFO = re.compile(r"(?P<head>(?P<q>['\"])?[A-Za-z][\w+.-]*://(?P<user>[^\s/:
                       r"|(?:(?!(?P=q))[^\s/])+)@")
 
 
-# an XML tag whose name attribute names a secret (logback.xml: <property name="db.password" value="..."/>): its
-# value attribute's value
-XML_TAG = re.compile(r"<[\w:.-]+\s[^<>]*")
-XML_SECRET_NAME = re.compile(r"(?i)\bname\s*=\s*([\"'])[^\"'<>]*(?:password|passwd|secret|token|key)[^\"'<>]*\1")
-XML_VALUE = re.compile(r"(?i)(\bvalue\s*=\s*)([\"'])[^\"'<>]*\2")
-# an XML element of a secret's name opened at the end of its line: its text on the next lines, to its closing tag
-SECRET_OPEN = re.compile(r"(?i)<(?P<name>" + SECRET_NAME + r")(?:\s[^<>]*)?>\s*$")
-
-
-def _xml_tag_masked(match):
-    tag = match.group(0)
-    return XML_VALUE.sub(r"\1\2****\2", tag) if XML_SECRET_NAME.search(tag) else tag
-
-
 def masked(lines):
     """The lines of a file (their line ends kept), secrets masked."""
-    out, state, continued, element = [], None, False, None
+    out, state, continued = [], None, False
     for line in lines:
         text = line.rstrip("\r\n")
         end = line[len(text):]
         indent = len(text) - len(text.lstrip())
-        if element:
-            close = re.search(r"(?i)</" + re.escape(element) + r"\s*>", text)
-            stop = close.start() if close else len(text)
-            out.append((text[:indent] + "****" if text[:stop].strip() else text[:stop]) + text[stop:] + end)
-            element = None if close else element
-            continue
-        if "<" in text:
-            text = XML_TAG.sub(_xml_tag_masked, text)
-            opened = SECRET_OPEN.search(text)
-            element = opened.group("name") if opened else None
         if state is not None:
             after = still_on(state, text)
             if after is False and continued:
