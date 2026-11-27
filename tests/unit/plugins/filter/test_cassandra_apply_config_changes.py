@@ -600,3 +600,62 @@ def test_a_logback_comment_with_a_secret_word_stays_a_comment(tmp_path):
     live = stock.replace('<root level="INFO">', '<!-- the DB appender takes its <password>\n-->\n<root level="DEBUG">', 1)
     rows = rows_of(tmp_path, "logback.xml", live, stock)
     assert ("cassandra_log_level", "DEBUG", "INFO") in [r[:3] for r in rows], rows
+
+
+APPENDER = ('  <appender name="DB" class="ch.qos.logback.core.rolling.RollingFileAppender"%s>\n'
+            '    <file>/var/log/n1-db.log</file>\n%s'
+            '    <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">\n'
+            '      <maxHistory>%%s</maxHistory>\n    </rollingPolicy>\n  </appender>\n')
+
+
+def logback_with(text):
+    return rendered("logback.xml").replace("  <root level", text + "  <root level", 1)
+
+
+def screen_and_diff(tmp_path, live, target):
+    node = Node(tmp_path, "n1", files={"logback.xml": live}, targets={"logback.xml": target})
+    return "\n".join(cassandra_apply_config_changes([node.data()])), cassandra_apply_config_diff_text([node.data()])
+
+
+@pytest.mark.parametrize("attribute, element", [
+    ("", "    <password>hunter2XX</password>\n"),
+    (' password="hunter2XX"', ""),  # (the node masks it to the line's end: XML no longer reads the file)
+    ("", '    <property name="db.password" value="hunter2XX"/>\n'),
+])
+def test_a_change_next_to_a_logback_secret_is_read(tmp_path, attribute, element):
+    # (round 5 A1) the secret masked alike on both sides of the diff: the change seen, never "not read"
+    app = APPENDER % (attribute, element)
+    screen, diff = screen_and_diff(tmp_path, logback_with(app % 7), logback_with(app % 30))
+    assert "hunter2" not in screen and "hunter2" not in diff, (screen, diff)
+    assert "<maxHistory>30</maxHistory>" in screen and "not read" not in screen, screen
+    assert "+      <maxHistory>30</maxHistory>" in diff, diff
+
+
+@pytest.mark.parametrize("text", [
+    '  <property name="n1" value="a & b"/>\n  <appender name="M" class="x">\n    <password>\n      hunter2XX\n'
+    '    </password>\n  </appender>\n',  # (a file XML does not take)
+    '  <!--\n  <appender name="M" class="x">\n    <password>\n      hunter2XX\n    </password>\n  </appender>\n'
+    '  -->\n',  # (an appender commented out)
+    '  <!-- <password>\n      hunter2XX\n    </password> -->\n',
+])
+def test_a_logback_secret_never_in_clear_in_a_comment_or_a_broken_file(tmp_path, text):
+    # (round 5 A2)
+    for live, target in ((logback_with(text), rendered("logback.xml")), (rendered("logback.xml"), logback_with(text))):
+        screen, diff = screen_and_diff(tmp_path, live, target)
+        assert "hunter2" not in screen and "hunter2" not in diff, (screen, diff)
+
+
+def test_a_secret_kept_while_another_changes(tmp_path):
+    # (round 5 p7) a secret attribute kept, a <password> over lines changed or removed
+    smtp = '  <appender name="S" class="ch.qos.logback.classic.net.SMTPAppender" password="pw1XX">\n  </appender>\n'
+    other = '  <appender name="M" class="x">\n    <password>\n      %s\n    </password>\n  </appender>\n'
+    for target in (logback_with(smtp + other % "hunter3YY"), logback_with(smtp)):
+        screen, diff = screen_and_diff(tmp_path, logback_with(smtp + other % "hunter2XX"), target)
+        assert not [w for w in ("hunter", "pw1XX") if w in screen or w in diff], (screen, diff)
+
+
+def test_a_logger_named_after_a_password_class_is_no_secret(tmp_path):
+    # (round 5 B1) a logger's name, a class: its level change said
+    logger = '  <logger name="org.apache.cassandra.auth.PasswordAuthenticator" level="%s"/>\n'
+    screen, diff = screen_and_diff(tmp_path, logback_with(logger % "DEBUG"), logback_with(logger % "INFO"))
+    assert 'level="DEBUG"/>' in screen and 'level="INFO"/>' in diff, (screen, diff)

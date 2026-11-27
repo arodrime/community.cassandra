@@ -24,12 +24,12 @@ from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
 import base64
+import bisect
 import hashlib
 import re
 import shlex
 import textwrap
 import xml.etree.ElementTree as ET
-from xml.parsers import expat
 from collections import OrderedDict
 
 from ansible.module_utils.parsing.convert_bool import boolean
@@ -436,33 +436,45 @@ def _prepare(node, verbose=False):
                    for i in node.get("os") or []]}
 
 
+# logback.xml's markup, read leniently (a file XML does not take, a value masked by the node, a comment's text):
+# a comment's marks (its text read as the rest), a CDATA section, a declaration, a closing tag, a start tag
+_LOGBACK_TOKEN = re.compile(r"<!--|-->|<!\[CDATA\[.*?\]\]>|<[?!][^<>]*>|</\s*([\w:.-]+)\s*>"
+                            r"|<([\w:.-]+)(?:[^<>\"']|\"[^\"<]*\"|'[^'<]*')*>", re.S)
+# what names no secret: a logger's name, a class (org.apache.cassandra.auth.PasswordAuthenticator)
+_LOGBACK_NO_SECRET = re.compile(r"""(<logger\b(?:[^<>"']|"[^"]*"|'[^']*')*?\bname\s*=\s*|\bclass\s*=\s*)"""
+                                r"""("[^"]*"|'[^']*')""")
+
+
+def _logback_secret(text):
+    """True when logback.xml's text may hold a secret, as the import tells one (import_files' _secret_words), a
+    logger's name and a class left out."""
+    return _secret_words(_LOGBACK_NO_SECRET.sub(r'\1""', text))
+
+
 def _logback_secret_lines(lines):
-    """The indexes of logback.xml's lines that may hold a secret, as the import tells a secret (import_files'
-    _secret_words): the lines of each element whose text (its comments left out) is one, but the ones of an element
-    in it that is one too (<appender> around a <password>: the password's lines), and each line that is one by
-    itself (a comment too); the file not read as XML: those lines only."""
-    spans, opened = [], []
-    parser = expat.ParserCreate()
-
-    def start(tag, attrs):
-        opened.append(parser.CurrentLineNumber - 1)
-
-    def end(tag):
-        first = opened.pop()
-        if opened:  # (not the root element: the whole file)
-            spans.append((first, parser.CurrentLineNumber - 1))
-
-    parser.StartElementHandler, parser.EndElementHandler = start, end
-    found = set(i for i, line in enumerate(lines) if _secret_words(line))
-    try:
-        parser.Parse("\n".join(line.rstrip("\r") for line in lines), True)
-    except expat.ExpatError:
-        return found
-    secret = [(first, last) for first, last in spans
-              if _secret_words(re.sub(r"(?s)<!--.*?-->", "", "\n".join(lines[first:last + 1])))]
-    for first, last in secret:
-        if not any((f, l) != (first, last) and first <= f and l <= last for f, l in secret):
-            found.update(range(first, last + 1))
+    """The indexes of logback.xml's lines that may hold a secret (_logback_secret), in a comment too: each such
+    line, every line of such a tag (<property name="db.password" over two lines), every line of an element of such
+    a name (<password> and its text on lines of their own) -> set."""
+    text = "\n".join(line.rstrip("\r") for line in lines)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line.rstrip("\r")) + 1)
+    found = set(i for i, line in enumerate(lines) if _logback_secret(line))
+    opened = []  # (name, its line)
+    for token in _LOGBACK_TOKEN.finditer(text):
+        first, last = bisect.bisect_right(starts, token.start()) - 1, bisect.bisect_right(starts, token.end() - 1) - 1
+        closed, name = token.group(1), token.group(2)
+        if name:
+            if _logback_secret(token.group(0)):
+                found.update(range(first, last + 1))
+            if not token.group(0).endswith("/>"):
+                opened.append((name, first))
+        elif closed and closed in [n for n, dummy in opened]:  # (an element never closed: none)
+            while opened[-1][0] != closed:
+                opened.pop()
+            name, at = opened.pop()
+            if _secret_words(name):
+                found.update(range(at, last + 1))
     return found
 
 
@@ -477,34 +489,52 @@ def _masked_logback_line(line):
 
 
 def _logback_masked(texts, diffs):
-    """logback.xml's live lines and diff (the node's masking: a secret setting's value) with each line of a secret
-    of logback's own (_logback_secret_lines: <property name="db.password" value="..."/>, a <password> over lines)
-    as its indent and ****, on both sides of the diff alike."""
+    """logback.xml's live lines and diff with each line of a secret of logback's own (_logback_secret_lines) masked
+    (_masked_logback_line), told from the live file as read (its lines the node masked too) and from the new one;
+    the diff's live lines made the live ones masked so, its new lines masked so: both read alike."""
     live, diff = texts.get("logback.xml"), diffs.get("logback.xml")
-    new = _patched(_masked(live), diff)[0] if live is not None and diff else None
-    if live is not None and diff and new is None:  # (a diff the live file no longer fits: said unread, masked alone)
-        new = []
-    if live is None and diff:  # (written whole: the diff's + lines)
-        new = [line[1:] for line in _lines(diff) if line[:1] == "+" and not line.startswith("+++")]
-    shown = _masked_logback_line
-    if live is not None:
-        gone = _logback_secret_lines(live)
-        texts["logback.xml"] = [shown(line) if i in gone else line for i, line in enumerate(live)]
-    if not diff:
+    if live is None and not diff:
         return
-    gone, came = _logback_secret_lines(_masked(live) if live is not None else []), _logback_secret_lines(new or [])
-    out, at, to = [], None, None  # (at, to: the live and the new line of the hunk's next line; None: the headers)
-    for line in _lines(diff):
-        numbers = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
-        if numbers:  # (an empty side's hunk starts after its line)
-            at = int(numbers.group(1)) - (numbers.group(2) != "0")
-            to = int(numbers.group(3)) - (numbers.group(4) != "0")
-        elif at is not None and line[:1] in (" ", "-", "+"):
-            hidden = (line[:1] in " -" and at in gone) or (line[:1] in " +" and to in came)
-            at, to = at + (line[:1] in " -"), to + (line[:1] in " +")
-            line = line[:1] + shown(line[1:]) if hidden else line
-        out.append(line)
-    diffs["logback.xml"] = "\n".join(out) + ("\n" if diff.endswith("\n") else "")
+    live = live or []
+    node = _masked(live)  # (as the node masked them: each line it changed masked whole here)
+    hidden = _logback_secret_lines(live) | set(i for i, line in enumerate(live) if node[i] != line)
+    diff_lines = _lines(diff or "")
+    for dummy in range(2):  # (a kept line of a secret of the new file: masked on both sides, then once more)
+        shown = _masked([_masked_logback_line(line) if i in hidden else line for i, line in enumerate(live)])
+        out, at, to, new, raw = [], None, None, {}, []  # (raw: the new file, its kept lines as read)
+        for line in diff_lines:
+            numbers = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+            if numbers:  # (an empty side's hunk starts after its line)
+                start = int(numbers.group(1)) - (numbers.group(2) != "0")
+                raw += live[(at or 0):start]  # (the lines between two hunks: kept)
+                at, to = start, int(numbers.group(3)) - (numbers.group(4) != "0")
+            elif at is not None and line[:1] in (" ", "-", "+"):
+                if line[:1] in " +":
+                    raw.append(live[at] if line[:1] == " " and at < len(live) else line[1:])
+                    new[to] = at if line[:1] == " " else None
+                if line[:1] in " -" and at < len(shown):
+                    line = line[:1] + shown[at]
+                at, to = at + (line[:1] in " -"), to + (line[:1] in " +")
+            out.append(line)
+        raw += live[at:] if at is not None else []
+        came = _logback_secret_lines(raw)
+        kept = set(new[k] for k in came if new.get(k) is not None) - hidden
+        hidden |= kept
+        if not kept:
+            break
+    to = None
+    for k, line in enumerate(out):
+        numbers = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+        if numbers:
+            to = int(numbers.group(1)) - (numbers.group(2) != "0")
+        elif to is not None and line[:1] in (" ", "+"):
+            if line[:1] == "+" and to in came:
+                out[k] = "+" + _masked_logback_line(line[1:])
+            to += 1
+    if texts.get("logback.xml") is not None:
+        texts["logback.xml"] = shown
+    if diff:
+        diffs["logback.xml"] = "\n".join(out) + ("\n" if diff.endswith("\n") else "")
 
 
 def _os_item(item, verbose=False):
