@@ -425,8 +425,8 @@ def _parsed_yaml(lines):
     """A masked YAML file as YAML reads it (a **** value quoted: no alias), _BROKEN when YAML does not read it."""
     import yaml
     try:
-        return yaml.safe_load("\n".join(_MASKED_VALUE.sub(r'\1"****"', line.rstrip("\r")) for line in lines
-                                         if line.strip(" \t\r") != ac.MASK))  # (a secret's lines: its value)
+        kept = [line for line in lines if line.strip(" \t\r") != ac.MASK]  # (a secret's lines: its value)
+        return yaml.safe_load("\n".join(_MASKED_VALUE.sub(r'\1"****"', line.rstrip("\r")) for line in kept))
     except yaml.YAMLError:
         return _BROKEN
 
