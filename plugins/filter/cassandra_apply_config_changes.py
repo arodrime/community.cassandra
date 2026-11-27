@@ -296,7 +296,8 @@ def _text_rows(name, live, new, diff):
                   for w, text in [_read(name, lines[i], active[k][i], places[k][i])]]
                  for k, (lines, indexes) in enumerate(((live, removed), (new, added)))]
         if any(side[1] and not w for i, side, w in sides[0] + sides[1]):  # (a line of no certain variable: all as is)
-            loose = [(mark, side[0].strip(" \t\r")) for mark, k in (("-", 0), ("+", 1)) for i, side, w in sides[k]
+            # (each line as it is, its leading spaces and tabs too: a difference in them seen)
+            loose = [(mark, side[0].rstrip("\r")) for mark, k in (("-", 0), ("+", 1)) for i, side, w in sides[k]
                      if side[1]]
             quiet = quiet or any(not side[1] for i, side, w in sides[0] + sides[1])
         else:
@@ -405,8 +406,8 @@ def _file_rows(name, node):
     # (the other lines that change: a blank line, a whole-line comment no change; any other as it is)
     active = _active(name, live), _active(name, new)
     gone, came = _bare(live, new, sorted(removed), sorted(added))
-    loose = [("-", live[i].strip(" \t\r")) for i in gone if active[0][i]] + [
-        ("+", new[j].strip(" \t\r")) for j in came if active[1][j]]
+    loose = [("-", live[i].rstrip("\r")) for i in gone if active[0][i]] + [
+        ("+", new[j].rstrip("\r")) for j in came if active[1][j]]  # (as they are: an indentation seen)
     masked = ac.MASK in " ".join(t for m, t in loose) and sorted(t for m, t in loose if m == "-") == sorted(
         t for m, t in loose if m == "+")  # (a secret the inventory changes: the same **** both sides)
     rows += [(LOOSE, ac.MASK if masked else "", ac.OTHER_SECRET if masked else "", loose)] if loose else []

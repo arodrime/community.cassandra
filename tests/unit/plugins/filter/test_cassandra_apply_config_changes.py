@@ -268,11 +268,11 @@ def test_every_line_of_an_element_removed_or_added_has_its_mark(tmp_path):
     at = lines.index("logback.xml")
     assert lines[at + 1:at + 7] == [
         "  (no variable)                              group 1",
-        '    - <logger name="org.example.a" level="WARN">',
-        '    - <appender-ref ref="A"/>',
-        "    - </logger>",
-        '    + <logger name="org.example.b"',
-        '    + level="INFO"/>']
+        '    -   <logger name="org.example.a" level="WARN">',
+        '    -     <appender-ref ref="A"/>',
+        "    -   </logger>",
+        '    +   <logger name="org.example.b"',
+        '    +           level="INFO"/>']
     diff = lines[lines.index("--- logback.xml (now)"):]
     assert [line for line in diff if line[:1] in "+-" and not line.startswith(("---", "+++"))] == [
         '-  <logger name="org.example.a" level="WARN">', '-    <appender-ref ref="A"/>', "-  </logger>",
@@ -308,8 +308,8 @@ def test_an_element_put_in_or_out_of_a_comment_over_lines(tmp_path):
     # A1: the comment's own lines change, the element's line is kept: said with its mark all the same
     out = '<configuration>\n  <!--\n  <logger name="org.example" level="TRACE"/>\n  -->\n</configuration>\n'
     inside = '<configuration>\n  <logger name="org.example" level="TRACE"/>\n</configuration>\n'
-    assert rows_of(tmp_path, "logback.xml", out, inside)[0][3] == ['+ <logger name="org.example" level="TRACE"/>']
-    assert rows_of(tmp_path, "logback.xml", inside, out)[0][3] == ['- <logger name="org.example" level="TRACE"/>']
+    assert rows_of(tmp_path, "logback.xml", out, inside)[0][3] == ['+   <logger name="org.example" level="TRACE"/>']
+    assert rows_of(tmp_path, "logback.xml", inside, out)[0][3] == ['-   <logger name="org.example" level="TRACE"/>']
 
 
 def appenders(system_history=7, debug_history=7, debug_size="50MB", level="INFO"):
@@ -335,7 +335,7 @@ def test_a_line_of_no_certain_variable_is_said_as_it_is(tmp_path):
     # A2, A3: outside any appender a <maxHistory> could be any of them: no name, the lines with their marks
     live = "<configuration>\n  <maxHistory>7</maxHistory>\n</configuration>\n"
     assert rows_of(tmp_path, "logback.xml", live, live.replace(">7<", ">30<")) == [
-        ("(no variable)", "", "", ["- <maxHistory>7</maxHistory>", "+ <maxHistory>30</maxHistory>"])]
+        ("(no variable)", "", "", ["-   <maxHistory>7</maxHistory>", "+   <maxHistory>30</maxHistory>"])]
 
 
 def test_a_value_beats_its_switch(tmp_path):
@@ -487,7 +487,7 @@ def names_of(rows):
 def test_a_jvm_option_line_that_differs_is_said_as_it_is(tmp_path, old, new):
     # (round 3 A1) only a blank line or a whole-line comment is "(comments, layout)"
     rows = rows_of(tmp_path, "jvm-server.options", JVM.replace(old, new), JVM)
-    assert rows == [("(no variable)", "", "", ["- " + new.strip(), "+ " + old])], rows
+    assert rows == [("(no variable)", "", "", ["- " + new, "+ " + old])], rows
     assert rows_of(tmp_path, "jvm-server.options", JVM.replace(old, "  # " + old), JVM.replace(old, "# " + old)) \
         == [("(comments, layout)", "", "", [])]
 
@@ -537,7 +537,7 @@ def test_a_line_of_a_yaml_block_value_is_no_comment(tmp_path):
     stock = rendered("cassandra.yaml")
     rows = rows_of(tmp_path, "cassandra.yaml", stock.replace("cluster_name: 'Test Cluster'", "cluster_name: |\n"
                                                              "  Test Cluster\n  # x"), stock)
-    assert names_of(rows) == ["(no variable)"] and "- # x" in rows[0][3], rows
+    assert names_of(rows) == ["(no variable)"] and "-   # x" in rows[0][3], rows
 
 
 def test_a_comment_mark_in_an_attribute_value_opens_no_comment(tmp_path):
@@ -586,3 +586,9 @@ def test_a_logback_secret_is_masked_on_the_screen_and_in_the_diff_file(tmp_path,
     assert "ter2XX" not in screen and "ter2XX" not in diff, (screen, diff)
     assert "****" in screen and "****" in diff
     assert '<root level="INFO">' in stock  # (the lines around it as they are)
+
+
+def test_an_indentation_only_change_is_seen(tmp_path):
+    # (round 4 B1) a line of no variable said as it is: its leading spaces and tabs kept
+    rows = rows_of(tmp_path, "jvm-server.options", JVM.replace("-Xss256k", "\t-Xss256k"), JVM)
+    assert rows == [("(no variable)", "", "", ["- \t-Xss256k", "+ -Xss256k"])], rows
