@@ -547,3 +547,15 @@ def test_a_comment_mark_in_an_attribute_value_opens_no_comment(tmp_path):
                                   '<property name="d" value="-->"/>\n<root', 1)
     rows = rows_of(tmp_path, "logback.xml", live, stock)
     assert '- <logger name="n1" level="TRACE"/>' in [line for row in rows for line in row[3]], rows
+
+
+def test_a_logback_secret_is_masked_on_the_screen_and_in_the_diff_file(tmp_path):
+    # (round 3 B4) a value named a secret by its name attribute; a secret element's text on its own lines
+    stock = rendered("logback.xml")
+    live = stock.replace("<root", '<property name="db.password" value="hunter2XX"/>\n<appender name="DB" class="x">\n'
+                                  '<password>\nhunter2XX\n</password>\n</appender>\n<root', 1)
+    node = Node(tmp_path, "n1", files={"logback.xml": live}, targets={"logback.xml": stock})
+    screen = "\n".join(cassandra_apply_config_changes([node.data()]))
+    diff = cassandra_apply_config_diff_text([node.data()])
+    assert "hunter2" not in screen and "hunter2" not in diff
+    assert '<property name="db.password" value="****"/>' in screen
