@@ -116,8 +116,9 @@ def _others(groups):
 
 
 def _block(verdict, *lines):
-    """A refusal: its verdict line, a blank line (under the ops callback, the verdict line alone red), what to do."""
-    return "\n".join(("REFUSED  " + verdict, "") + lines + ("Nothing was changed.",))
+    """A refusal: its verdict line, as every refusal's ("REFUSED  <verdict>  nothing was changed"), a blank line
+    (under the ops callback, the verdict line alone red), why and what to do, no blank line between them."""
+    return "\n".join(("REFUSED  %s  nothing was changed" % verdict, "") + lines)
 
 
 def _found(groups):
@@ -128,8 +129,13 @@ def _found(groups):
             else "top groups of this inventory: %s" % (", ".join(tops) or "none"))
 
 
-# how to name the cluster, never one of them to paste: an operation on a cluster not chosen
-WAY_OUT = ("Name the one to run on:", "  export %s=<cluster>" % ENV, "or add -e cassandra_hosts=<cluster> to the command.")
+def way_out(clusters=()):
+    """How to name the cluster: the inventory's only one by its name (clusters: those found), else a placeholder,
+    never one of several to paste (an operation on a cluster not chosen). Each line within 72 columns (Ansible
+    puts "ERROR! " before the first line of a refusal a play's hosts: raises, under --limit)."""
+    name = clusters[0] if len(clusters) == 1 else "<cluster>"
+    return ("Name the cluster to run on, in the command:", "  -e cassandra_hosts=%s" % name,
+            "or in front of it:", "  %s=%s ansible-playbook ..." % (ENV, name))
 
 
 def cluster_group(given, groups, env=None, cluster_name=None):
@@ -146,8 +152,8 @@ def picked(given, groups, env=None, cluster_name=None):
         # skipped and the run end ok
         if groups and not groups.get(given):
             why = "that group has no host" if given in groups else "no group of that name in the inventory"
-            raise ValueError(_block("cassandra_hosts=%s: %s" % (given, why),
-                                    "Its groups: %s" % _others(groups),
+            raise ValueError(_block("cassandra_hosts=%s names no cluster" % given, why,
+                                    "its groups: %s" % _others(groups),
                                     "%s the cluster's group: -e cassandra_hosts=<group>"
                                     % ("Add its hosts to the inventory, or name" if given in groups else "Name")))
         if env and env != given:
@@ -157,8 +163,9 @@ def picked(given, groups, env=None, cluster_name=None):
         return _named(env, groups, cluster_name), BY_ENV
     cands = _candidates(groups)
     if not cands:
-        raise ValueError(_block("no cluster: the inventory has no group with hosts",
-                                "Put the nodes in a group (all > <cluster> > <dc> > <rack>, as the import writes it)."))
+        raise ValueError(_block("no cluster", "the inventory has no group with hosts",
+                                "Put the nodes in a group, as the import writes it:",
+                                "  all > <cluster> > <cluster>_<dc> > <cluster>_<dc>_<rack>"))
     # the import's layout: every other group is <cluster>_..., within <cluster>, and there is one at least (a
     # lone [linux] or [web] group is no cluster's)
     heads = [name for name, hosts in sorted(cands.items())
@@ -170,17 +177,15 @@ def picked(given, groups, env=None, cluster_name=None):
     # a group named DEFAULT is no default any more (never a name to paste: an operation on a cluster not chosen)
     hint = (("A group %s is no longer taken by default: name it as any other." % DEFAULT,)
             if DEFAULT in _candidates(groups) else ())
-    empty = " (-e cassandra_hosts is empty)" if given == "" else ""
+    empty = ("-e cassandra_hosts is empty",) if given == "" else ()
     if len(found) > 1:
-        verdict = "no cluster named%s: this inventory has %d clusters: %s%s" % (
-            empty, len(found), ", ".join(found), " (other groups: %s)" % ", ".join(others) if others else "")
+        why = ("this inventory has %d clusters: %s" % (len(found), ", ".join(found)),)
     elif found:
-        verdict = "no cluster named%s: the inventory is not the cluster %s alone (other groups: %s)" % (
-            empty, found[0], ", ".join(others))
+        why = ("the inventory is not the cluster %s alone" % found[0],)
     else:
-        verdict = ("no cluster named%s: the inventory holds no cluster laid out as the import writes it (<cluster>,"
-                   " <cluster>_<dc>, <cluster>_<dc>_<rack>; groups: %s)" % (empty, ", ".join(others)))
-    raise ValueError(_block(verdict, *(WAY_OUT + hint)))
+        why = ("no cluster laid out as the import writes it:", "  <cluster>, <cluster>_<dc>, <cluster>_<dc>_<rack>")
+    others = ("other groups: %s" % ", ".join(others),) if others else ()
+    raise ValueError(_block("no cluster named", *(empty + why + others + way_out(found) + hint)))
 
 
 def _same(given, env, groups, cluster_name):
@@ -189,12 +194,13 @@ def _same(given, env, groups, cluster_name):
     try:
         other = _named(env, groups, cluster_name)
     except ValueError as exc:
-        other, why = None, str(exc).split("\n", maxsplit=1)[0].replace("REFUSED  ", "")
+        other, why = None, str(exc).split("\n", maxsplit=1)[0].replace("REFUSED  ", "").replace("  nothing was changed", "")
     if other == given:
         return
     said = ("it names the group %s" % other if other == env else "it is the cluster of the group %s" % other) if other \
         else "it names no cluster of the inventory (%s)" % why.rstrip(".")
-    raise ValueError(_block("-e cassandra_hosts=%s and %s=%s (from your shell) disagree: %s" % (given, ENV, env, said),
+    raise ValueError(_block("cluster named twice", "-e cassandra_hosts=%s" % given,
+                            "%s=%s (from your shell)" % (ENV, env), "they disagree: %s" % said,
                             "Name one: unset %s, or run without -e cassandra_hosts." % ENV))
 
 
@@ -208,10 +214,10 @@ def _named(value, groups, cluster_name):
     if not named:
         found = _found(groups)
         unknown = sum(1 for name in names.values() if name is UNKNOWN)
-        raise ValueError(_block("%s=%s: no group of that name with hosts, and no host with that cassandra_cluster_name%s"
-                                % (ENV, value, (" (%d hosts have one only the node knows: give the group instead)"
-                                                % unknown) if unknown else ""),
-                                found[0].upper() + found[1:] + ".", *WAY_OUT))
+        unread = ("%d hosts have a cassandra_cluster_name only the node knows:" % unknown,
+                  "  give the group instead") if unknown else ()
+        lines = ("no group of that name with hosts", "no host with that cassandra_cluster_name") + unread + (found,)
+        raise ValueError(_block("%s=%s names no cluster" % (ENV, value), *(lines + way_out(clusters_found(groups)))))
     # the largest groups of those hosts only, laid out as a cluster's (<cluster> with groups <cluster>_...:
     # not linux or monitoring when the name is set for all); prod, not prod_dc1 of the same hosts
     inside = dict((name, members) for name, members in cands.items() if members <= named and
@@ -229,10 +235,11 @@ def _named(value, groups, cluster_name):
         # a host whose name is not known could be the rest of a larger group: no guess
         if not any(members > named and members <= named | unread for members in cands.values()):
             return tops[0]
-    raise ValueError(_block("%s=%s: the hosts with that cassandra_cluster_name are not one group's (groups: %s)"
-                            % (ENV, value, ", ".join(tops) or "none"),
-                            "Name the group instead:", "  export %s=<group>" % ENV,
-                            "or add -e cassandra_hosts=<group> to the command."))
+    raise ValueError(_block("%s=%s names no one group" % (ENV, value),
+                            "the hosts with that cassandra_cluster_name are not one group's",
+                            "groups: %s" % (", ".join(tops) or "none"),
+                            "Name the group instead, in the command:", "  -e cassandra_hosts=<group>",
+                            "or in front of it:", "  %s=<group> ansible-playbook ..." % ENV))
 
 
 def top_groups(groups):
@@ -291,8 +298,10 @@ def not_given(given, loader, inventory=False):
         return None
     extra = load_extra_vars(loader)
     if inventory and "cassandra_hosts" not in extra:
-        return ("cassandra_hosts is set in the inventory (%s, group_vars or host_vars): the plays' hosts do not see it."
-                " Give it on the command line, -e cassandra_hosts=%s, or %s=%s in your shell." % (given, given, ENV, given))
+        return ("cassandra_hosts is set in the inventory (group_vars or host_vars): %s\n"
+                "the plays' hosts do not see it\n"
+                "Give it on the command line: -e cassandra_hosts=%s\n"
+                "or in your shell: %s=%s" % (given, given, ENV, given))
     if not given and "cassandra_hosts" in extra:
         return EMPTY
     return None
@@ -343,7 +352,8 @@ class LookupModule(LookupBase):
         self.set_options(var_options=variables, direct=kwargs)
         refusal = self.get_option("refusal")
         if given is not None and not isinstance(given, str):
-            msg = _block("cassandra_hosts must be a group name, not %r" % (given,), "Name the cluster's group: -e cassandra_hosts=<group>")
+            msg = _block("cassandra_hosts is no group name", "it is %r" % (given,),
+                         "Name the cluster's group: -e cassandra_hosts=<group>")
             if refusal:
                 return [msg]
             raise AnsibleLookupError(msg)
@@ -367,9 +377,9 @@ class LookupModule(LookupBase):
         try:
             if refused == EMPTY:  # said with the clusters found, as when none is named
                 picked("", groups, None, None)  # (several: refused, "(-e cassandra_hosts is empty)" in it)
-                raise ValueError(_block("no cluster named (-e cassandra_hosts is empty)", EMPTY + "."))
+                raise ValueError(_block("no cluster named", "-e cassandra_hosts is empty", EMPTY + "."))
             if refused:
-                raise ValueError(_block(refused))
+                raise ValueError(_block("cassandra_hosts not taken", *refused.split("\n")))
             group, why = picked(given, groups, os.environ.get(ENV), lambda host: read(host, "cassandra_cluster_name"))
         except ValueError as exc:
             if refusal:

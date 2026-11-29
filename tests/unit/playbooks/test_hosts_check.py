@@ -50,10 +50,10 @@ def test_existing_group_passes():
 def test_missing_group_named_with_the_groups():
     passed, msg = check(cassandra_hosts="prd")
     assert passed is False
-    assert msg == ("REFUSED  cassandra_hosts=prd: no group of that name in the inventory\n\n"
-                   "Its groups: empty, prod, prod_dc1\n"
-                   "Name the cluster's group: -e cassandra_hosts=<group>\n"
-                   "Nothing was changed.")
+    assert msg == ("REFUSED  cassandra_hosts=prd names no cluster  nothing was changed\n\n"
+                   "no group of that name in the inventory\n"
+                   "its groups: empty, prod, prod_dc1\n"
+                   "Name the cluster's group: -e cassandra_hosts=<group>")
 
 
 def test_several_clusters_refused_with_the_way_out():
@@ -62,13 +62,12 @@ def test_several_clusters_refused_with_the_way_out():
               "billing": ["b1"], "billing_dc1": ["b1"]}
     passed, msg = check(groups=groups)
     assert passed is False
-    assert msg == ("REFUSED  no cluster named: this inventory has 2 clusters: billing, orders\n\n"
-                   "Name the one to run on:\n"
-                   "  export CASSANDRA_CLUSTER=<cluster>\n"
-                   "or add -e cassandra_hosts=<cluster> to the command.\n"
-                   "Nothing was changed.")
+    assert msg == ("REFUSED  no cluster named  nothing was changed\n\n"
+                   "this inventory has 2 clusters: billing, orders\n"
+                   "Name the cluster to run on, in the command:\n  -e cassandra_hosts=<cluster>\n"
+                   "or in front of it:\n  CASSANDRA_CLUSTER=<cluster> ansible-playbook ...")
     assert check(groups=groups, cassandra_hosts="")[1].startswith(
-        "REFUSED  no cluster named (-e cassandra_hosts is empty): this inventory has 2 clusters")
+        "REFUSED  no cluster named  nothing was changed\n\n-e cassandra_hosts is empty\nthis inventory has 2 clusters")
     assert check(groups=groups, cassandra_hosts="orders")[0] is True
 
 
@@ -114,17 +113,19 @@ def test_default_is_the_cluster_group():
 def test_several_clusters_refused():
     passed, msg = check(groups=dict(GROUPS, other=["n3"], other_dc1=["n3"]))
     assert passed is False
-    assert msg == ("REFUSED  no cluster named: this inventory has 2 clusters: other, prod\n\n"
-                   "Name the one to run on:\n  export CASSANDRA_CLUSTER=<cluster>\n"
-                   "or add -e cassandra_hosts=<cluster> to the command.\nNothing was changed.")
+    assert msg == ("REFUSED  no cluster named  nothing was changed\n\n"
+                   "this inventory has 2 clusters: other, prod\n"
+                   "Name the cluster to run on, in the command:\n  -e cassandra_hosts=<cluster>\n"
+                   "or in front of it:\n  CASSANDRA_CLUSTER=<cluster> ansible-playbook ...")
 
 
 def test_given_and_env_disagree_refused(monkeypatch):
     monkeypatch.setenv("CASSANDRA_CLUSTER", "other")
     passed, msg = check(groups=dict(GROUPS, other=["n3"]), cassandra_hosts="prod")
     assert passed is False
-    assert msg.startswith("REFUSED  -e cassandra_hosts=prod and CASSANDRA_CLUSTER=other (from your shell) disagree")
-    assert msg.endswith("Nothing was changed.")
+    assert msg.startswith("REFUSED  cluster named twice  nothing was changed\n\n-e cassandra_hosts=prod\n"
+                          "CASSANDRA_CLUSTER=other (from your shell)\nthey disagree")
+    assert msg.endswith("Name one: unset CASSANDRA_CLUSTER, or run without -e cassandra_hosts.")
 
 
 def test_shows_the_cluster_and_how_it_was_picked(monkeypatch):
@@ -154,15 +155,15 @@ def test_the_cluster_line_once_per_run():
 
 def test_typo_refused_by_the_lookup_too():
     """Under --limit this play does not run: the lookup in the plays' hosts refuses the group."""
-    with pytest.raises(AnsibleError, match=r"REFUSED  cassandra_hosts=prd: no group of that name in the inventory\n\nIts groups: empty, prod, prod_dc1\n"):
+    with pytest.raises(AnsibleError, match=r"REFUSED  cassandra_hosts=prd names no cluster  nothing was changed\n\n"
+                       r"no group of that name in the inventory\nits groups: empty, prod, prod_dc1\n"):
         render("{{ lookup('community.cassandra.cassandra_hosts') }}", groups=GROUPS, cassandra_hosts="prd")
 
 
 def test_empty_group():
     passed, msg = check(cassandra_hosts="empty")
-    assert passed is False and msg.startswith("REFUSED  cassandra_hosts=empty: that group has no host\n")
-    assert msg.endswith("\nAdd its hosts to the inventory, or name the cluster's group: -e cassandra_hosts=<group>\n"
-                        "Nothing was changed.")
+    assert passed is False and msg.startswith("REFUSED  cassandra_hosts=empty names no cluster  nothing was changed\n\nthat group has no host\n")
+    assert msg.endswith("\nAdd its hosts to the inventory, or name the cluster's group: -e cassandra_hosts=<group>")
 
 
 @pytest.mark.parametrize("playbook", ["preflight.yml", "health_check.yml", "start_rack.yml", "status.yml"])
@@ -253,4 +254,5 @@ def test_import_cluster_refuses_two_names(monkeypatch, tmp_path):
     variables = dict(task["vars"], groups={"prod": ["p1"], "prod_dc1": ["p1"], "dev": ["d1"], "dev_dc1": ["d1"]},
                      cassandra_hosts="prod")
     assert render(task["ansible.builtin.assert"]["fail_msg"], **variables).startswith(
-        "REFUSED  -e cassandra_hosts=prod and CASSANDRA_CLUSTER=dev (from your shell) disagree")
+        "REFUSED  cluster named twice  nothing was changed\n\n-e cassandra_hosts=prod\n"
+        "CASSANDRA_CLUSTER=dev (from your shell)\nthey disagree")

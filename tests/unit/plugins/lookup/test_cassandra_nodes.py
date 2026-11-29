@@ -57,7 +57,7 @@ def test_lookup_cluster_from_the_environment(monkeypatch):
     monkeypatch.setenv("CASSANDRA_CLUSTER", "monitoring")
     assert render("{{ query('community.cassandra.cassandra_nodes') }}", hostvars, cassandra_hosts=None) == ["m1"]
     # -e cassandra_hosts=prod: another cluster than CASSANDRA_CLUSTER's, refused
-    with pytest.raises(AnsibleError, match="-e cassandra_hosts=prod and CASSANDRA_CLUSTER=monitoring .from your shell. disagree"):
+    with pytest.raises(AnsibleError, match="-e cassandra_hosts=prod\nCASSANDRA_CLUSTER=monitoring .from your shell.\nthey disagree"):
         render("{{ query('community.cassandra.cassandra_nodes') }}", hostvars)
     monkeypatch.setenv("CASSANDRA_CLUSTER", "Prod")
     assert render("{{ query('community.cassandra.cassandra_nodes') }}", hostvars) == ["n1", "n2"]  # the same one

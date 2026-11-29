@@ -243,7 +243,14 @@ def read(sources, given=None, basedir=None, env=None):
             read_hosts = [read_host(h) for h in inventory.groups[group].get_hosts()]
             vaulted = vaulted or any(masked for dummy, masked in read_hosts)
             listed.append(line(group, None, [h for h, dummy in read_hosts]))
-        verdict = str(exc).split("\n", maxsplit=1)[0].replace("REFUSED  ", "", 1)  # (its way out: help's own words)
+        # (its head and why, up to its way out, its first line capitalised: help's own words for that)
+        head, dummy, rest = str(exc).partition("\n\n")
+        why = []
+        for line in rest.split("\n"):
+            if line[:1].isupper():
+                break
+            why.append(line.strip()) if line[:1] != " " or not why else why.append(why.pop() + " " + line.strip())
+        verdict = "%s: %s" % (head.replace("REFUSED  ", "", 1).replace("  nothing was changed", ""), "; ".join(why))
         model.update(unnamed=verdict[:1].upper() + verdict[1:] + ".", found=listed, others=other_groups(groups, clusters), clusters=[], imported=[],
                      banner="")
     else:

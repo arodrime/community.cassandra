@@ -26,15 +26,18 @@ b1
 [billing_dc1]
 b1
 """
-# the verdict line alone (red under the ops callback), then what to do: never a cluster to paste
+# the verdict line alone (red under the ops callback), then why and what to do: never one of several clusters to
+# paste; each line within 72 columns (Ansible's "ERROR! " before the first under --limit)
 WAY_OUT = [
-    "Name the one to run on:",
-    "  export CASSANDRA_CLUSTER=<cluster>",
-    "or add -e cassandra_hosts=<cluster> to the command.",
-    "Nothing was changed.",
+    "Name the cluster to run on, in the command:",
+    "  -e cassandra_hosts=<cluster>",
+    "or in front of it:",
+    "  CASSANDRA_CLUSTER=<cluster> ansible-playbook ...",
 ]
 GAP = ["", "", "----", ""]
-NONE_NAMED = ["====", "", "REFUSED  no cluster named: this inventory has 2 clusters: billing, orders"] + GAP + WAY_OUT
+HEAD = ["====", ""]
+NONE_NAMED = HEAD + ["REFUSED  no cluster named  nothing was changed"] + GAP + [
+    "this inventory has 2 clusters: billing, orders"] + WAY_OUT
 
 
 def run(tmp_path, playbook, *args, **env_vars):
@@ -65,32 +68,33 @@ def test_no_cluster_named(tmp_path, playbook, args):
 def test_empty_cassandra_hosts(tmp_path):
     rc, lines = run(tmp_path, "status", "-e", "cassandra_hosts=")
     assert rc != 0
-    assert lines == ["====", "", "REFUSED  no cluster named (-e cassandra_hosts is empty): this inventory has 2 clusters:"
-                     " billing, orders"] + GAP + WAY_OUT
+    assert lines == HEAD + ["REFUSED  no cluster named  nothing was changed"] + GAP + [
+        "-e cassandra_hosts is empty", "this inventory has 2 clusters: billing, orders"] + WAY_OUT
 
 
 def test_typo_in_cassandra_hosts(tmp_path):
     rc, lines = run(tmp_path, "status", "-e", "cassandra_hosts=ordrs")
     assert rc != 0
-    assert lines == ["====", "", "REFUSED  cassandra_hosts=ordrs: no group of that name in the inventory"] + GAP + [
-        "Its groups: billing, billing_dc1, orders, orders_dc1",
-        "Name the cluster's group: -e cassandra_hosts=<group>",
-        "Nothing was changed."]
+    assert lines == HEAD + ["REFUSED  cassandra_hosts=ordrs names no cluster  nothing was changed"] + GAP + [
+        "no group of that name in the inventory",
+        "its groups: billing, billing_dc1, orders, orders_dc1",
+        "Name the cluster's group: -e cassandra_hosts=<group>"]
 
 
 def test_unknown_cassandra_cluster(tmp_path):
     rc, lines = run(tmp_path, "status", CASSANDRA_CLUSTER="ordrs")
     assert rc != 0
-    assert lines == ["====", "", "REFUSED  CASSANDRA_CLUSTER=ordrs: no group of that name with hosts, and no host with"
-                     " that cassandra_cluster_name"] + GAP + ["This inventory has 2 clusters: billing, orders."] + WAY_OUT
+    assert lines == HEAD + ["REFUSED  CASSANDRA_CLUSTER=ordrs names no cluster  nothing was changed"] + GAP + [
+        "no group of that name with hosts", "no host with that cassandra_cluster_name",
+        "this inventory has 2 clusters: billing, orders"] + WAY_OUT
 
 
 def test_only_the_verdict_line_is_red(tmp_path):
     rc, lines = run(tmp_path, "status", ANSIBLE_FORCE_COLOR="1", ANSIBLE_NOCOLOR="0")
     assert rc != 0
     red = [line for line in lines if "\x1b[0;31m" in line]
-    assert red == ["\x1b[0;31mREFUSED  no cluster named: this inventory has 2 clusters: billing, orders\x1b[0m"]
-    assert any("export CASSANDRA_CLUSTER=<cluster>" in line for line in lines)  # shown, not red
+    assert red == ["\x1b[0;31mREFUSED  no cluster named  nothing was changed\x1b[0m"]
+    assert any("  -e cassandra_hosts=<cluster>" in line for line in lines)  # shown, not red
 
 
 def test_under_limit_the_hosts_fail_on_it(tmp_path):
@@ -98,4 +102,10 @@ def test_under_limit_the_hosts_fail_on_it(tmp_path):
     error around it), never a run of no play that ends ok."""
     rc, lines = run(tmp_path, "status", "--limit", "o1")
     assert rc != 0
-    assert "REFUSED  no cluster named: this inventory has 2 clusters: billing, orders" in "\n".join(lines)
+    said = "\n".join(lines)
+    assert "REFUSED  no cluster named  nothing was changed\n\nthis inventory has 2 clusters: billing, orders" in said, said
+    # the block within 79 columns, from its REFUSED (Ansible's own words around it: "[ERROR]: ... failed: ",
+    # "ERROR! ", its Origin: line)
+    start = next(i for i, line in enumerate(lines) if "REFUSED" in line)
+    block = [lines[start][lines[start].find("REFUSED"):]] + lines[start + 1:start + 3 + len(WAY_OUT)]  # (a blank, why)
+    assert block[-1] == WAY_OUT[-1] and max(len(line) for line in block) <= 79, block

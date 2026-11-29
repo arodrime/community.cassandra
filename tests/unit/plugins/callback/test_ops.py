@@ -1916,8 +1916,8 @@ def test_cassandra_hosts_of_a_playbook_taken_of_the_inventory_refused(tmp_path):
     (tmp_path / "group_vars" / "all.yml").write_text("cassandra_hosts: dev\n")
     rc, output = run(tmp_path, "- import_playbook: community.cassandra.help\n", INVENTORY=str(tmp_path / "hosts.yml"))
     assert rc != 0 and output.strip() == (
-        "cassandra_hosts is set in the inventory (dev, group_vars or host_vars): the plays' hosts do not see it."
-        " Give it on the command line, -e cassandra_hosts=dev, or CASSANDRA_CLUSTER=dev in your shell."), output
+        "cassandra_hosts is set in the inventory (group_vars or host_vars): dev\nthe plays' hosts do not see it\n"
+        "Give it on the command line: -e cassandra_hosts=dev\nor in your shell: CASSANDRA_CLUSTER=dev"), output
     rc, output = run(tmp_path, "- import_playbook: community.cassandra.help\n", "-e", "cassandra_hosts=prod",
                      INVENTORY=str(tmp_path / "hosts.yml"))
     assert rc == 0 and output.split("\n")[0].startswith("prod  1 node  1 DC (dc1)"), output
