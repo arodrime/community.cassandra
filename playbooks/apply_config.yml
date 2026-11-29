@@ -1897,14 +1897,11 @@
           vars:
             cassandra_output: true  # a verdict: its msg as is
 
-    # (--check: as a real run would have)
-    - name: Note the OS settings applied
+    # the OS settings applied (--check: as a real run would have), and what the summary says of it if a node fails
+    # later (its config, if any, not reached yet)
+    - name: Note the OS settings applied and the result
       ansible.builtin.set_fact:
         cassandra_apply_config_os_done: true
-
-    # what the summary says of it if a node fails later (its config, if any, not reached yet)
-    - name: Note the result
-      ansible.builtin.set_fact:
         cassandra_op_result: >-
           {{ (cassandra_op_result if ansible_check_mode else 'not done (the run stopped before it), its OS settings applied') if cassandra_apply_config_todo | bool
              else 'OS settings ' ~ ('would be applied (--check: nothing was changed)' if ansible_check_mode else 'applied') }}

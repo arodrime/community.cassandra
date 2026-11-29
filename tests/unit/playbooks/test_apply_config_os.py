@@ -215,7 +215,7 @@ def test_swap_turned_off_only_when_it_fits_in_memory(active, used, available, ex
     (True, False, "not done (the run stopped before it)", "not done (the run stopped before it), its OS settings applied"),
     (True, True, "not done (the run stopped before it)", "not done (the run stopped before it)")])
 def test_the_result_said_if_a_node_fails_later(todo, check, before, expected):
-    task = [t for t in OS_PLAY["tasks"] if t.get("name") == "Note the result"][0]["ansible.builtin.set_fact"]
+    task = [t for t in OS_PLAY["tasks"] if t.get("name") == "Note the OS settings applied and the result"][0]["ansible.builtin.set_fact"]
     assert render(task["cassandra_op_result"], {"cassandra_apply_config_todo": todo, "ansible_check_mode": check,
                                                 "cassandra_op_result": before}) == expected
 
