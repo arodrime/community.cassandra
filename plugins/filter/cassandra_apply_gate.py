@@ -18,6 +18,7 @@ cassandra_config plan found unchanged (the rest of the role not run there), the 
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
+import difflib
 import os
 
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
@@ -36,28 +37,42 @@ def _names(value):
     return [str(item).strip() for item in items if str(item).strip()]
 
 
+def _closest(name):
+    """The part a name not of PARTS was meant for: its case aside, or the closest by spelling ("jvaa": java); None
+    when none is close (all, its case aside: all)."""
+    if name.lower() == "all":
+        return "all"
+    found = difflib.get_close_matches(name.lower(), PARTS, n=1, cutoff=0.6)
+    return found[0] if found else None
+
+
 def cassandra_apply_only(value, command=""):
     """value: -e apply_only (a comma-separated string, a list; '', None or all: every part); command: the command of
     this run (cassandra_command, without apply_only) -> {parts, left_out, refused}: the parts compared and applied
     (config and unit always, given or not: ALWAYS), each once, those left out, both in the order of PARTS; refused:
-    the lines of the refusal ([] when every name is a part), its way out the command with the parts given, config
-    first. Example: "java" or "config,java,config" -> {"parts": ["config", "unit", "java"], "left_out": ["linux",
+    the lines of the refusal ([] when every name is a part), its way out the command with the parts given, a name
+    not of PARTS by the part it is closest to (each said); one close to none: no command, never a part dropped.
+    Example: "java" or "config,java,config" -> {"parts": ["config", "unit", "java"], "left_out": ["linux",
     ...], "refused": []}."""
     names = _names(value)
     if not names or names == ["all"]:  # (all: every part, as without apply_only; said so to resume a run)
         return {"parts": list(PARTS), "left_out": [], "refused": []}
-    unknown = [n for n in names if n not in PARTS and n != "all"]
-    # (the parts given that are parts, config first; all among them, in any case: all)
-    given = "all" if any(n.lower() == "all" for n in names) else ",".join(
-        ["config"] + [n for n in PARTS if n in names and n != "config"])
     command = command or "ansible-playbook community.cassandra.apply_config"
-    way_out = ["WAY OUT  run:", "  %s -e apply_only=%s" % (command, given)]
+    unknown = [n for n in names if n not in PARTS and n != "all"]
+    meant = dict((n, _closest(n)) for n in unknown)
     if unknown:
         refused = ["apply_only: not a part of apply_config:"] + ["  " + n for n in unknown] + ["its parts:"] + [
-            "  " + p for p in PARTS] + ["  all (every part, given alone)"] + way_out
+            "  " + p for p in PARTS] + ["  all (every part, given alone)"]
+        if all(meant.values()):
+            given = [meant.get(n, n) for n in names]
+            given = "all" if "all" in given else ",".join(p for p in PARTS if p in given)
+            refused += ["WAY OUT  run, with %s:" % ", ".join("%s for %s" % (meant[n], n) for n in unknown),
+                        "  %s -e apply_only=%s" % (command, given)]
+        else:
+            refused += ["WAY OUT  run it again, each part from the list above"]
     elif "all" in names:
         refused = ["apply_only: all stands for every part: give it alone", "WAY OUT  run:",
-                   "  %s -e apply_only=all" % (command or "ansible-playbook community.cassandra.apply_config")]
+                   "  %s -e apply_only=all" % command]
     else:
         refused = []
     parts = [p for p in PARTS if p in names or p in ALWAYS]

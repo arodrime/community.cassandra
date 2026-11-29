@@ -331,10 +331,17 @@ def test_apply_only_gives_the_parts(given, parts, left_out):
 def test_apply_only_refuses_an_unknown_part():
     said = cassandra_apply_only("config,linus", "ansible-playbook -i inv community.cassandra.apply_config --check")["refused"]
     assert said == (["apply_only: not a part of apply_config:", "  linus", "its parts:"] + ["  " + p for p in PARTS]
-                    + ["  all (every part, given alone)", "WAY OUT  run:",
-                       "  ansible-playbook -i inv community.cassandra.apply_config --check -e apply_only=config"])
-    said = cassandra_apply_only("java,linus", "CMD")["refused"]  # (config not given: first in the way out)
-    assert said[1] == "  linus" and said[-1] == "  CMD -e apply_only=config,java"
+                    + ["  all (every part, given alone)", "WAY OUT  run, with linux for linus:",
+                       "  ansible-playbook -i inv community.cassandra.apply_config --check -e apply_only=config,linux"])
+    # (hostile B1) a typo, a case: the part it is closest to, said; never a part dropped from the way out
+    assert cassandra_apply_only("jvaa", "CMD")["refused"][-2:] == ["WAY OUT  run, with java for jvaa:",
+                                                                  "  CMD -e apply_only=java"]
+    assert cassandra_apply_only("Java,medusa", "CMD")["refused"][-2:] == ["WAY OUT  run, with java for Java:",
+                                                                         "  CMD -e apply_only=java,medusa"]
+    # one close to no part: no command to copy
+    said = cassandra_apply_only("java,xyz", "CMD")["refused"]
+    assert said[1] == "  xyz" and said[-1] == "WAY OUT  run it again, each part from the list above", said
+    assert not [line for line in said if "CMD" in line]
     assert cassandra_apply_only("all") == cassandra_apply_only("")  # (to resume a run of every part)
     # (round 3, C3: all with parts: refused, given alone)
     assert cassandra_apply_only("all,linux", "CMD")["refused"] == [
@@ -360,13 +367,14 @@ def test_apply_only_an_unknown_part_refused_first_the_others_given_or_not(tmp_pa
     # and unit always: the run goes on, here to its root check)
     from ansible_collections.community.cassandra.tests.unit.helpers import run_playbook
     (tmp_path / "hosts.yml").write_text(LOCAL)
-    run = ["-i", tmp_path / "hosts.yml", "community.cassandra.apply_config", "--check"] + limit
+    run = ["-i", tmp_path / "hosts.yml", "community.cassandra.apply_config", "--check", "--diff"] + limit
     env = {"ANSIBLE_STDOUT_CALLBACK": "community.cassandra.ops"}
     rc, out = run_playbook(run + ["-e", "apply_only=linus,java"], env=env)
     assert rc != 0 and "REFUSED  apply_config  alpha  nothing was changed" in out, out
     assert "apply_only: not a part of apply_config:" in out and "    linus" in out, out
     way_out = re.sub(r" \\\n\s+", " ", out)  # (the command on one line)
-    assert "apply_config %s-e apply_only=config,java\n" % ("--limit a1 " if limit else "") in way_out, out
+    # (hostile C4) --check after the playbook, as everywhere; --diff kept
+    assert "apply_config --check --diff %s-e apply_only=java,linux\n" % ("--limit a1 " if limit else "") in way_out, out
     assert "Checking the cluster" not in out, out  # (before the cluster is read)
     rc, out = run_playbook(run + ["-e", "apply_only=java"], env=env)
     assert "apply_only" not in out and "Checking the cluster" in out, out
@@ -956,7 +964,7 @@ def test_the_old_progress_files_cleanup_keeps_the_parts_of_a_live_run(tmp_path):
 def test_a_resume_with_an_apply_only_typo_is_told_to_resume():
     # round 2, B4: the way out keeps -e cassandra_rolling_resume=true; the start over command has none
     note = find_task(find_play(PLAYBOOK, "Find what each node needs"), "Note the parts of the run")
-    variables = dict(note["vars"], cassandra_rolling_resume=True, ansible_check_mode=False)
+    variables = dict(note["vars"], cassandra_rolling_resume=True, ansible_check_mode=False, ansible_diff_mode=False)
     variables = dict(variables, _options=render(note["vars"]["_options"], **variables),
                      _extra=render(note["vars"]["_extra"], **variables))
     assert variables["_extra"] == ["-e cassandra_rolling_resume=true"]

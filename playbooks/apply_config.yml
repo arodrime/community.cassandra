@@ -30,7 +30,7 @@
       {{ (apply_only | default('') | community.cassandra.cassandra_apply_only(
             'apply_config' | community.cassandra.cassandra_command(**_cassandra_apply_only_args))).refused }}
     _cassandra_apply_only_args:  # (its way out: this run's command)
-      options: "{{ ['--check'] if ansible_check_mode else [] }}"
+      options: "{{ (['--check'] if ansible_check_mode else []) + (['--diff'] if ansible_diff_mode else []) }}"
       extra: "{{ ['-e cassandra_rolling_resume=true'] if cassandra_rolling_resume | default(false) | bool else [] }}"
       inventory: "{{ ansible_inventory_sources | default([]) }}"
       default_inventory: "{{ lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') }}"
@@ -98,12 +98,13 @@
         # this run's command, for the ways out that give it with other options (--check, a resume kept)
         _command: >-
           {{ 'apply_config' | community.cassandra.cassandra_command(options=_options, extra=_extra, **_args) }}
-        _options: "{{ ['--check'] if ansible_check_mode else [] }}"
+        _options: "{{ (['--check'] if ansible_check_mode else []) + (['--diff'] if ansible_diff_mode else []) }}"
         _extra: "{{ ['-e cassandra_rolling_resume=true'] if cassandra_rolling_resume | default(false) | bool else [] }}"
         _args:
           inventory: "{{ ansible_inventory_sources | default([]) }}"
           default_inventory: "{{ lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') }}"
           hosts: "{{ cassandra_hosts | default('') }}"
+          limit: "{{ ansible_limit | default('') }}"
           cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
       run_once: true
 
