@@ -16,7 +16,7 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_import imp
     cassandra_inventory_leftovers)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import LOGBACK_END, RACKDC
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import IPV4, MISSING
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import GENERATED
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import GENERATED, VAULT_REF
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_layout import (
     _cluster_group, _dc_group, _place_highest, _rack_group, roles_defaults)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_check import (
@@ -30,10 +30,22 @@ def node(name, dc, rack, **variables):
             "hand_edits": [], "normalized": [], "notes": []}
 
 
+def resolved_refs(value, variables):
+    """value with each reference to a secret ("{{ vault_... }}", the import's main.yml) as its value."""
+    if isinstance(value, dict):
+        return dict((k, resolved_refs(v, variables)) for k, v in value.items())
+    if isinstance(value, list):
+        return [resolved_refs(v, variables) for v in value]
+    ref = VAULT_REF.match(value) if isinstance(value, str) else None
+    return variables[ref.group(1)] if ref else value
+
+
 def effective(layout, name, extra=()):
-    """What host name gets from the files the import writes (and extra files of yours), as Ansible merges them."""
+    """What host name gets from the files the import writes (and extra files of yours), as Ansible merges them
+    (the references to secrets.yml followed)."""
     files = cassandra_inventory_files(layout) + list(extra)
-    return cassandra_inventory_host_vars(files, layout["hosts"], name)
+    got = cassandra_inventory_host_vars(files, layout["hosts"], name)
+    return dict((k, resolved_refs(v, got)) for k, v in got.items())
 
 
 def assert_same_values(layout, nodes, keys, extra=()):

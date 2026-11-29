@@ -27,6 +27,8 @@ cassandra_inventory_own_values: the inventory dir's vars files -> values an
     earlier import of this cluster wrote (the CQL login).
 cassandra_import_kept_ansible_host: the import's nodes -> the same, without the
     ansible_host the inventory already there does without.
+cassandra_inventory_restyled: the inventory dir's files -> the import's own
+    written in an earlier release's layout (written again once).
 """
 
 from __future__ import absolute_import, division, print_function
@@ -487,12 +489,32 @@ class Unsafe(str):
     {{, {% or {#): written !unsafe, so Ansible uses it as it is."""
 
 
+class VaultRef(str):
+    """In main.yml, where a secret was: "{{ vault_<...> }}", the variable of secrets.yml that holds its value."""
+
+
 class Dumper(yaml.SafeDumper):
-    pass
+    """The YAML of every file the import writes: a list indented under its key, as by hand ("seeds:\n  - a")."""
+
+    def increase_indent(self, flow=False, indentless=False):
+        return super(Dumper, self).increase_indent(flow, False)
 
 
 Dumper.add_representer(Unsafe, lambda dumper, value: dumper.represent_scalar("!unsafe", str(value), style="'"))
+Dumper.add_representer(VaultRef, lambda dumper, value: dumper.represent_scalar("tag:yaml.org,2002:str", str(value),
+                                                                               style='"'))
 TEMPLATE_MARK = re.compile(r"\{\{|\{%|\{#")
+
+
+def to_yaml(data, sort_keys=True):
+    """data as the import writes it (Dumper): a long value on one line, never folded over several."""
+    return yaml.dump(data, Dumper=Dumper, default_flow_style=False, sort_keys=sort_keys, allow_unicode=True,
+                     width=1 << 16)
+
+
+def cassandra_inventory_yaml(data):
+    """The hosts file's data -> its YAML, keys in their order, as the import writes every file (Dumper)."""
+    return _as_is(to_yaml(_plain(data), sort_keys=False))
 
 
 def _plain(value):
@@ -526,12 +548,10 @@ def _unsafe(value, trusted=()):
     return value
 
 
-def _vars_yaml(variables, templates=None, trusted=(), given=()):
-    """variables as YAML, grouped by subject (BLOCKS): a comment line per block,
-    a blank line between blocks. Each key is dumped on its own, the same way
-    a whole dict would be (same values and quoting). templates: {key: the
-    import's template of the nodes' names} written as a template; trusted: see _unsafe; given: the variables your
-    files set (no note asks for one of them)."""
+def _written_values(variables, templates=None, trusted=()):
+    """variables as the import writes them: plain types, a value that looks like a template !unsafe (Unsafe) but
+    the import's own templates: templates ({key: the import's template of the nodes' names}), trusted (see
+    _unsafe), a mirror URL naming the series."""
     data = _unsafe(json.loads(json.dumps(variables, default=str)), frozenset(trusted))
     for key, template in (templates or {}).items():
         if variables.get(key) == template:
@@ -540,17 +560,26 @@ def _vars_yaml(variables, templates=None, trusted=(), given=()):
     url = data.get("cassandra_install_url")
     if isinstance(url, str) and not isinstance(url, Unsafe) and SERIES_TOKEN in url:
         data["cassandra_install_url"] = _plain(url.replace(SERIES_TOKEN, "{{ cassandra_version }}"))
+    return data
+
+
+def _vars_yaml(data, given=(), owners=None):
+    """data (_written_values') as YAML, grouped by subject (BLOCKS): a comment line per block, a blank line between
+    blocks. Each key is dumped on its own, the same way a whole dict would be (same values and quoting). given: the
+    variables your files set (no note asks for one of them); owners: {vault_ variable: the variable whose secret it
+    holds}, in that variable's block and place."""
+    owners = owners or {}
     grouped = {}
     for key in data:
-        grouped.setdefault(block_title(key), []).append(key)
+        grouped.setdefault(block_title(owners.get(key, key)), []).append(key)
     out = []
     for title, order in BLOCKS:
         keys = grouped.get(title)
         if not keys:
             continue
-        keys.sort(key=lambda k: (order.index(k), "") if k in order else (len(order), k))
-        dumped = [yaml.dump({k: data[k]}, Dumper=Dumper, default_flow_style=False, sort_keys=k not in KEEP_ORDER)
-                  + _note(k, data[k], given) for k in keys]
+        keys.sort(key=lambda k: (order.index(owners.get(k, k)) if owners.get(k, k) in order else len(order),
+                                 owners.get(k, k), k))
+        dumped = [to_yaml({k: data[k]}, sort_keys=k not in KEEP_ORDER) + _note(k, data[k], given) for k in keys]
         out.append("# %s\n" % title + "".join(dumped))
     return "\n".join(out)
 
@@ -568,11 +597,83 @@ def _note(key, value, given=()):
     return "" if asked in given else note
 
 
+# The variables of secrets.yml: vault_<the variable>[_<where in its value>], each the value of one secret, which
+# main.yml refers to where it was ("{{ vault_... }}")
+VAULT = "vault_"
+VAULT_REF = re.compile(r"^\{\{\s*(%s\w+)\s*\}\}$" % VAULT)
+
+
+def _vault_part(text):
+    return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_") or "x"
+
+
+def _item_parts(items):
+    """A list's items -> the part of a vault_ name for each: their names when each has one of its own (a JMX
+    user's), else their places (1, 2...)."""
+    names = [_vault_part(i["name"]) if isinstance(i, dict) and isinstance(i.get("name"), str) and i["name"] else ""
+             for i in items]
+    if all(names) and len(set(names)) == len(names):
+        return names
+    return [str(n) for n in range(1, len(items) + 1)]
+
+
+def _to_vault(value, parts, secrets):
+    """value put in secrets under its vault_ name (parts: where it is) -> the reference to it."""
+    name = base = VAULT + "_".join(_vault_part(p) for p in parts)
+    n = 1
+    while name in secrets:  # (two places whose names read the same)
+        n += 1
+        name = "%s_%d" % (base, n)
+    secrets[name] = value
+    return VaultRef("{{ %s }}" % name)
+
+
+def _vault_split(key, value, parts, secrets, is_secret):
+    """key's value with each secret in it moved to secrets ({vault_ name: value}), a reference to it in its place:
+    a mapping's values and a list's items looked into one by one (is_secret(key, value): as
+    cassandra_secrets.hidden), a list with a secret's name or a value of one piece moved whole."""
+    if isinstance(value, dict):
+        return dict((k, _vault_split(k, v, parts + [k], secrets, cassandra_secrets.hidden)
+                     if cassandra_secrets.hidden("" if cassandra_secrets.file_mode(k, v) else str(k), v) else v)
+                    for k, v in value.items())
+    if isinstance(value, list) and not cassandra_secrets.secret_name(key):
+        names = _item_parts(value)
+        return [_vault_split(key, v, parts + [names[i]], secrets, is_secret) if is_secret(key, v) else v
+                for i, v in enumerate(value)]
+    return _to_vault(value, parts, secrets)
+
+
+def _refs_blank(value):
+    """value with the references to secrets.yml as "" (what is left in clear)."""
+    if isinstance(value, dict):
+        return dict((k, _refs_blank(v)) for k, v in value.items())
+    if isinstance(value, list):
+        return [_refs_blank(v) for v in value]
+    return "" if isinstance(value, VaultRef) else value
+
+
 def _split_secrets(variables, trusted=()):
-    public, secrets = {}, {}
-    for key, value in variables.items():
-        (secrets if list_secret(key, value, trusted) else public)[key] = value
-    return public, secrets
+    """variables -> (main.yml's, secrets.yml's, {vault_ name: the variable it belongs to}): each secret (list_secret)
+    moved to secrets.yml as a vault_ variable of its own, main.yml keeping the variable, in clear but for a
+    reference to each secret ("{{ vault_... }}"). A secret the split would leave in clear: the whole value moved."""
+    public, secrets, owners = {}, {}, {}
+    for key in sorted(variables):
+        value = variables[key]
+        if not list_secret(key, value, trusted):
+            public[key] = value
+            continue
+        if key in dict(SECRET_LISTS) and isinstance(value, list):  # (lines: as list_secret tells a line)
+            is_secret = lambda k, v: list_secret(k, [v], trusted)  # noqa: E731
+        else:
+            is_secret = cassandra_secrets.hidden
+        found = dict(secrets)
+        kept = _vault_split(key, value, [key], found, is_secret)
+        if list_secret(key, _refs_blank(kept), trusted):
+            found = dict(secrets)
+            kept = _to_vault(value, [key], found)
+        owners.update((name, key) for name in found if name not in secrets)
+        secrets, public[key] = found, kept
+    return public, secrets, owners
 
 
 @values_hidden
@@ -583,15 +684,16 @@ def cassandra_inventory_files(layout):
     e.g. -> [{"path": "group_vars/prod/main.yml", "content": "<its YAML>", "secret": False},
     {"path": "group_vars/prod/secrets.yml", "content": "<its YAML>", "secret": True}, ...]."""
     layout = _plain(layout)
+    trusted = frozenset(layout.get("trusted") or ())
     files = []
     for kind in ("group_vars", "host_vars"):
         for name, variables in sorted(layout[kind].items()):
-            public, secrets = _split_secrets(variables, frozenset(layout.get("trusted") or ()))
+            public, secrets, owners = _split_secrets(_written_values(variables, layout.get("templates"), trusted),
+                                                     trusted)
             for base, data, secret in (("main.yml", public, False), ("secrets.yml", secrets, True)):
                 if data:
                     files.append({"path": "%s/%s/%s" % (kind, name, base), "secret": secret,
-                                  "content": _as_is(_vars_yaml(data, layout.get("templates"), layout.get("trusted") or (),
-                                                               layout.get("user_keys") or ()))})
+                                  "content": _as_is(_vars_yaml(data, layout.get("user_keys") or (), owners))})
     for path, text in sorted((layout.get("snippets") or {}).items()):
         files.append({"path": path, "secret": False, "content": _as_is(text)})
     return files
@@ -997,7 +1099,7 @@ def cassandra_inventory_own_values(read, cluster_group, keys, password=""):
     re-import keeps when nothing else gives it (the CQL login: no node gives it).
     e.g. (read, "prod", ["cassandra_cql_username", "cassandra_cql_password"]) -> {"cassandra_cql_username": "admin",
     "cassandra_cql_password": "..."}."""
-    out = {}
+    out, found = {}, {}
     for name in ("main.yml", "secrets.yml"):
         text = (read or {}).get("group_vars/%s/%s" % (cluster_group, name))
         if text and str(text).startswith("$ANSIBLE_VAULT"):
@@ -1005,11 +1107,42 @@ def cassandra_inventory_own_values(read, cluster_group, keys, password=""):
         if not text or written_for(text) != cluster_group:
             continue
         try:
-            data = yaml.safe_load(text) or {}
+            data = yaml.load(text, Loader=TagsLoader) or {}  # nosec B506: the loader builds no object
         except yaml.YAMLError:
             continue
         if isinstance(data, dict):
-            out.update((k, data[k]) for k in keys if k in data and isinstance(data[k], (str, int)))
+            found.update(data)
+    for k in keys:  # (a value in secrets.yml: main.yml refers to it, "{{ vault_... }}")
+        ref = VAULT_REF.match(found[k]) if isinstance(found.get(k), str) else None
+        value = found.get(ref.group(1)) if ref else found.get(k)
+        if isinstance(value, (str, int)) and not (isinstance(value, str) and VAULT_REF.match(value)):
+            out[k] = value
+    return out
+
+
+# a list at its key's indent ("key:\n- a"): the YAML style of an import before 3.0.0-rc4
+_OLD_LIST = re.compile(r"^( *)[^\s#-][^\n]*:\n\1- ", re.M)
+
+
+@values_hidden
+def cassandra_inventory_restyled(texts, files, password=""):
+    """texts: {path: text} of the inventory dir; files: cassandra_inventory_files' -> the paths of the import's
+    files there written in the layout of an import before 3.0.0-rc4 (a list at its key's indent, a secrets.yml
+    holding more than vault_ variables), which this one writes again once: the same values."""
+    out = []
+    for f in files:
+        text = (texts or {}).get(f["path"])
+        if text and str(text).startswith("$ANSIBLE_VAULT"):
+            text = decrypt(text, password)
+        if not text or not str(text).startswith(IMPORT_MARK) or f["path"].endswith(".j2"):
+            continue
+        try:
+            data = yaml.load(text, Loader=TagsLoader) or {}  # nosec B506: the loader builds no object
+        except yaml.YAMLError:
+            continue
+        if _OLD_LIST.search(text) or f["secret"] and isinstance(data, dict) and any(
+                not str(k).startswith(VAULT) for k in data):
+            out.append(f["path"])
     return out
 
 

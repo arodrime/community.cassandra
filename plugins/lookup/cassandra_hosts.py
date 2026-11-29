@@ -77,12 +77,11 @@ import re
 
 from ansible import context
 from ansible.errors import AnsibleError, AnsibleLookupError
-from ansible.inventory.manager import InventoryManager
 from ansible.plugins.lookup import LookupBase
 from ansible.utils.vars import load_extra_vars
-from ansible.vars.manager import VariableManager
-from ansible.vars.hostvars import HostVars
 from jinja2 import Undefined
+
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_inventory_hostvars import InventoryHostvars
 
 # a host's cassandra_cluster_name that the inventory alone does not give (a fact of the node)
 UNKNOWN = object()
@@ -317,34 +316,6 @@ def in_inventory(hostvars, host):
         return host in hostvars and "cassandra_hosts" in hostvars[host]
     except AnsibleError:
         return False
-
-
-# the inventory read again for InventoryHostvars, once per run: {sources: Ansible's hostvars over it}
-_READ_AGAIN = {}
-
-
-class InventoryHostvars(object):
-    """The hosts' variables as the run's hostvars give them (its inventory files, its group_vars and host_vars
-    through the vars plugins, the -e ones; a template rendered with the host's own variables), where a play's
-    hosts: has none yet: before the run's first play ran (a --limit skips the operation playbooks' localhost one).
-    The inventory is read again once in the run (a dynamic one runs again), when a host is first asked."""
-
-    def __init__(self, loader):
-        self._loader = loader
-
-    def _read(self):
-        sources = tuple(context.CLIARGS.get("inventory") or ())
-        if sources not in _READ_AGAIN:
-            inventory = InventoryManager(loader=self._loader, sources=list(sources))
-            manager = VariableManager(loader=self._loader, inventory=inventory)
-            _READ_AGAIN[sources] = HostVars(inventory=inventory, variable_manager=manager, loader=self._loader)
-        return _READ_AGAIN[sources]
-
-    def __contains__(self, host):
-        return host is not None and host in self._read()
-
-    def __getitem__(self, host):
-        return self._read()[host]
 
 
 class LookupModule(LookupBase):

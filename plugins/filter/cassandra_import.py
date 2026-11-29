@@ -23,6 +23,10 @@ cassandra_inventory_same_secret: a vaulted file, a content -> whether writing
     it again would only change its encryption.
 cassandra_inventory_own_values: the inventory dir's vars files -> values an
     earlier import of this cluster wrote (the CQL login).
+cassandra_inventory_yaml: the hosts file's data -> its YAML, as the import
+    writes every file.
+cassandra_inventory_restyled: the inventory dir's files -> the import's own
+    written in an earlier release's layout (written again once).
 cassandra_import_kept_ansible_host: the import's nodes -> the same, without the
     ansible_host the inventory already there does without.
 cassandra_config_ignored_vars: variable names, series -> the cassandra_config
@@ -67,7 +71,7 @@ from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_impo
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import (
     cassandra_import_kept_ansible_host, cassandra_import_kept_last, cassandra_inventory_file_heads, cassandra_inventory_files,
     cassandra_inventory_generated, cassandra_inventory_leftovers, cassandra_inventory_own_values,
-    cassandra_inventory_same_secret, keep_parts_option, leading_comments)
+    cassandra_inventory_restyled, cassandra_inventory_same_secret, cassandra_inventory_yaml, keep_parts_option, leading_comments)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_jvm import cassandra_jmx_files
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_config import (
     cassandra_config_ignored_vars, cassandra_config_import, cassandra_unit_environment)
@@ -97,6 +101,8 @@ class FilterModule(object):
             "cassandra_inventory_leftovers": cassandra_inventory_leftovers,
             "cassandra_inventory_same_secret": cassandra_inventory_same_secret,
             "cassandra_inventory_own_values": cassandra_inventory_own_values,
+            "cassandra_inventory_yaml": cassandra_inventory_yaml,
+            "cassandra_inventory_restyled": cassandra_inventory_restyled,
             "cassandra_import_kept_ansible_host": cassandra_import_kept_ansible_host,
             "cassandra_config_ignored_vars": cassandra_config_ignored_vars,
             "cassandra_unit_environment": cassandra_unit_environment,

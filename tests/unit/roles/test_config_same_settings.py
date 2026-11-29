@@ -260,11 +260,22 @@ def test_jmx_rights_only_and_rights_of_their_own():
     ([{"name": "a", "access": "readonly unregister"}, {"name": "b", "access": "ReadOnly"},
       {"name": "c", "access": "readwrite\nd readwrite"}, {"access": "readonly"}, {"name": "e", "access": "readwrite unregistr"},
       {"name": "f", "access": "readwrite x\rmon readwrite"}, {"name": "g", "access": "readwrite \\"},
-      {"name": "h", "access": "readwrite create"}], ["a", "b", "c", "an item without name", "e", "f", "g", "h"]),
+      {"name": "h", "access": "readwrite create"}],
+     ["a: rights the JVM refuses", "b: rights the JVM refuses", "c: rights the JVM refuses", "an item: no name, or"
+      " one with a blank", "e: rights the JVM refuses", "f: rights the JVM refuses", "g: rights the JVM refuses",
+      "h: rights the JVM refuses"]),
     ([{"name": "a", "access": "readwrite unregister create a.*, b.C"}, {"name": "b", "access": "readwrite\tunregister"}], []),
+    # the JVM splits each line of jmxremote.password at blanks (Java 11 and 17, seen on a rig): a blank in a name or
+    # a password, or an empty password, and the user cannot log in; \ " ' $ # are read as they are
+    ([{"name": "a", "password": "p w"}, {"name": "b", "password": "pw "}, {"name": "c", "password": ""},
+      {"name": "d e", "password": "pw"}, {"name": "f", "password": "\\\"'$#=:!*"}, {"name": "g", "password": 1234},
+      {"name": "h", "password": None}],
+     ["a: a password empty or with a blank (the user could not log in)",
+      "b: a password empty or with a blank (the user could not log in)",
+      "c: a password empty or with a blank (the user could not log in)", "d e: no name, or one with a blank"]),
 ])
-def test_jmx_rights_the_jvm_refuses_are_refused(users, bad):
-    check = task("Check the JMX users' rights", "access_plan.yml")
+def test_jmx_users_the_jvm_refuses_are_refused(users, bad):
+    check = task("Check the JMX users' rights and passwords", "access_plan.yml")
     assert render(check["vars"]["_bad"], cassandra_jmx_users=users) == bad
 
 
@@ -276,8 +287,9 @@ def test_jmx_rights_the_jvm_refuses_are_refused(users, bad):
 ])
 def test_jmx_rights_the_import_carries_are_the_ones_the_role_takes(access):
     from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_jvm import JMX_RIGHTS
-    check = task("Check the JMX users' rights", "access_plan.yml")
-    refused = render(check["vars"]["_bad"], cassandra_jmx_users=[{"name": "x", "access": access}]) == ["x"]
+    check = task("Check the JMX users' rights and passwords", "access_plan.yml")
+    refused = render(check["vars"]["_bad"], cassandra_jmx_users=[{"name": "x", "access": access}]) == [
+        "x: rights the JVM refuses"]
     assert refused == (JMX_RIGHTS.match(access) is None)
 
 

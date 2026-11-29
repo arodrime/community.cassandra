@@ -44,8 +44,8 @@ def test_series_in_the_url(url, written):
     out = yum(YUM.replace("https://mirror.example/rpm/50x/", url))
     assert out["vars"]["cassandra_install_url"] == written
     # written by the import as a template (not !unsafe), rendered with the series it was read with: the node's URL
-    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import _vars_yaml
-    text = _vars_yaml({"cassandra_install_url": written})
+    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import _vars_yaml, _written_values
+    text = _vars_yaml(_written_values({"cassandra_install_url": written}))
     assert "!unsafe" not in text
     value = yaml.safe_load(text)["cassandra_install_url"]
     templar = templar_for({"cassandra_version": "50x"})
@@ -186,5 +186,5 @@ def test_apt_series_in_the_url():
 
 def test_a_url_with_a_template_read_from_a_node_stays_unsafe():
     # a "{{" read from a node is never templated: only the import's own series token becomes one
-    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import _vars_yaml
-    assert "!unsafe" in _vars_yaml({"cassandra_install_url": "http://m/{{ lookup('pipe', 'id') }}/"})
+    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import _vars_yaml, _written_values
+    assert "!unsafe" in _vars_yaml(_written_values({"cassandra_install_url": "http://m/{{ lookup('pipe', 'id') }}/"}))

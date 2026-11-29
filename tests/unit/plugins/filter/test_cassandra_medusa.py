@@ -208,8 +208,9 @@ def test_import_secrets_go_to_secrets_yml():
     files = cassandra_inventory_files({"group_vars": {"c": imported["vars"]}, "host_vars": {}})
     secrets = yaml.safe_load([f for f in files if f["secret"]][0]["content"])
     public = yaml.safe_load([f for f in files if not f["secret"]][0]["content"])
-    assert sorted(secrets) == ["cassandra_medusa_cql_password", "cassandra_medusa_s3_access_key_id",
-                               "cassandra_medusa_s3_secret_access_key"]
+    assert sorted(secrets) == ["vault_cassandra_medusa_cql_password", "vault_cassandra_medusa_s3_access_key_id",
+                               "vault_cassandra_medusa_s3_secret_access_key"]
+    assert public["cassandra_medusa_cql_password"] == "{{ vault_cassandra_medusa_cql_password }}"
     assert "cassandra_medusa_nodetool_password" in public  # "" is no secret
 
 

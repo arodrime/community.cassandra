@@ -59,7 +59,7 @@ _raw:
 from ansible.errors import AnsibleLookupError
 from ansible.plugins.lookup import LookupBase
 from ansible.plugins.loader import lookup_loader
-from ansible_collections.community.cassandra.plugins.lookup.cassandra_hosts import InventoryHostvars
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_inventory_hostvars import InventoryHostvars
 
 STATES = ("present", "absent")
 

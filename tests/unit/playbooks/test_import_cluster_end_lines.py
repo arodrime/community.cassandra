@@ -190,8 +190,12 @@ def test_secrets_moved_to_secrets_yml():
     main, secrets = files_out["group_vars/c/main.yml"], files_out["group_vars/c/secrets.yml"]
     assert secrets["secret"] and not main["secret"]  # (the playbook vaults the secret ones)
     assert yaml.safe_load(secrets["content"]) == {
-        "cassandra_secret_env_keystore_password": "s3cr3t-A", "cassandra_secret_env_javax_net_ssl_truststorepassword": "tsP4ss",
-        "cassandra_secret_jvm_javax_net_ssl_keystorepassword": "jvmP4ss"}
+        "vault_cassandra_secret_env_keystore_password": "s3cr3t-A",
+        "vault_cassandra_secret_env_javax_net_ssl_truststorepassword": "tsP4ss",
+        "vault_cassandra_secret_jvm_javax_net_ssl_keystorepassword": "jvmP4ss"}
+    # main.yml refers to each ("{{ vault_... }}")
+    assert yaml.safe_load(main["content"])["cassandra_secret_env_keystore_password"] == \
+        "{{ vault_cassandra_secret_env_keystore_password }}"
     # the lines in their snippet, as templates (not in a raw block): Ansible gives them the secrets
     data = yaml.safe_load(main["content"])
     assert ENV_END not in data
@@ -226,7 +230,7 @@ def test_a_secret_not_told_whole_keeps_its_lines_in_secrets_yml(line, kind):
     layout = cassandra_inventory_layout([n], "c")
     files_out = written(layout)
     assert files_out["group_vars/c/cassandra-env.sh.snippet.j2"]["content"] == "{{ cassandra_secret_env_lines }}\n"
-    assert yaml.safe_load(files_out["group_vars/c/secrets.yml"]["content"])["cassandra_secret_env_lines"] == \
+    assert yaml.safe_load(files_out["group_vars/c/secrets.yml"]["content"])["vault_cassandra_secret_env_lines"] == \
         "export FOO=1\n" + line
     assert "TRUSTSTORE" not in files_out["group_vars/c/main.yml"]["content"]
     assert "cassandra-env.sh: its 2 line(s) with a secret the import could not take out alone are in secrets.yml," \
@@ -244,7 +248,7 @@ def test_each_node_its_own_secret():
     # (a tie: n1's for the cluster, in its secrets.yml; n2's in its host_vars)
     for path, pw in (("group_vars/c", "pw-one"), ("host_vars/n2", "pw-two")):
         assert yaml.safe_load(files_out["%s/secrets.yml" % path]["content"]) == {
-            "cassandra_secret_env_keystore_password": pw}
+            "vault_cassandra_secret_env_keystore_password": pw}
     assert "pw-one" not in layout["report"] and "pw-two" not in layout["report"]
     assert "SECRETS OF HAND EDITS PER NODE: cassandra_secret_env_keystore_password are set per node" in layout["report"]
     assert self_check(with_env('export KEYSTORE_PASSWORD="pw-two"'), layout, "n2")["differences"] == []
@@ -504,7 +508,7 @@ def test_a_proxys_password_goes_to_secrets_yml():
     assert files_out["group_vars/c/cassandra-env.sh.snippet.j2"]["content"] == \
         "export http_proxy=http://bob:{{ cassandra_secret_env_bob_password }}@proxy:3128\n"
     assert yaml.safe_load(files_out["group_vars/c/secrets.yml"]["content"]) == {
-        "cassandra_secret_env_bob_password": "hunter2xx"}
+        "vault_cassandra_secret_env_bob_password": "hunter2xx"}
     assert not [f for f in files_out.values() if not f["secret"] and "hunter2xx" in f["content"]]
     assert self_check(files, layout)["differences"] == []
 
@@ -517,7 +521,7 @@ def test_a_proxys_password_with_an_at_goes_to_secrets_yml_whole():
     layout = cassandra_inventory_layout([n], "c")
     files_out = written(layout)
     assert yaml.safe_load(files_out["group_vars/c/secrets.yml"]["content"]) == {
-        "cassandra_secret_env_bob_password": "p@ssw0rdXY"}
+        "vault_cassandra_secret_env_bob_password": "p@ssw0rdXY"}
     assert not [f for f in files_out.values() if not f["secret"] and "ssw0rdXY" in f["content"]]
     assert self_check(files, layout)["differences"] == []
 
@@ -540,7 +544,7 @@ def test_a_proxys_password_with_a_quote_or_a_brace_sends_its_line_to_secrets_yml
     files_out = written(layout)
     assert files_out["group_vars/c/cassandra-env.sh.snippet.j2"]["content"] == "{{ cassandra_secret_env_lines }}\n"
     from ansible.parsing.utils.yaml import from_yaml  # (a line with {# in it is written !unsafe)
-    assert password in from_yaml(files_out["group_vars/c/secrets.yml"]["content"])["cassandra_secret_env_lines"]
+    assert password in from_yaml(files_out["group_vars/c/secrets.yml"]["content"])["vault_cassandra_secret_env_lines"]
     assert not [f for f in files_out.values() if not f["secret"] and "nter2xx" in f["content"]]
     assert "nter2xx" not in layout["report"]
     assert self_check(files, layout)["differences"] == []

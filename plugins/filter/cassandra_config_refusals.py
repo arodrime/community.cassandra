@@ -9,6 +9,7 @@ cassandra_config_logback_refusals: the appender-refs, the logger levels and the 
     logback.xml.
 cassandra_config_audit_parameter_refusals: cassandra_audit_logger_parameters.
 cassandra_config_jmx_tls_refusals: remote JMX over TLS (cassandra_jmx_ssl_*).
+cassandra_config_jmx_user_refusals: cassandra_jmx_users (names, rights, passwords).
 cassandra_config_rackdc_refusals: cassandra_rackdc_extra_settings.
 cassandra_config_exporter_refusals: the Prometheus exporter's agent (cassandra_prometheus_exporter_*).
 
@@ -266,6 +267,33 @@ RACKDC_KEY = "^[A-Za-z0-9_.-]+$"
 RACKDC_VALUE_WRONG = r"(^[ \t\f]|[\r\n]|\\$)"  # (a blank first, a line break, a backslash last)
 
 
+# the rights the JVM takes in jmxremote.access: readonly, or readwrite with only the JDK's create <classes> and
+# unregister after it, on one line
+_JMX_CLASS = r"[A-Za-z0-9_$*]+([.][A-Za-z0-9_$*]+)*"
+_JMX_RIGHTS = re.compile(r"(readonly|readwrite([ \t]+(unregister|create[ \t]+%s([ \t]*,[ \t]*%s)*))*)[ \t]*$"
+                         % (_JMX_CLASS, _JMX_CLASS))
+
+
+def cassandra_config_jmx_user_refusals(users):
+    """cassandra_jmx_users -> each user the JVM would not take, "<name>: why": no name, rights it refuses (it then
+    opens no remote JMX), a name or a password it cannot read back (it splits each line of jmxremote.password at
+    blanks, Java 11 and 17 alike: a blank in it, or an empty one; a \\ " ' $ # are read as they are). No password:
+    rights only."""
+    out = []
+    for user in users or []:
+        user = user if isinstance(user, Mapping) else {}
+        name = to_text(user.get("name", ""))
+        access = to_text(user.get("access", "readwrite"))
+        password = user.get("password")
+        if not re.match(r"\S+\Z", name):
+            out.append("%s: no name, or one with a blank" % (name or "an item"))
+        elif re.search(r"[\r\n]", access) or not _JMX_RIGHTS.match(access):
+            out.append("%s: rights the JVM refuses" % name)
+        elif password is not None and not re.match(r"\S+\Z", to_text(password)):
+            out.append("%s: a password empty or with a blank (the user could not log in)" % name)
+    return out
+
+
 def cassandra_config_rackdc_refusals(settings):
     """cassandra_rackdc_extra_settings -> the keys Java's Properties would not read back as written (key=value);
     "(not a dict)" when it is not a mapping. e.g. {"dc": "x", "a b": 1} -> ["dc", "a b"]."""
@@ -364,6 +392,7 @@ class FilterModule(object):
             "cassandra_config_audit_parameter_refusals": cassandra_config_audit_parameter_refusals,
             "cassandra_config_exporter_refusals": cassandra_config_exporter_refusals,
             "cassandra_config_jmx_tls_refusals": cassandra_config_jmx_tls_refusals,
+            "cassandra_config_jmx_user_refusals": cassandra_config_jmx_user_refusals,
             "cassandra_config_logback_refusals": cassandra_config_logback_refusals,
             "cassandra_config_override_refusals": cassandra_config_override_refusals,
             "cassandra_config_rackdc_refusals": cassandra_config_rackdc_refusals,

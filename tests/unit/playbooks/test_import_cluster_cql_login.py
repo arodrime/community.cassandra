@@ -367,7 +367,8 @@ def test_login_written_vaulted_unless_yours():
     files = cassandra_inventory_files(cassandra_inventory_layout(nodes, "Prod"))
     by_path = {f["path"]: f for f in files}
     secrets = yaml.safe_load(by_path["group_vars/prod/secrets.yml"]["content"])
-    assert secrets == {"cassandra_cql_password": GOOD} and by_path["group_vars/prod/secrets.yml"]["secret"]
+    assert secrets == {"vault_cassandra_cql_password": GOOD} and by_path["group_vars/prod/secrets.yml"]["secret"]
+    assert 'cassandra_cql_password: "{{ vault_cassandra_cql_password }}"' in by_path["group_vars/prod/main.yml"]["content"]
     assert GOOD not in by_path["group_vars/prod/main.yml"]["content"]
     assert "cassandra_cql_username: alice" in by_path["group_vars/prod/main.yml"]["content"]
     # the same login in a file of yours (group_vars/prod/vault.yml): not written again
@@ -485,7 +486,7 @@ def test_the_login_typed_is_laid_out_again():
     values["_theirs"] = render(WRITE["vars"]["_theirs"], **values)
     again = render(WRITE["vars"]["_layout_over"], **values)
     files = dict((f["path"], f) for f in cassandra_inventory_files(again))
-    assert yaml.safe_load(files["group_vars/prod/secrets.yml"]["content"]) == {"cassandra_cql_password": GOOD}
+    assert yaml.safe_load(files["group_vars/prod/secrets.yml"]["content"]) == {"vault_cassandra_cql_password": GOOD}
 
 
 # The import's own tasks, run by ansible-playbook: a login typed (or the import's own), then a stop before the

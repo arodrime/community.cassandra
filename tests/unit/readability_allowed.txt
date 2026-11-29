@@ -170,7 +170,6 @@
 401	roles/cassandra_config/defaults/main.yml ::  :: cassandra_prometheus_exporter_url (jinja)
 343	roles/cassandra_config/meta/argument_specs.yml ::  :: argument_specs.main.options.cassandra_prometheus_exporter_config.description.0 (jinja)
 305	roles/cassandra_config/tasks/access.yml :: Write the JMX users / Record the JMX files to write for the report :: ansible.builtin.set_fact._cassandra_config_items (jinja)
-513	roles/cassandra_config/tasks/access_plan.yml :: Compare the JMX users' files / Check the JMX users' rights :: vars._bad (jinja)
 641	roles/cassandra_config/tasks/access_plan.yml :: Compare the JMX users' files / Find the JMX files left as they are without the role's header :: vars._files (jinja)
 569	roles/cassandra_config/tasks/access_plan.yml :: Compare the JMX users' files / List the JMX files to write :: vars._changes (jinja)
 608	roles/cassandra_config/tasks/apply.yml :: Say the seed reload failed :: ansible.builtin.debug.msg (jinja)

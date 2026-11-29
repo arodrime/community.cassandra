@@ -822,6 +822,8 @@ def resolved(key, values, defaults):
         if not templated(value):
             return value
         try:
+            # (the roles' vars below the defaults and the node's values, where Ansible puts them above both: no
+            # name is in two of them today; a vars/main.yml variable named as a default would need this changed)
             value = env.from_string(value).render(**dict(roles_vars(), **dict(defaults, **values)))
         except Exception:  # pylint: disable=broad-except
             return MISSING
@@ -1054,8 +1056,9 @@ def user_data(user_files):
 
 
 # What _layout_over compares the user's values with: the nodes' variables as found (live_vars: {node name: {key:
-# value}}), every role's defaults, the keys not compared so far (filled as they come)
-_Found = namedtuple("_Found", "live_vars defaults not_compared")
+# value}}), every role's defaults, the keys not compared so far (filled as they come), the variables a template of
+# the user's is rendered with ({node name: {key: value}}, made when first needed)
+_Found = namedtuple("_Found", "live_vars defaults not_compared contexts")
 
 
 def _live_of(found, n, key):
@@ -1077,16 +1080,51 @@ def _read_on(found, n, key):
             or key in _OS_READ and bool(n.get("os")))
 
 
-def _for_node(value, name):
-    """A template of the user's as it is for the node name, MISSING when the import cannot tell: the import's own
-    address and host name templates as they are (a node's value equal to its fact is read as that same template),
-    one of the node's name only rendered (in a sandbox), any other not."""
-    if not templated(value) or value in (IPV4, HOSTNAME):
-        return value
+def _render(text, variables):
+    """text rendered in a sandbox with variables -> the text, MISSING when it cannot be (a fact, a variable not
+    given, a filter of Ansible's)."""
     env = jinja2.sandbox.SandboxedEnvironment(undefined=jinja2.StrictUndefined)
     try:
-        text = env.from_string(value).render(inventory_hostname=name, inventory_hostname_short=name.split(".")[0])
+        return env.from_string(text).render(**variables)
     except Exception:  # pylint: disable=broad-except  # (facts, other variables, filters of Ansible's)
+        return MISSING
+
+
+def _context(found, name, theirs):
+    """The variables a template of the user's is rendered with for the node name: the roles' defaults, the values
+    the user's files give it (theirs: {key: (value, path)}; a vaulted file's once decrypted), the node's as found
+    over them (the inventory written gives each node its own), each made of others rendered (3 levels); not the
+    ones still a template then, nor a vaulted value. Kept in found.contexts."""
+    if name not in found.contexts:
+        variables = dict((k, v) for k, v in found.defaults.items() if _writable(v))
+        variables.update((k, v) for k, (v, dummy) in (theirs or {}).items() if not isinstance(v, Vaulted))
+        variables.update(found.live_vars.get(name) or {})
+        for dummy in range(3):  # (a value made of another one made of another one)
+            pending = [k for k, v in variables.items() if templated(v)]
+            for k in pending:
+                variables[k] = _render(variables[k], variables)
+        found.contexts[name] = dict((k, v) for k, v in variables.items() if v is not MISSING and not templated(v))
+    return found.contexts[name]
+
+
+def _for_node(value, name, variables=None):
+    """A value of the user's as it is for the node name (variables: _context's), MISSING when the import cannot
+    tell: the import's own address and host name templates as they are (a node's value equal to its fact is read
+    as that same template), a template rendered in a sandbox (in a list or a mapping too), as Ansible gives a list
+    or a number again; a vaulted value (Vaulted) or a template of facts or of Ansible's filters not."""
+    if isinstance(value, dict):
+        out = dict((k, _for_node(v, name, variables)) for k, v in value.items())
+        return MISSING if MISSING in out.values() else out
+    if isinstance(value, list):
+        out = [_for_node(v, name, variables) for v in value]
+        return MISSING if MISSING in out else out
+    if isinstance(value, Vaulted):
+        return MISSING
+    if not templated(value) or value in (IPV4, HOSTNAME):
+        return value
+    text = _render(value, dict(variables or {}, inventory_hostname=name,
+                               inventory_hostname_short=name.split(".")[0]))
+    if text is MISSING or TEMPLATE_MARK.search(text):  # (a value that is a template itself: not told)
         return MISSING
     try:
         return ast.literal_eval(text)  # "16" -> 16, as Ansible's templating
@@ -1094,15 +1132,13 @@ def _for_node(value, name):
         return text
 
 
-def _comparable(found, key, value, name):
-    """A value of the user's as it can be compared with the node name's (a template as it is for that node), key
-    added to found.not_compared when it cannot (a template the import cannot render, something vaulted) ->
-    the value, MISSING."""
-    if isinstance(value, Vaulted) or (isinstance(value, (dict, list)) and Vaulted in [
-            type(v) for v in (value.values() if isinstance(value, dict) else value)]):
-        value = MISSING
-    elif templated(value):
-        value = _for_node(value, name)
+def _comparable(found, key, value, name, theirs=None):
+    """A value of the user's as it can be compared with the node name's (_for_node: a template as it is for that
+    node, theirs: the values the user's files give it), key added to found.not_compared when it cannot (a template
+    the import cannot render, something vaulted) -> the value, MISSING."""
+    if key == "cassandra_install_url" and isinstance(value, str):  # (the series as the import writes it)
+        value = re.sub(r"\{\{\s*cassandra_version\s*\}\}", SERIES_TOKEN, value)
+    value = _for_node(value, name, _context(found, name, theirs) if _marked(value) else None)
     if value is MISSING and key not in found.not_compared:
         found.not_compared.append(key)
     return value
@@ -1119,11 +1155,7 @@ def _left_to_theirs(nodes, layout, user, inventory_dir, found):
         theirs = _effective(name, chains.get(name, []), layout, user, mine=False)
         _yours_rendered(n, theirs, inventory_dir)
         for key in [k for k in n["vars"] if k in theirs and k not in ALWAYS and k not in ("cassandra_dc", "cassandra_rack")]:
-            value = theirs[key][0]
-            if key == "cassandra_install_url" and isinstance(value, str):  # (the series as the import writes it)
-                value = re.sub(r"\{\{\s*cassandra_version\s*\}\}", SERIES_TOKEN, value)
-            value = value if key == "cassandra_install_url" and not templated(value) else \
-                _comparable(found, key, value, name)
+            value = _comparable(found, key, theirs[key][0], name, theirs)
             if value is not MISSING and _same(key, value, n["vars"][key]):
                 from_yours.setdefault(name, {})[key] = {"value": n["vars"].pop(key), "path": theirs[key][1]}
         # a value of theirs the node does not have: kept as found (written by the import), listed
@@ -1131,7 +1163,7 @@ def _left_to_theirs(nodes, layout, user, inventory_dir, found):
             for key, (value, path) in sorted(theirs.items()):
                 if key in ALWAYS or key in ("cassandra_dc", "cassandra_rack") or not _read_on(found, n, key):
                     continue
-                compared, live = _comparable(found, key, value, name), _live_of(found, n, key)
+                compared, live = _comparable(found, key, value, name, theirs), _live_of(found, n, key)
                 if MISSING not in (compared, live) and not _same(key, compared, live):
                     differ.append({"node": name, "key": key, "value": live, "yours": value, "path": path})
     return from_yours, differ
@@ -1148,10 +1180,11 @@ def _write_over_theirs(nodes, layout, user, found, yours):
             continue
         name = layout["names"].get(n.get("address"), n["name"])
         own = ["group_vars/%s/main.yml" % g for g in chains.get(name, [])] + ["host_vars/%s/main.yml" % name]
-        for key, (value, path) in sorted(_effective(name, chains.get(name, []), layout, user).items()):
+        effective = _effective(name, chains.get(name, []), layout, user)
+        for key, (value, path) in sorted(effective.items()):
             if path in own or not _read_on(found, n, key):
                 continue
-            compared = _comparable(found, key, value, name)
+            compared = _comparable(found, key, value, name, effective)
             live = _live_of(found, n, key)
             if live is MISSING and compared is not MISSING:
                 if key not in found.not_compared:
@@ -1210,7 +1243,7 @@ def _layout_over(nodes, cluster_name, user_files, inventory_dir="", group=""):
     user, unread = user_data(user_files)
     defaults = roles_defaults()
     nodes = [dict(n, vars=dict(n.get("vars") or {})) for n in nodes]
-    found = _Found(dict((n["name"], dict(n["vars"])) for n in nodes), defaults, [])  # (live_vars: as found)
+    found = _Found(dict((n["name"], dict(n["vars"])) for n in nodes), defaults, [], {})  # (live_vars: as found)
     yours = []
     layout = cassandra_inventory_layout(nodes, cluster_name, group)
     from_yours, differ = _left_to_theirs(nodes, layout, user, inventory_dir, found)

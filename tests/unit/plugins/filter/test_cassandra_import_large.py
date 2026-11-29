@@ -142,7 +142,9 @@ def effective(nodes):
         written = rendered(cassandra_inventory_host_vars(files, layout["hosts"], n["name"]))
         # (the variables the inventory gives on top: the ring's dc and rack, what is left as it is on the node, the
         # collection's default of a node without a variable the cluster's group_vars set: the same for Ansible)
-        extra = set(k for k in set(written) - set(n["vars"]) if written[k] != DEFAULTS.get(k, MISSING)) - {
+        # (and secrets.yml's vault_* variables, which main.yml refers to)
+        extra = set(k for k in set(written) - set(n["vars"]) if written[k] != DEFAULTS.get(k, MISSING)
+                    and not k.startswith("vault_")) - {
             "cassandra_dc", "cassandra_rack", "cassandra_linux_manage", "cassandra_imported_host"}
         assert not extra, (n["name"], extra)
         out[n["name"]] = (dict((k, written.get(k)) for k in n["vars"]), rendered(n["vars"]))

@@ -373,6 +373,15 @@ def _what_changes(changed, removed, changes):
     return " (%s)" % "; ".join(parts) if parts else ""
 
 
+def _restyled(changed, changes, written="written again"):
+    """The sentence on the import's files written again in this release's layout, '' for none."""
+    restyled = [p for p in (changes or {}).get("restyled") or [] if p in (changed or [])]
+    if not restyled:
+        return ""
+    return (" %s %s in this release's layout (secrets as vault_* variables, lists indented): the same values,"
+            " nothing for apply_config to do." % (out.plural(len(restyled), "file"), written))
+
+
 REPORT_WIDTH = 160  # report.txt's
 
 
@@ -2146,12 +2155,14 @@ def _next_lines(report, steps, reviews, self_check_ok, inventory_dir, in_git, ch
         items.append(("Read the sections above: each entry says what to do%s." % (
             "; none of it stops you from using the inventory" if self_check_ok else ""), []))
     if report.check and not same:
-        items.append(("Write the inventory: the same command without --check%s."
-                      % _what_changes(changed, removed, changes), []))
+        items.append(("Write the inventory: the same command without --check%s.%s"
+                      % (_what_changes(changed, removed, changes),
+                         _restyled(changed, changes, "would be written again")), []))
     if self_check_ok and not report.check and not same:
         git = out.in_git_work_tree(inventory_dir) if in_git is None else in_git
-        items.append(("Review the files written, then keep them: %s." % unbreakable("git diff && git commit") if git
-                      else "Review the files written in %s." % out.path_from(inventory_dir, report.cwd), []))
+        items.append((("Review the files written, then keep them: %s." % unbreakable("git diff && git commit") if git
+                       else "Review the files written in %s." % out.path_from(inventory_dir, report.cwd))
+                      + _restyled(changed, changes), []))
     if self_check_ok:
         # (the nodes read only, when some were not: what the import compared; named up to LIMIT_READ of them, else
         # the expected line says the others are not covered)

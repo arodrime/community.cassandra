@@ -287,6 +287,11 @@ def file_mode(key, value):
     return bool(FILE_NAME.match(str(key))) and not isinstance(value, bool) and bool(MODE.match(str(value)))
 
 
+def secret_name(key):
+    """True when key is a secret's name (the rule above), whatever its value: db_password, cassandra_pw."""
+    return bool(_KEY_NAME.search(str(key))) and not str(key).endswith("_file")
+
+
 def hidden(key, value):
     """True when value of key is (or holds) a secret: the output shows it as ****, import_cluster writes it to
     secrets.yml. A secret's name (the rule above; not a path: cassandra_jmx_password_file; not a file's name with a
@@ -300,4 +305,4 @@ def hidden(key, value):
         return False  # e.g. a password variable set to "" to leave it out
     if isinstance(value, str) and mask(value) != value:
         return True  # e.g. a unit's JVM_EXTRA_OPTS=-Djavax.net.ssl.keyStorePassword=...
-    return bool(_KEY_NAME.search(key)) and not key.endswith("_file")
+    return secret_name(key)

@@ -1442,7 +1442,12 @@ in ``cassandra_jmx_users``: the role writes ``jmxremote.password`` and ``jmxremo
 only, at ``cassandra_jmx_remote_password_file`` and ``cassandra_jmx_remote_access_file`` (``/etc/cassandra/`` by
 default; ``cassandra-env.sh`` points the JVM at them). ``import_cluster`` reads the files the JVM reads, whatever
 their names (the running JVM's arguments, else ``cassandra-env.sh``, else the JVM options files): their users go to
-``secrets.yml``, their paths to these variables. A JMX authentication by JAAS (``-Dcassandra.jmx.remote.login.config``,
+``main.yml``, each password in ``secrets.yml`` (``password: "{{ vault_cassandra_jmx_users_<user>_password }}"``, see
+`Taking over an existing cluster`_), their paths to these variables. The JVM reads each line of the password file as
+``name password`` split at blanks (Java 11 and 17 alike): a password with a blank, or an empty one, cannot log in,
+and the role refuses it; ``\ " ' $ #`` are read as they are (in YAML, write the password in single quotes). On the
+command line, ``nodetool``'s script loses a ``\`` or a blank of ``-pw``: give such a password with ``-pwf <file>``
+(``cassandra_jmx_password_file`` for the playbooks), and quote ``-pw '<password>'`` in the shell. A JMX authentication by JAAS (``-Dcassandra.jmx.remote.login.config``,
 ``jmx_server_options`` in ``cassandra.yaml``) is not imported: the report says so. For cqlsh on the nodes, ``cassandra_cqlsh_credentials`` writes a ``cqlshrc`` that points at the node, with the
 CQL credentials, for the OS users you list. Playbooks that read the schema over CQL take ``cassandra_cql_username``
 and ``cassandra_cql_password``.
@@ -2119,7 +2124,28 @@ is not run. A virtualenv found through a login profile is reported: the roles le
 ``/usr/local/bin/medusa``, and ``cassandra_medusa_profile_d: true`` adds the virtualenv to every login shell's PATH. A
 Medusa installed by a package is not managed (the report says so).
 
-Passwords found in the configuration go to separate ``secrets.yml`` files, encrypted with ansible-vault as a whole
+Passwords found in the configuration go to separate ``secrets.yml`` files, as ``vault_*`` variables that hold
+the secret values only; ``main.yml`` keeps each variable whole, in clear, and refers to each secret where it is:
+
+.. code-block:: yaml
+
+    # group_vars/<cluster group>/main.yml
+    cassandra_jmx_users:
+      - access: readwrite
+        name: jmxops
+        password: "{{ vault_cassandra_jmx_users_jmxops_password }}"
+    cassandra_cql_password: "{{ vault_cassandra_cql_password }}"
+
+    # group_vars/<cluster group>/secrets.yml
+    vault_cassandra_jmx_users_jmxops_password: <the password>
+    vault_cassandra_cql_password: <the password>
+
+A ``vault_*`` name is ``vault_`` and the variable's name, then where the secret is in its value: the keys on the way
+(``vault_cassandra_extra_settings_server_encryption_options_keystore_password``), a list item by its ``name`` (a JMX
+user) or else by its place from 1 (``vault_cassandra_jvm11_extra_options_2``); the name stays the same from one
+import to the next while the value keeps its shape. A ``host_vars`` ``main.yml`` refers to its own ``secrets.yml``.
+An import of an earlier release wrote whole variables in ``secrets.yml``: the next import writes both files again,
+once, in this layout (the report says so; the same values, nothing for ``apply_config`` to do). The ``secrets.yml`` files are encrypted with ansible-vault as a whole
 with ``import_vault_password_file`` (and ``import_vault_id``) when given, else with Ansible's vault
 password file (``vault_password_file`` in ``ansible.cfg``, see `Project setup`_, or ``ANSIBLE_VAULT_PASSWORD_FILE``).
 ``--vault-password-file`` and ``--vault-id`` on the command line, and ``vault_identity_list``, are not used: set the
@@ -2196,9 +2222,11 @@ and hosts) apply to the hosts too: the import takes them into account, for the v
 its live value: written where yours would change it, not written again where yours already gives it; the self-check
 reads them too. Every node whose live value differs from yours is listed under ``TO REVIEW``
 (kept as found: delete the line the import wrote to apply your standard). A template of yours is compared node by
-node when the import can work it out (the address and host name facts the import writes itself, a template of the
-node's name); what it can't compare (another template, a vaulted value of yours, a vaulted file without the vault
-password, a default made of facts) is listed under ``TO REVIEW``. Not read: the groups your own hosts files give these hosts, and the variables written in
+node when the import can work it out, as Ansible would render it for that node: the address and host name facts the
+import writes itself, the node's name, and the variables your files and the node give (a list of JMX users whose
+passwords are ``"{{ vault_... }}"`` of your own vaulted file, ``cassandra_{{ cassandra_cluster_name }}``); what it
+can't compare (a fact, a filter, an inline vaulted value of yours, a vaulted file without the vault password, a
+default made of facts) is listed under ``TO REVIEW``. Not read: the groups your own hosts files give these hosts, and the variables written in
 hosts files; keep your settings in ``group_vars/all``. Then ``apply_config --check --diff`` changes nothing.
 
 The import writes two files, for a reader who may be new to Cassandra and to the collection. ``report.txt`` says

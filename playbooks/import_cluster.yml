@@ -1296,6 +1296,10 @@
         {{ import_cluster_removed.results | default([]) | selectattr('changed', 'defined') | selectattr('changed')
            | map(attribute='item') | list }}
       existed: "{{ import_cluster_existing.files | default([]) | map(attribute='path') | map('relpath', _dir) | list }}"
+      # the import's files written in an earlier release's layout: written again once (said)
+      restyled: >-
+        {{ import_cluster_existing_text | default({}) | community.cassandra.cassandra_inventory_restyled(
+             _files, _vault_secret | default('')) }}
     # (a newline: in a folded block, '\n' would stay a backslash and an n)
     _newline: "\n"
   tasks:
@@ -1814,7 +1818,7 @@
           vars:
             _content: "{{ (('' if _self_check_ok | bool else '# NOT VALID: the import self-check failed, see '
                                                            ~ (_report_dir ~ '/report.txt') | relpath(_dir) ~ '\n')
-                           ~ _layout.hosts | to_nice_yaml(indent=2, sort_keys=false))
+                           ~ _layout.hosts | community.cassandra.cassandra_inventory_yaml)
                           | community.cassandra.cassandra_inventory_generated(_layout.cluster_group) }}"
 
         # Passwords found in the config go to secrets.yml files next to the other variables: encrypted as a whole

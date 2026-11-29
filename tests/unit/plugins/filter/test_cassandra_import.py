@@ -66,9 +66,13 @@ def test_inventory_files_keep_passwords_apart():
     assert [(f["path"], f["secret"]) for f in files] == [
         ("group_vars/c/main.yml", False), ("group_vars/c/secrets.yml", True),
         ("group_vars/c_dc1/main.yml", False), ("host_vars/n1/main.yml", False)]
-    assert "keystore_password" not in files[0]["content"]
-    assert "cassandra_server_keystore_password: k" in files[1]["content"]
-    assert "keystore_password: j" in files[1]["content"]
+    # (form B) main.yml keeps the variables, each secret by reference; secrets.yml the values alone
+    assert 'cassandra_server_keystore_password: "{{ vault_cassandra_server_keystore_password }}"' in files[0]["content"]
+    assert '    keystore_password: "{{ vault_cassandra_extra_settings_jmx_encryption_options_keystore_password }}"' \
+        in files[0]["content"]
+    assert ": k\n" not in files[0]["content"] and ": j\n" not in files[0]["content"]
+    assert "vault_cassandra_server_keystore_password: k\n" in files[1]["content"]
+    assert "vault_cassandra_extra_settings_jmx_encryption_options_keystore_password: j\n" in files[1]["content"]
 
 
 @pytest.mark.parametrize("series", ["40x", "41x", "50x"])
@@ -610,7 +614,9 @@ def test_unit_environment(text, env):
 
 def test_list_under_a_secret_name_is_a_secret():
     files = cassandra_inventory_files({"group_vars": {"c": {"cassandra_old_passwords": ["a", "b"]}}, "host_vars": {}})
-    assert [f["path"] for f in files] == ["group_vars/c/secrets.yml"]
+    assert [f["path"] for f in files] == ["group_vars/c/main.yml", "group_vars/c/secrets.yml"]
+    assert yaml.safe_load(files[0]["content"]) == {"cassandra_old_passwords": "{{ vault_cassandra_old_passwords }}"}
+    assert yaml.safe_load(files[1]["content"]) == {"vault_cassandra_old_passwords": ["a", "b"]}
 
 
 def test_password_file_path_is_not_a_secret():
@@ -708,14 +714,26 @@ def test_password_in_a_value_is_a_secret():
 def test_every_value_hidden_on_screen_goes_to_secrets_yml():
     # the import files a value in secrets.yml by the rule the output hides it by: none in clear in main.yml
     from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import hidden
+    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import VAULT_REF
     from ansible_collections.community.cassandra.tests.unit.plugins.plugin_utils.test_cassandra_output import SECRETS
     variables = dict(("v%d_%s" % (i, key), value) for i, (key, value) in enumerate(SECRETS))
     variables["cassandra_cluster_name"] = "Prod"
     files = cassandra_inventory_files({"group_vars": {"c": variables}, "host_vars": {}})
     by_path = {f["path"]: yaml.safe_load(f["content"]) for f in files}
-    assert sorted(by_path["group_vars/c/secrets.yml"]) == sorted(k for k in variables if k != "cassandra_cluster_name")
-    assert list(by_path["group_vars/c/main.yml"]) == ["cassandra_cluster_name"]
-    assert all(hidden(k, v) for k, v in by_path["group_vars/c/secrets.yml"].items())
+    main, secrets = by_path["group_vars/c/main.yml"], by_path["group_vars/c/secrets.yml"]
+    # (form B) main.yml keeps every variable, each secret in it by reference: what is left in clear hides nothing,
+    # and the references give the values back
+    assert sorted(main) == sorted(variables) and all(k.startswith("vault_") for k in secrets)
+
+    def refs(value, blank):
+        if isinstance(value, dict):
+            return dict((k, refs(v, blank)) for k, v in value.items())
+        if isinstance(value, list):
+            return [refs(v, blank) for v in value]
+        ref = VAULT_REF.match(value) if isinstance(value, str) else None
+        return ("" if blank else secrets[ref.group(1)]) if ref else value
+    assert not [k for k, v in main.items() if hidden(k, refs(v, True))]
+    assert dict((k, refs(v, False)) for k, v in main.items()) == variables
 
 
 def test_medusa_keys_are_secrets_and_empty_values_are_not():
@@ -725,9 +743,12 @@ def test_medusa_keys_are_secrets_and_empty_values_are_not():
         "cassandra_medusa_cql_password": "",
         "cassandra_medusa_bucket_name": "b"}}, "host_vars": {}})
     by_path = {f["path"]: yaml.safe_load(f["content"]) for f in files}
-    assert sorted(by_path["group_vars/c/secrets.yml"]) == ["cassandra_medusa_extra_settings",
-                                                           "cassandra_medusa_s3_access_key_id"]
-    assert sorted(by_path["group_vars/c/main.yml"]) == ["cassandra_medusa_bucket_name", "cassandra_medusa_cql_password"]
+    assert sorted(by_path["group_vars/c/secrets.yml"]) == ["vault_cassandra_medusa_extra_settings_storage_sse_c_key",
+                                                           "vault_cassandra_medusa_s3_access_key_id"]
+    assert sorted(by_path["group_vars/c/main.yml"]) == ["cassandra_medusa_bucket_name", "cassandra_medusa_cql_password",
+                                                        "cassandra_medusa_extra_settings",
+                                                        "cassandra_medusa_s3_access_key_id"]
+    assert by_path["group_vars/c/main.yml"]["cassandra_medusa_cql_password"] == ""
 
 
 def test_inventory_files_note_what_the_nodes_cannot_tell():
@@ -752,8 +773,8 @@ def test_inventory_files_grouped_by_subject():
     assert files[0]["content"] == """# Cluster & topology
 cassandra_cluster_name: Imp Test
 cassandra_seeds:
-- i1
-- i3
+  - i1
+  - i3
 
 # Versions & packages
 cassandra_version: 50x
@@ -822,9 +843,10 @@ def test_inventory_files_same_values_as_a_plain_dump(variables):
 def test_secrets_file_grouped_too():
     files = cassandra_inventory_files({"group_vars": {}, "host_vars": {"n1": {
         "cassandra_server_keystore_password": "k", "cassandra_jmx_password": "j", "cassandra_medusa_cql_password": "m"}}})
-    assert files[0]["path"] == "host_vars/n1/secrets.yml"
-    assert files[0]["content"] == ("# JMX\ncassandra_jmx_password: j\n\n# Other cassandra.yaml settings\n"
-                                   "cassandra_server_keystore_password: k\n\n# Medusa\ncassandra_medusa_cql_password: m\n")
+    assert files[1]["path"] == "host_vars/n1/secrets.yml"
+    assert files[1]["content"] == ("# JMX\nvault_cassandra_jmx_password: j\n\n# Other cassandra.yaml settings\n"
+                                   "vault_cassandra_server_keystore_password: k\n\n# Medusa\n"
+                                   "vault_cassandra_medusa_cql_password: m\n")
 
 
 def test_differences_by_rack_and_counts():

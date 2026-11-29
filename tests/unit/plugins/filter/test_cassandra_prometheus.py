@@ -277,8 +277,8 @@ def test_carried_open_telemetry_headers_go_to_secrets_yml(tmp_path):
     files = before_extra(seeded(stock("50x")), PASSING_BLOCK)
     config = "rules: []\nopenTelemetry:\n  endpoint: http://otel:4317\n  headers:\n    Authorization: Bearer t0ken\n"
     out = exporter_import(files, "", sha256="ab" * 32, config=config, carry=True)
-    public, secrets = _split_secrets(out["vars"])
-    assert "t0ken" in secrets["cassandra_prometheus_exporter_config"] and "t0ken" not in str(public)
+    public, secrets, dummy = _split_secrets(out["vars"])
+    assert "t0ken" in secrets["vault_cassandra_prometheus_exporter_config"] and "t0ken" not in str(public)
     plain = exporter_import(files, "", sha256="ab" * 32, config="rules: []\n", carry=True)
     assert "cassandra_prometheus_exporter_config" in _split_secrets(plain["vars"])[0]
 

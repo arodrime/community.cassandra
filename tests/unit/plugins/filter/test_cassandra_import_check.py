@@ -81,9 +81,21 @@ def import_node(files, series, facts=None, tamper=None, storage_dir="/var/lib/ca
     return cassandra_inventory_files(layout), layout
 
 
+def resolved_refs(value, variables):
+    """value with each reference to a secret ("{{ vault_... }}", the import's main.yml) as its value."""
+    if isinstance(value, dict):
+        return dict((k, resolved_refs(v, variables)) for k, v in value.items())
+    if isinstance(value, list):
+        return [resolved_refs(v, variables) for v in value]
+    ref = import_files.VAULT_REF.match(value) if isinstance(value, str) else None
+    return variables[ref.group(1)] if ref else value
+
+
 def host_vars(files, series, facts=None):
+    """The variables the node gets from the files the import writes (the references to secrets.yml followed)."""
     inventory, layout = import_node(files, series, facts)
-    return cassandra_inventory_host_vars(inventory, layout["hosts"], "n1")
+    got = cassandra_inventory_host_vars(inventory, layout["hosts"], "n1")
+    return dict((k, resolved_refs(v, got)) for k, v in got.items())
 
 
 def check(files, series, facts=None, tamper=None, env=None, storage_dir="/var/lib/cassandra", java=None, conf_dir="",
@@ -1187,8 +1199,10 @@ def test_audit_logger_parameters_with_a_secret_go_to_secrets():
     files = audit_node("50x", ["- class_name: FileAuditLogger", "  parameters:", "    - user: auditor",
                                "      password: n0t-a-real-one"])
     inventory, layout = import_node(files, "50x")
-    holding = [f for f in inventory if "cassandra_audit_logger_parameters" in f["content"]]
+    # (form B) the parameters in main.yml, the password in secrets.yml by reference
+    holding = [f for f in inventory if "n0t-a-real-one" in f["content"]]
     assert holding and all(f["secret"] for f in holding)
+    assert [f for f in inventory if not f["secret"] and "cassandra_audit_logger_parameters" in f["content"]]
     assert check(files, "50x")["differences"] == []
 
 
