@@ -637,6 +637,9 @@ def test_a_change_next_to_a_logback_secret_is_read(tmp_path, attribute, element)
     '  <!--\n  <appender name="M" class="x">\n    <password>\n      hunter2XX\n    </password>\n  </appender>\n'
     '  -->\n',  # (an appender commented out)
     '  <!-- <password>\n      hunter2XX\n    </password> -->\n',
+    # (round 6 B1) a <password> never closed, its value on the next line: up to the end of its appender, of the file
+    '  <appender name="M" class="x">\n    <password>\n      hunter2XX\n  </appender>\n',
+    '  <password>\n      hunter2XX\n',
 ])
 def test_a_logback_secret_never_in_clear_in_a_comment_or_a_broken_file(tmp_path, text):
     # (round 5 A2)

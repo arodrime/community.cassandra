@@ -454,17 +454,22 @@ def _logback_secret(text):
 def _logback_secret_lines(lines):
     """The indexes of logback.xml's lines that may hold a secret (_logback_secret), in a comment too: each such
     line, every line of such a tag (<property name="db.password" over two lines), every line of an element of such
-    a name (<password> and its text on lines of their own) -> set."""
+    a name (<password> and its text on lines of their own; never closed: its text, up to the next mark) -> set."""
     text = "\n".join(line.rstrip("\r") for line in lines)
     starts = [0]
     for line in lines:
         starts.append(starts[-1] + len(line.rstrip("\r")) + 1)
     found = set(i for i, line in enumerate(lines) if _logback_secret(line))
-    opened = []  # (name, its line)
+    opened, text_from = [], None  # (name, its line); the line of an element of such a name, its text after it
     for token in _LOGBACK_TOKEN.finditer(text):
         first, last = bisect.bisect_right(starts, token.start()) - 1, bisect.bisect_right(starts, token.end() - 1) - 1
         closed, name = token.group(1), token.group(2)
+        if text_from is not None:  # (its text up to this mark: never closed, it holds the secret all the same)
+            found.update(range(text_from, first + 1))
+            text_from = None
         if name:
+            if _secret_words(name) and not token.group(0).endswith("/>"):
+                text_from = last
             if _logback_secret(token.group(0)):
                 found.update(range(first, last + 1))
             if not token.group(0).endswith("/>"):
@@ -475,6 +480,8 @@ def _logback_secret_lines(lines):
             name, at = opened.pop()
             if _secret_words(name):
                 found.update(range(at, last + 1))
+    if text_from is not None:  # (its text up to the end of the file)
+        found.update(range(text_from, len(lines)))
     return found
 
 
