@@ -276,11 +276,12 @@ def cassandra_left_system_warning(hosts):
     return left_system_warning(hosts)
 
 
-def cassandra_check_what(present, kind="", targets=None, replacing="", run=None, absent=None):
+def cassandra_check_what(present, kind="", targets=None, replacing="", run=None, absent=None, left_out=None):
     """The nodes present and the operation's targets -> what preflight's check line says of the cluster
     (plugin_utils cassandra_output check_what): ["n1", "n2", "n3"] | cassandra_check_what(kind='add',
     targets=['n4']) -> "3 nodes; adding n4"."""
-    return out.check_what(present, kind=kind or "", targets=targets, replacing=replacing or "", run=run, absent=absent)
+    return out.check_what(present, kind=kind or "", targets=targets, replacing=replacing or "", run=run, absent=absent,
+                          left_out=left_out)
 
 
 def cassandra_todo(items, title="TODO"):

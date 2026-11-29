@@ -187,6 +187,8 @@ def test_the_check_line_counts_the_members(extra, absent, run, line):
     ({"present": ["n%d" % i for i in range(1, 10)], "kind": "add", "targets": ["n%d" % i for i in range(4, 10)]},
      "3 nodes; adding 6 nodes: n4..n9"),
     ({"present": ["n1", "n2"], "run": ["n2", "n1"]}, "2 nodes"),  # the run's order is no limit
+    # (hostile B2) a host --limit names that is marked absent: said left out
+    ({"present": ["n1", "n2"], "run": ["n1"], "left_out": ["n3"]}, "2 nodes; --limit: n1; left out, marked absent: n3"),
 ])
 def test_check_what(kwargs, text):
     assert out.check_what(**kwargs) == text

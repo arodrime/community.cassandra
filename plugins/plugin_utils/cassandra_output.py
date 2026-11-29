@@ -880,7 +880,7 @@ def phase(name, names=None, node="", what="", count=None):
                                count=plural(number, "node"))
 
 
-def check_what(present, kind="", targets=None, replacing="", run=None, absent=None):
+def check_what(present, kind="", targets=None, replacing="", run=None, absent=None, left_out=None):
     """What preflight's check line says of the cluster: its members and the
     change the run makes, "3 nodes; adding node4, node5". present: the
     cluster's hosts not marked absent (lookup cassandra_nodes, the whole
@@ -889,7 +889,8 @@ def check_what(present, kind="", targets=None, replacing="", run=None, absent=No
     topology: plan); targets: the hosts cassandra_target_nodes names (dead: the
     dead node as given); replacing: cassandra_replace_address (replace_node);
     run: the run's hosts, said when --limit leaves some out; absent: the hosts
-    marked absent (topology). A host being added or reset is not a member yet,
+    marked absent (topology); left_out: the hosts --limit names that are
+    marked absent, said left out. A host being added or reset is not a member yet,
     one being removed (absent or not) still is; a dead node, out of the
     inventory (or marked absent), is not counted. topology's plan comes from the
     ring, read later: the inventory then."""
@@ -922,6 +923,8 @@ def check_what(present, kind="", targets=None, replacing="", run=None, absent=No
             text += "; removing the dead node %s" % targets[0]
     if run is not None and set(run) != set(whole):
         text += "; --limit: " + nodes(run, keep_order=True)
+    if left_out:
+        text += "; left out, marked absent: " + nodes(left_out, keep_order=True)
     return text
 
 
