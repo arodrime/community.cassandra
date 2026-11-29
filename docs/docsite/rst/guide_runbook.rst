@@ -1,0 +1,269 @@
+.. _ansible_collections.community.cassandra.docsite.guide_runbook:
+
+Taking over a cluster: the runbook
+==================================
+
+Seven steps take a running cluster into an inventory, give its nodes one value of each setting that differs, and
+end with the nodes and the inventory in sync. Each step is one command. The screens below are real ones, from a
+3-node test cluster (``demo_cluster``: ``dr-n1``, ``dr-n2``, ``dr-n3``), cut where it says ``(...)``.
+
+Before you start, in the directory you run the playbooks from:
+
+- an ``ansible.cfg`` with ``inventory = ./inventories`` (else add ``-i inventories`` to each command);
+- a ``given.yml`` with one node of the cluster at least (the others are found in its ring) and how to reach it;
+- ``git``: the inventory is kept in a git repository, so that each change is reviewed with ``git diff``.
+
+Each screen starts with a verdict line. A stop says why, then ``WAY OUT`` and the command to run: nothing else is
+needed to go on. Nothing on the nodes changes before step 6.
+
+.. contents::
+   :local:
+   :depth: 1
+
+
+1. See what the import would write
+----------------------------------
+
+::
+
+   $ ansible-playbook -i given.yml community.cassandra.import_cluster --check
+
+It reads every node (its packages, the running Cassandra, its config files) and writes nothing::
+
+   IMPORT demo_cluster  2026-11-30 00:43 CET  3 nodes
+     5 entries to review
+     3 things worth a look
+     2 settings that differ between nodes
+     --check: inventory not written
+
+     in sync with Ansible: yes
+     (...)
+     self-check passed
+       every node read: its settings are in the inventory
+
+**Read:** ``in sync with Ansible: yes`` and ``self-check passed``: the inventory it would write describes the nodes as
+they are. WORTH A LOOK is advice on the cluster itself (it changes nothing). DIFFERENT ON SOME NODES lists the
+settings the nodes do not share: step 4 deals with them.
+
+**If it stops:** the screen says on which node and why; run its ``WAY OUT`` (a node to reach, a login to give), then
+this step again.
+
+
+2. Import
+---------
+
+::
+
+   $ ansible-playbook -i given.yml community.cassandra.import_cluster
+   $ git init && git add -A && git commit -m "import of demo_cluster"
+
+The same screen, the inventory written: ``inventories/demo_cluster.yml`` (the hosts), ``group_vars/demo_cluster/``
+(what most nodes have) and ``host_vars/<node>/`` (what one node has of its own). Commit it: every later step is
+reviewed against this commit.
+
+**Read:** WHAT TO DO NEXT, at the end. Its ``apply_config --check --diff`` is step 6.
+
+
+3. Look at the differences: drift
+---------------------------------
+
+::
+
+   $ ansible-playbook community.cassandra.drift
+
+drift changes nothing. It compares the nodes with the inventory, then the nodes with each other::
+
+   DRIFT  demo_cluster  3 nodes  not in sync
+
+   NOT IN SYNC  3 nodes differ from the inventory
+     dr-n1..dr-n3  cassandra.yaml, cassandra-env.sh, jvm-server.options,
+                   jvm11-server.options, jvm17-server.options,
+                   cassandra-rackdc.properties, logback.xml; no restart
+     (...)
+
+   BETWEEN NODES  demo_cluster  2 settings differ in the inventory
+
+     variable / line in the file     group 1        group 2
+
+     cassandra_log_jmx_configurator  true           false (default)
+       <jmxConfigurator />
+
+     cassandra_log_pattern           log_pattern_1  log_pattern_2 (default)
+       <pattern>{{ cassandra_log_pattern }}</pattern>
+
+     group 1 (2)   dc1/rack1   dr-n1  dr-n3
+     group 2 (1)   dc1/rack1   dr-n2
+
+     log_pattern_1
+         %-5level [%thread] %date{ISO8601} %F:%L - %msg%n
+
+     log_pattern_2
+         %-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC} %F:%L -
+         %msg%n
+
+     where it is set:
+       grep -Rnw cassandra_log_jmx_configurator inventories
+       grep -Rnw cassandra_log_pattern inventories
+     (...)
+
+   OFF STOCK  demo_cluster
+     19 inventory settings not at the default (in the report)
+
+   NEXT
+     align 2 settings on the value most nodes have (inventory only):
+       ansible-playbook community.cassandra.drift_fix --check
+     settings to review (what could weaken the cluster):
+       ansible-playbook community.cassandra.health_check
+
+**Read:**
+
+- NOT IN SYNC right after an import is expected: the first ``apply_config`` adds the role's header line to each file
+  (a comment, no setting changes, ``no restart``). Step 6 does it.
+- BETWEEN NODES: one row per setting, one column per group of nodes; the groups are listed under the table, by DC
+  and rack. A long value is shown by a name (``log_pattern_1``) and in full below. ``(default)``: the collection's
+  default.
+- NEXT names ``drift_fix`` when it can align a setting.
+
+**Not every difference is a mistake.** A heap sized for a bigger machine, a node being upgraded: leave them as they
+are. drift_fix leaves those to you anyway (step 4).
+
+
+4. Align the inventory: drift_fix
+---------------------------------
+
+::
+
+   $ ansible-playbook community.cassandra.drift_fix --check
+   $ ansible-playbook community.cassandra.drift_fix
+
+drift_fix edits the inventory's files, never a node. Run it with ``--check`` first: it shows what it would write::
+
+   DRIFT FIX  demo_cluster  --check: nothing written
+
+   WOULD ALIGN  2 settings on the value most nodes have
+
+     variable / line in the file   now                      inventory      nodes
+
+     cassandra_log_jmx_configurator
+                                   false (default)          true           group 1
+       <jmxConfigurator />
+
+     cassandra_log_pattern         log_pattern_2 (default)  log_pattern_1  group 1
+       <pattern>{{ cassandra_log_pattern }}</pattern>
+
+     group 1 (1)   dc1/rack1   dr-n2
+     (...)
+
+   WOULD WRITE  3 files of the inventory, never a node
+
+     group_vars/demo_cluster/main.yml   2 variables set
+     host_vars/dr-n1/main.yml   2 variables taken out
+     host_vars/dr-n3/main.yml   2 variables taken out
+
+     the edits line by line: --diff, and the report
+
+   NEXT
+     write it (the same command without --check):
+       ansible-playbook community.cassandra.drift_fix
+     then, what apply_config would change on the nodes:
+       ansible-playbook community.cassandra.apply_config --check --diff
+
+**Read:** ``now`` is what these nodes have in the inventory today, ``inventory`` what they will have once it is
+written, ``nodes`` the nodes that change (here ``dr-n2``). Then run it without ``--check``: the screen says
+``ALIGNED`` and ``WRITTEN``.
+
+Before it writes anything, Ansible itself checks the edits: drift_fix reads the inventory again from a copy with the
+edits made, and writes nothing unless the only values that change are these settings, on this cluster's hosts.
+
+**LEFT AS THEY ARE** lists what drift_fix does not align, each with its reason and its ``grep``: a tie, a secret, a
+template (``{{ }}``), a vaulted file, a value set where drift_fix edits nothing (a hosts file, a group other clusters
+read), a version, a data move, a cluster-wide switch, the sizes of a machine. Edit those by hand if they should be
+aligned, or leave them.
+
+**If it stops** (``REFUSED  drift_fix ... nothing was written``): the lines under ``what stops it`` say which file or
+value; its ``WAY OUT`` gives the ``grep`` of each setting, to edit by hand. A file changed while it ran: run it again.
+
+
+5. Review the edits
+-------------------
+
+::
+
+   $ git diff
+   $ git commit -am "drift_fix: one value per setting"
+
+Here the value most nodes had moves up to the cluster's ``group_vars``, and leaves the ``host_vars``::
+
+   --- a/inventories/group_vars/demo_cluster/main.yml
+   +++ b/inventories/group_vars/demo_cluster/main.yml
+   @@ -47,3 +47,5 @@ cassandra_service_start: package_script
+    # Other
+    cassandra_dsbulk_version: 1.11.2
+    cassandra_firewall_enabled: false
+   +cassandra_log_jmx_configurator: true
+   +cassandra_log_pattern: '%-5level [%thread] %date{ISO8601} %F:%L - %msg%n'
+   --- a/inventories/host_vars/dr-n1/main.yml
+   +++ b/inventories/host_vars/dr-n1/main.yml
+   @@ -1,4 +1,2 @@
+    # Written by community.cassandra.import_cluster for demo_cluster: (...)
+    # Logging (logback.xml)
+   -cassandra_log_jmx_configurator: true
+   -cassandra_log_pattern: '%-5level [%thread] %date{ISO8601} %F:%L - %msg%n'
+   (the same for dr-n3)
+
+Not happy with an edit: ``git checkout -- inventories`` and edit by hand.
+
+
+6. Apply to the nodes
+---------------------
+
+::
+
+   $ ansible-playbook community.cassandra.apply_config --check
+   $ ansible-playbook community.cassandra.apply_config
+
+``--check`` changes nothing and says what the real run would do, node by node, restart or not::
+
+   CHECK  apply_config  demo_cluster  3 would apply  3m25s
+     nothing was changed (--check)
+
+   WOULD CHANGE  demo_cluster  7 items  3 nodes
+     (...)
+     logback.xml
+       header "# Managed by Ansible"   absent         added          group 1
+
+       cassandra_log_jmx_configurator  false          true           group 2
+         + <jmxConfigurator />
+
+       cassandra_log_pattern           log_pattern_1  log_pattern_2  group 2
+         - <pattern>log_pattern_1</pattern>
+         + <pattern>log_pattern_2</pattern>
+     (...)
+
+   WHAT HAPPENS
+     at once: all 3 nodes
+     dr-n1, dr-n3  would apply, no restart (the role's header line added: a
+                   comment, no setting changes)
+     dr-n2         would apply, no restart (logback.xml read again by logback
+                   (scan); the role's header line added: a comment, no setting
+                   changes)
+
+**Read:** WHAT HAPPENS: which nodes change, at once or one at a time, and whether a node restarts. ``--diff`` adds
+each file's lines; the full diff is always in the report. Then the real run asks before it changes anything (the
+cluster is named in the question): answer ``yes``.
+
+**If it stops:** its ``WAY OUT`` says what to do; nothing was changed on the node it names.
+
+
+7. Check: in sync
+-----------------
+
+::
+
+   $ ansible-playbook community.cassandra.drift
+   $ ansible-playbook community.cassandra.import_cluster --check
+
+drift now says ``in sync`` and BETWEEN NODES has no setting left (or only those you chose to keep), and a new import
+would change nothing in the inventory.
+
+Keep doing it: drift after any hand change on a node, and before any change of the inventory.

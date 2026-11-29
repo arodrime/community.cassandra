@@ -209,7 +209,7 @@ def _checking():
 
 
 def test_the_checking_playbooks():
-    assert _checking() == ["drift.yml", "health_check.yml", "preflight.yml", "start_rack.yml", "status.yml"]
+    assert _checking() == ["drift.yml", "drift_fix.yml", "health_check.yml", "preflight.yml", "start_rack.yml", "status.yml"]
 
 
 @pytest.mark.parametrize("playbook", _checking())

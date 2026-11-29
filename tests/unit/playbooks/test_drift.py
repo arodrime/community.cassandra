@@ -97,10 +97,12 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
     for line in ["DRIFT  prod  3 nodes  not checked",
                  "NOT CHECKED  the nodes", "  -e drift_nodes=false: the inventory alone, no node contacted",
                  "BETWEEN NODES  prod  2 settings differ in the inventory",
-                 "OFF STOCK  prod  7 inventory settings not at the default",
-                 "  the list: -e drift_details=true, or the report",
+                 "OFF STOCK  prod  7 inventory settings not at the default (in the report)",
+                 "NEXT", "  settings to review (what could weaken the cluster):",
                  "  kept by hand (cassandra_config_keep_files): logback.xml on db1 (1 node)"]:
         assert line in shown, (line, output)
+    # (the heap, sized for the machine, and the data dir, a data move: by hand, no drift_fix named)
+    assert "drift_fix" not in output, output
     # (the change format: the settings split the nodes their own ways: a row per value, its group of nodes)
     at = next(i for i, line in enumerate(shown) if line.split() == "variable / line in the file inventory nodes".split())
     assert [line.split() for line in shown[at + 2:at + 5]] == [["cassandra_heap_size", "8G", "group", "1"],

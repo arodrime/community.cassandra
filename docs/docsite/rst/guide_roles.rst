@@ -1243,8 +1243,8 @@ compared``), then within 79 columns: IN SYNC (or NOT IN SYNC, NOT CHECKED with `
 nodes differ from the inventory, each node with what differs), BETWEEN NODES (in the change format of every screen:
 the variable and the line of the file it writes, a column per group of nodes when the nodes split into a few groups,
 else a row per value; each group of nodes once, by DC/rack; ten settings at most), the ``grep -Rnw`` that finds where
-the inventory's files set each one and the ``apply_config --check --diff`` to run after an edit, and OFF STOCK in a
-line (how many settings). Every line is in ``reports/<cluster group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (next to the
+the inventory's files set each one and the ``apply_config --check --diff`` to run after an edit, OFF STOCK in a line
+(how many settings), and NEXT (``drift_fix --check`` when it can align a setting, ``health_check``). Every line is in ``reports/<cluster group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (next to the
 inventory's dir, as ``apply_config``'s reports; ``cassandra_run_report_dir`` gives another dir); ``-e
 drift_details=true`` shows BETWEEN NODES and OFF STOCK whole on the screen too. They come in these sections:
 
@@ -1257,8 +1257,8 @@ drift_details=true`` shows BETWEEN NODES and OFF STOCK whole on the screen too. 
 - **BETWEEN NODES**: the settings not the same on every node, as ``import_cluster``'s convergence says them (a node
   without the variable has its own default, rendered for that node: a setting is said only when the nodes get
   different values; "(default)" marks a value every node of it has as its own default; a version's newest first,
-  ``cassandra_package_version``'s default being the release each node runs): each value with its nodes, then (report
-  and ``drift_details``) what giving every node one value costs and its check.
+  ``cassandra_package_version``'s default being the release each node runs): each value with its nodes. Whether
+  ``apply_config`` would restart a node for it is its ``--check``'s to say, not drift's.
 - **FIXES** (the report): a guide to the hand edits that give every node one value of each setting that differs: its
   values as Ansible gives them to the nodes, each with its nodes (the newest first for a version, which a node never
   goes down), a word of care (a data move, a cluster-wide switch, a version, a keystore, a value sized for the
@@ -1280,6 +1280,29 @@ out; when every node compared is in sync, the verdict is ``not all compared`` (`
 Secrets are never shown (``****``). drift reads the values Ansible gives each node, not the inventory's files: the
 ``grep`` reads the ``-i`` sources and the ``group_vars`` and ``host_vars`` next to a source file (not seen: ``-e``,
 vars plugins, inventory plugins or scripts, vaulted files; a host list given to ``-i`` has no file).
+
+**drift_fix** gives every node the value most nodes have of each setting of BETWEEN NODES, in the inventory's files
+only (never a node). Run it with ``--check`` first, then without, then review and apply::
+
+   $ ansible-playbook -i inventory community.cassandra.drift_fix --check   # what it would write
+   $ ansible-playbook -i inventory community.cassandra.drift_fix           # writes the inventory
+   $ git diff
+   $ ansible-playbook -i inventory community.cassandra.apply_config --check --diff
+
+Its edits are simple: the value in the cluster's ``group_vars`` (none when most nodes are on the default), the
+variable taken out of the cluster's ``host_vars`` and of the groups of its nodes only, each file's other lines and
+comments kept. It does not model where Ansible reads a value: Ansible itself is the judge. drift_fix reads the
+inventory again from a temporary copy with the edits made (Ansible's own parsers, vars plugins and the run's vault
+secrets) and compares every value of every host with the inventory as it is; nothing is written unless the only
+values that change are the aligned settings, on the cluster's hosts. A setting Ansible would still give a node
+another value (set in a hosts file, in a group other clusters read...) is left to a hand edit, and so are a tie, a
+secret, a template (``{{ }}``), a vaulted file, a key of a dict, a version, a data move, a cluster-wide switch, a
+keystore, the JMX users and the sizes of a machine: each with the ``grep`` that finds it. The screen shows the
+settings aligned in the change format, the files written (``--diff``: their lines; the report always has them), the
+settings left, and NEXT. The inventory must be one dir (a hosts file and its ``group_vars``/``host_vars``, or a dir
+of them); a file edited between the read and the write is not written over. The runbook,
+:ref:`ansible_collections.community.cassandra.docsite.guide_runbook`,
+gives the whole workflow, with its screens.
 
 
 Restricted networks (air-gapped)

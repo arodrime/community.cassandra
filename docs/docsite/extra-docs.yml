@@ -3,6 +3,7 @@ sections:
   - title: Guides
     toctree:
       - guide_roles
+      - guide_runbook
       - guide_output
       - guide_filters
       - guide_integrations

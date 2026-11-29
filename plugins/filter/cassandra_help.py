@@ -75,13 +75,17 @@ OPERATIONS = [
      "summary": "Checks the nodes against the inventory before a change: settings that must match, racks for the"
                 " token allocator, versions, seeds."},
     {"name": "drift", "theme": "read-only", "guide": "Drift from stock",
-     "summary": "How far the cluster is from stock: each setting the inventory gives a node another value than the"
-                " collection's default (its cost, whether apply_config restarts for it, the grep that finds it), the"
-                " settings not the same on every node, and whether the nodes still match the inventory (apply_config's"
-                " compare, nothing changed).",
+     "summary": "How far the cluster is from stock: whether the nodes still match the inventory (apply_config's"
+                " compare, nothing changed), the settings not the same on every node (the grep that finds where"
+                " each is set), how many settings are off the collection's default.",
      "options": [("-e drift_nodes=false", "inventory only, no node contacted", "true"),
                  ("-e drift_details=true", "every setting on the screen too", "false")],
      "example": ("the inventory alone", ["-e drift_nodes=false"])},
+    {"name": "drift_fix", "theme": "takeover", "confirm": False, "guide": "Drift from stock",
+     "summary": "Gives every node the value most nodes have of each setting drift shows in BETWEEN NODES, in the"
+                " inventory's files only (never a node), once Ansible itself has checked the edits on a copy;"
+                " --check first, then git diff and apply_config --check --diff.",
+     "example": ("what it would write", ["--check"])},
     {"name": "add_node", "theme": "nodes", "cql": "plan", "guide": "Adding a node",
      "summary": "Adds new hosts to the running cluster: all prepared at once, then each started and bootstrapped in"
                 " turn. Put them in their rack's group first; one in cassandra_seeds joins as a regular node, then"

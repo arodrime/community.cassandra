@@ -14,6 +14,7 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_drift impo
     BETWEEN_SHOWN, ELLIPSIS, SCREEN_WIDTH, _grep_paths, cassandra_drift_screen,
     cassandra_drift_sections, cassandra_drift_sync, cassandra_drift_values, cassandra_drift_verdict)
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_drift_fix import left_why
 from ansible_collections.community.cassandra.tests.unit.helpers import change_table, golden_lines
 
 SECRET = "zorglub-s3cr3t"
@@ -41,11 +42,6 @@ def row(lines, setting):
 def cells(lines, setting):
     """The cells of a setting's row in BETWEEN NODES' table (its name, then its values)."""
     return re.split(r"\s{2,}", next(line for line in lines if line.startswith("  %s " % setting)).strip())
-
-
-def cost(lines, setting):
-    """The lines of what changing a setting costs, under BETWEEN NODES' table in the report."""
-    return row(lines[max(i for i, line in enumerate(lines) if line.startswith("  %s " % setting)):], setting)
 
 
 def every(**values):
@@ -81,18 +77,16 @@ def test_the_grep_quotes_its_dir_and_follows_links():
     assert "    grep -Rnw cassandra_concurrent_reads 'my inv/prod.yml'" in result["screen"]["between"]
 
 
-def test_every_cost_line_ends_with_its_check():
-    # e2e: BETWEEN NODES said "restart unknown (apply_config does not write it); check: none" for a unit limit;
-    # some lines had no check
+def test_between_nodes_never_says_what_apply_config_would_do():
+    # (drift pass, owner 2026-11-26: no cost of a change on drift's screens; restart or not is apply_config --check's,
+    # the screen points to it)
     values = {"db1": {"cassandra_service_limit_nofile": 500000, "cassandra_linux_timesync": "chrony"},
               "db2": {"cassandra_service_limit_nofile": 524288, "cassandra_linux_timesync": "chrony"},
               "db3": {"cassandra_service_limit_nofile": 524288, "cassandra_linux_timesync": "chrony"}}
     result = sections(values)
-    between = cost(result["between"], "cassandra_service_limit_nofile")
-    assert "   1 node changes, apply_config: " in between[-1] and "; check: ansible-playbook" in between[-1]
-    assert "restart unknown" not in text(result)
-    costs = [line for line in result["between"] if " change, " in line or " changes, " in line]
-    assert costs and all("; check: " in line for line in costs), costs
+    assert not re.search(r"restart|node changes|nodes change|check: ", "\n".join(result["between"]))
+    assert result["between"][-1] == "    ansible-playbook -i inventories/prod.yml community.cassandra.apply_config" \
+                                    " --check --diff"
 
 
 def test_a_value_equal_to_its_default_is_at_stock_whatever_its_type():
@@ -136,7 +130,6 @@ def test_no_file_is_ever_named():
                              ("cassandra_concurrent_reads", "128", "32", "db3")]
     assert cells(result["between"], "cassandra_concurrent_reads") == ["cassandra_concurrent_reads", "64", "128"]
     assert "  group 1 (2)   dc1/rack1   db1  db2" in result["between"]
-    assert "--limit db3 --check --diff" in cost(result["between"], "cassandra_concurrent_reads")[0]
     every_line = "\n".join(result["stock"] + result["between"] + result["fixes"])
     assert not re.search(r"group_vars|host_vars|set in |remove \S+ from |read by other clusters", every_line)
 
@@ -151,10 +144,6 @@ def test_between_nodes_says_values_and_nodes_never_an_edit():
     at = between.index("  cassandra_concurrent_reads          64              group 1")
     assert between[at + 1:at + 3] == ["                                      32 (default)    group 2",
                                       "    concurrent_reads: {{ cassandra_concurrent_reads }}"]
-    assert cost(between, "cassandra_concurrent_reads")[0].endswith("   1 node changes, then restart; check: "
-                                                                   "ansible-playbook -i inventories/prod.yml"
-                                                                   " community.cassandra.apply_config --limit db3"
-                                                                   " --check --diff")
     assert cells(between, "cassandra_server_keystore_password") == [
         "cassandra_server_keystore_password", "**** (value 2)", "group 3"]
     assert "  group 3 (2)   dc1/rack1   db2  db3" in between
@@ -168,8 +157,9 @@ def test_a_node_on_the_default_differs_from_the_others():
     assert cells(result["between"], "cassandra_data_dir") == ["cassandra_data_dir", "data_dir_1 (default)", "/data/x"]
     at = result["between"].index("  data_dir_1")
     assert result["between"][at + 1] == "      /var/lib/cassandra/data"
-    # where the data is: moved by hand, not a config change
-    assert "a data move" in " ".join(cost(result["between"], "cassandra_data_dir"))
+    # where the data is: moved by hand, not a config change: drift_fix leaves it, drift's NEXT names no drift_fix
+    assert left_why(result["differ"][0]) == "a data move, by hand first"
+    assert not any("drift_fix" in line for line in result["screen"]["next"])
 
 
 def test_dict_settings_by_key():
@@ -228,7 +218,8 @@ def test_screen_width_and_default_inventory():
     values["db3"]["cassandra_concurrent_reads"] = 128
     result = sections(values, width=80, inventory=["/x/inv"], default_inventory="/x/inv")
     assert all(len(line) <= 80 or COMMAND_LINE.search(line) for line in result["stock"])
-    assert "ansible-playbook \\" in text(result) and "-i" not in text(result).split()  # (no -i: ansible.cfg's)
+    assert "ansible-playbook community.cassandra.apply_config --check --diff" in text(result)
+    assert "-i" not in text(result).split()  # (no -i: ansible.cfg's)
 
 
 # --- the values ---------------------------------------------------------------------------------------------------
@@ -604,10 +595,8 @@ def test_a_version_split_with_the_default_compares_its_real_value(monkeypatch):
         if older:  # (the default, newer, first; the node on the older one changes, up)
             assert lines[at + 1].startswith("    newest: ") and lines[at + 1].endswith("(default) on db02, db03")
             assert lines[at + 2] == "    %s on db01" % older
-            assert " 1 node changes" in " ".join(cost(result["between"], key))  # (db01, up)
         else:
             assert lines[at + 1:at + 3] == ["    newest: 0.99.0 on db01", "    0.30.1 (default) on db02, db03"]
-            assert " 2 nodes change" in " ".join(cost(result["between"], key))  # (db02, db03, up)
         assert lines[at + 3] == "    take care: a node never goes down a version"
 
 
@@ -667,10 +656,8 @@ def test_the_default_release_is_each_node_s_running_one(monkeypatch):
     at = lines.index("  cassandra_package_version")
     # (audit rc3 r4 B1: which one is the newest is not known while a node keeps its running release: never said)
     assert lines[at + 1:at + 4] == ["    4.1.10 on b", "    4.1.5-1 on a", "    (each node's running release) on c"]
-    assert " 1 node changes" in " ".join(cost(result["between"], "cassandra_package_version"))  # (a, up; c not)
-    # one release pinned, the others on their running one: no node changes, no check claimed
+    # one release pinned, the others on their running one
     result = effective({"a": {"cassandra_package_version": ""}, "b": {"cassandra_package_version": "5.0.9"}, "c": {}})
-    assert cost(result["between"], "cassandra_package_version")[0].endswith("   no node changes")
     lines = result["fixes"]
     at = lines.index("  cassandra_package_version")
     assert lines[at + 1:at + 3] == ["    5.0.9 on b", "    (each node's running release) on a, c"]
@@ -739,6 +726,55 @@ def test_headings_and_check_commands_in_79_columns_for_a_long_cluster_name():
         assert lines[0] == {"stock": "OFF STOCK", "between": "BETWEEN NODES"}[part] + \
             "  a_cluster_with_a_long_long_long_long_name", lines[:3]
         assert lines[1].startswith("  ") and lines[1].strip(), lines[:3]
-        assert all(len(line) <= SCREEN_WIDTH for line in lines), [line for line in lines if len(line) > 79]
-    commands = [i for i, line in enumerate(result["between"]) if "ansible-playbook" in line]
-    assert commands and result["between"][commands[0]].endswith(" \\"), result["between"]
+        assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), lines
+    assert result["between"][-1].endswith("community.cassandra.apply_config --check --diff")  # (whole: a command)
+
+
+# --- drift_fix's screen ----------------------------------------------------------------------------------------------
+
+def fix_screen(result, **kw):
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import cassandra_drift_fix_screen
+    values = {"db1": {"cassandra_log_pattern": "%-5level [%thread] %date{ISO8601} %F:%L - %msg%n zorglub"},
+              "db2": {"cassandra_log_pattern": "%-5level [%thread] %date{ISO8601} %F:%L - %msg%n zorglub"},
+              "db3": {}}
+    items = sections(values)["differ"]
+    return items, cassandra_drift_fix_screen(result, items, NODES, "prod", **dict(CMD, **kw))
+
+
+def test_drift_fix_names_a_long_value_as_drift_does(monkeypatch):
+    monkeypatch.setattr(cassandra_build, "label", lambda: "community.cassandra 3.0.0-rc4")
+    result = {"files": [{"path": "host_vars/db1.yml", "before": "cassandra_log_pattern: x\nzorglub: 1\n",
+                         "after": "zorglub: 1\n", "new": False}],
+              "aligned": [{"name": "cassandra_log_pattern", "key": "cassandra_log_pattern", "hosts": ["db3"]}],
+              "left": [], "refused": []}
+    dummy, lines = fix_screen(result, check=True)
+    assert lines[0] == "DRIFT FIX  prod  --check: nothing written"
+    # (drift's table names the value most nodes have log_pattern_1: the same name here, the default _2)
+    row = next(line for line in lines if line.startswith("  cassandra_log_pattern"))
+    assert row.split()[1:] == ["log_pattern_2", "(default)", "log_pattern_1", "group", "1"], row
+    assert "  host_vars/db1.yml   1 variable taken out" in lines
+    assert lines[-2:] == ["  then, what apply_config would change on the nodes:",
+                          "    ansible-playbook -i inventories/prod.yml community.cassandra.apply_config --check --diff"]
+    assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line))
+    # --diff: the file's lines, never cut, its secrets masked
+    result["files"][0].update(before="cassandra_log_pattern: x\ncassandra_jmx_password: zorglub-s3cret\n",
+                              after="cassandra_jmx_password: zorglub-s3cret\n")
+    dummy, lines = fix_screen(result, diff=True)
+    assert "  -cassandra_log_pattern: x" in lines and "zorglub-s3cret" not in "\n".join(lines)
+
+
+def test_drift_fix_refused_says_why_and_its_way_out():
+    dummy, lines = fix_screen({"refused": ["host_vars/db3.yml: not writable by this user"], "files": [],
+                               "aligned": [], "left": []})
+    assert lines == ["REFUSED  drift_fix  prod  nothing was written", "  what stops it:",
+                     "    host_vars/db3.yml: not writable by this user",
+                     "  WAY OUT  edit the inventory by hand where these find each setting, then run drift:",
+                     "    " + GREP % "cassandra_log_pattern"]
+
+
+def test_drift_fix_nothing_to_do_lists_what_it_leaves():
+    dummy, lines = fix_screen({"files": [], "aligned": [], "refused": [],
+                               "left": [("cassandra_log_pattern", "a tie: as many nodes on each value")]})
+    assert lines == ["NOTHING TO DO  drift_fix  prod  no setting drift_fix aligns", "",
+                     "LEFT AS THEY ARE  1 setting, to edit by hand if at all", " ", "  cassandra_log_pattern",
+                     "    a tie: as many nodes on each value", "    " + GREP % "cassandra_log_pattern"]

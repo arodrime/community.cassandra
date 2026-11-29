@@ -1,0 +1,156 @@
+# Copyright: Contributors to the community.cassandra collection
+# GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
+from __future__ import absolute_import, division, print_function
+__metaclass__ = type
+
+DOCUMENTATION = r"""
+name: cassandra_drift_fix
+author: Contributors to the community.cassandra collection
+short_description: Works out drift_fix's edits of the inventory, checked by Ansible itself
+version_added: "3.0.0"
+description:
+  - The drift_fix playbook's own lookup, not meant for other use. Writes nothing in the inventory.
+  - For each setting of drift's BETWEEN NODES that drift_fix aligns, the edits of the inventory's vars files that
+    give every host of the cluster the value most nodes have.
+  - The inventory is then read again by Ansible from a temporary copy with the edits made (its own parsers, vars
+    plugins and the run's vault secrets), and every value of every host compared with the inventory as it is. The
+    edits are refused unless the only values that change are the aligned settings, on the cluster's hosts.
+options:
+  _terms:
+    description: drift's BETWEEN NODES items (the drift_fix playbook gives them).
+    required: true
+  cluster:
+    description: The cluster's group.
+    type: str
+    required: true
+"""
+
+RETURN = r"""
+_raw:
+  description:
+    - "A dict: dir: the inventory dir; files: [{path (from dir), before, after, checksum, new, first}] to write
+      (first: the files that get a value); aligned: [{name, key, hosts}]; left: [[name, why]]; refused: [lines]
+      (nothing to write then)."
+  type: list
+  elements: dict
+"""
+
+import os
+import shutil
+import tempfile
+
+from ansible.errors import AnsibleError
+from ansible.inventory.manager import InventoryManager
+from ansible.plugins.lookup import LookupBase
+from ansible.vars.manager import VariableManager
+
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_drift_fix as fix
+
+
+def inventory_dir(sources):
+    """The run's inventory sources (absolute) -> (the one dir they are in, "") or ("", why not)."""
+    dirs = set()
+    for source in sources or []:
+        if not os.path.exists(source):
+            return "", "%s: no file (a host list?)" % source
+        dirs.add(source if os.path.isdir(source) else os.path.dirname(source))
+    if len(dirs) != 1:
+        return "", "%s inventory dirs: drift_fix edits one" % (len(dirs) or "no")
+    return dirs.pop(), ""
+
+
+def raw_vars(sources, loader):
+    """{host: its variables as Ansible reads them from the inventory (its files, group_vars, host_vars, vars
+    plugins), raw (no template rendered)} of every host."""
+    inventory = InventoryManager(loader=loader, sources=sources)
+    manager = VariableManager(loader=loader, inventory=inventory)
+    found = {}
+    for host in inventory.get_hosts():
+        found[host.name] = manager.get_vars(host=host, include_hostvars=False)
+    return found, inventory
+
+
+class LookupModule(LookupBase):
+    def _files(self, root, sub, name):
+        """The vars files Ansible reads for a group or host name in root/sub -> [(path from root, {its top-level
+        variables}, vaulted)]; a vaulted one read with the run's vault secrets."""
+        found = []
+        for path in self._loader.find_vars_files(os.path.join(root, sub), name):
+            with open(path, "rb") as f:
+                text = f.read().decode("utf-8", "replace")
+            vaulted = text.lstrip().startswith(fix.VAULT)
+            data = self._loader.load_from_file(path) if vaulted else fix.top_keys(text)
+            found.append((os.path.relpath(path, root), data if isinstance(data, dict) else {}, vaulted))
+        return found
+
+    def run(self, terms, variables=None, **kwargs):
+        cluster = str(kwargs.get("cluster") or "")
+        # (query() gives a list term as its items; a list in a list from Python)
+        items = list(terms[0]) if len(terms) == 1 and isinstance(terms[0], list) else list(terms)
+        result = {"files": [], "aligned": [], "left": [], "refused": [], "dir": ""}
+        left = [(i["name"], fix.left_why(i)) for i in items if fix.left_why(i)]
+        aligned = [i for i in items if not fix.left_why(i)]
+        sources = list((variables or {}).get("ansible_inventory_sources") or [])
+        root, why = inventory_dir(sources)
+        result["dir"] = root
+        if why and aligned:
+            return [dict(result, left=left, refused=["the inventory: " + why])]
+        if not aligned:
+            return [dict(result, left=left)]
+        before, inventory = raw_vars(sources, self._loader)
+        hosts = sorted(h.name for h in inventory.groups[cluster].get_hosts()) if cluster in inventory.groups else []
+        below = [g for g in inventory.groups.values() if g.name not in ("all", "ungrouped", cluster)
+                 and g.get_hosts() and set(h.name for h in g.get_hosts()) <= set(hosts)]
+        files = {"cluster": self._files(root, "group_vars", cluster),
+                 "below": [f for g in sorted(below, key=lambda g: g.name) for f in self._files(root, "group_vars", g.name)],
+                 "host": [f for h in hosts for f in self._files(root, "host_vars", h)]}
+        # (a setting Ansible would not give every host its one value, set where drift_fix edits nothing: left to a
+        # hand edit, the others worked out again; any other value that would change: nothing written)
+        while True:
+            planned = fix.plan(aligned, before, files, cluster)
+            written, refused = fix.apply(planned["edits"], root)
+            if refused:
+                return [dict(result, left=left + planned["left"], refused=refused)]
+            problems = self._judged(root, sources, written, before, planned["targets"], hosts)
+            if any(key not in planned["targets"] for dummy, key, dummy2 in problems):
+                return [dict(result, left=left + planned["left"], refused=[
+                    "%s  %s  %s" % (h, k, what) if k else "%s  %s" % (h, what) for h, k, what in problems])]
+            missed = sorted(set(key for dummy, key, dummy2 in problems))
+            if not missed:
+                break
+            left += [(i["name"], "set where drift_fix edits nothing, for %s (a hosts file, a vars plugin...)"
+                      % ", ".join(sorted(set(h for h, k, dummy in problems if k == i["key"]))))
+                     for i in aligned if i["key"] in missed]
+            aligned = [i for i in aligned if i["key"] not in missed]
+        left += planned["left"]
+        for item in aligned:
+            if item["key"] in planned["targets"]:
+                value = planned["targets"][item["key"]]
+                result["aligned"].append({"name": item["name"], "key": item["key"], "hosts": [
+                    h for h in hosts if not fix.same(before[h].get(item["key"], fix.ABSENT), value)]})
+        setting = set(e["path"] for e in planned["edits"] if not e.get("remove"))
+        for f in written:  # (first: a file that gets a value, written before the others lose theirs)
+            f.update(new=f["before"] is None, first=f["path"] in setting)
+        return [dict(result, files=written, left=left)]
+
+    def _judged(self, root, sources, written, before, targets, hosts):
+        """Ansible's values with the edits made, on a copy of the inventory dir (its .git left out) -> [(host,
+        variable, what)] each value that would not be as asked (changes')."""
+        if not written:  # (no edit: Ansible's values as they are must be the targets already)
+            return fix.changes(before, before, targets, hosts)
+        copy = tempfile.mkdtemp(prefix="drift_fix-")
+        try:
+            mirror = os.path.join(copy, "inventory")
+            shutil.copytree(root, mirror, ignore=shutil.ignore_patterns(".git"))
+            for f in written:
+                path = os.path.join(mirror, f["path"])
+                if not os.path.isdir(os.path.dirname(path)):
+                    os.makedirs(os.path.dirname(path))
+                with open(path, "w", encoding="utf-8") as out:
+                    out.write(f["after"])
+            after, dummy = raw_vars([os.path.join(mirror, os.path.relpath(s, root)) for s in sources], self._loader)
+        except (AnsibleError, IOError, OSError) as e:
+            return [("", "", "Ansible could not read the inventory with the edits: %s" % e)]
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
+        return fix.changes(before, after, targets, hosts)
