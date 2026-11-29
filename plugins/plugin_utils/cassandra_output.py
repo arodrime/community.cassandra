@@ -460,10 +460,14 @@ def wrap_list(text, room):
     return lines + [line]
 
 
-_COMMAND_LINE = re.compile(r"^(\s*)(ansible-playbook|ansible) ")
+# the environment variable that named the cluster of a run (lookup cassandra_hosts): in front of its commands
+ENV_CLUSTER = "CASSANDRA_CLUSTER"
+# what a command line starts with: the cluster named in front of it (command()), then the program
+COMMAND_START = r"(?:%s=(?:'[^']*'|\S+) )?" % ENV_CLUSTER
+_COMMAND_LINE = re.compile(r"^(\s*)%s(ansible-playbook|ansible) " % COMMAND_START)
 # a command after a label ("then apply it live: ansible-playbook ..."): its indent, the label, the command (a
 # plan's or a note's item, said on a line of its own when too long)
-LABELLED_COMMAND = re.compile(r"^(\s*)(.*?: )(ansible-playbook .*)$")
+LABELLED_COMMAND = re.compile(r"^(\s*)(.*?: )(%sansible-playbook .*)$" % COMMAND_START)
 
 
 _JOINED = u"\x1e"  # (a space fit never breaks at: put back as a space)
@@ -1384,12 +1388,17 @@ def command(playbook, inventory=None, hosts=None, limit=None, extra=None, option
     is used); hosts: the cluster's group (none: left out, the playbooks find
     it); limit: the hosts, every one named (no range); extra: {name: value}
     or a list of ready arguments; options: other arguments as given
-    (--vault-id...); cwd: paths shown relative to it."""
+    (--check, --vault-id...), after the playbook; cwd: paths shown relative to it.
+    No hosts and the cluster named by CASSANDRA_CLUSTER in this run's
+    environment: that name in front, as the run had it
+    ("CASSANDRA_CLUSTER=prod ansible-playbook ...")."""
     sources = [inventory] if isinstance(inventory, str) else list(inventory or [])
-    parts = ["ansible-playbook"] + ["-i %s" % shlex.quote(path_from(s, cwd)) for s in sources if s]
-    parts += [str(o) for o in options or []]
+    named = os.environ.get(ENV_CLUSTER) if not hosts else None
+    parts = ["%s=%s" % (ENV_CLUSTER, shlex.quote(named))] if named else []
+    parts += ["ansible-playbook"] + ["-i %s" % shlex.quote(path_from(s, cwd)) for s in sources if s]
     name = playbook if "." in playbook else "community.cassandra." + playbook
     parts.append(name)
+    parts += [str(o) for o in options or []]
     if hosts:
         parts.append(extra_var("cassandra_hosts", hosts))
     if limit:

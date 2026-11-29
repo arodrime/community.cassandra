@@ -775,8 +775,26 @@ def test_command_full_and_minimal():
         "ansible-playbook -i inv/a.yml -i inv/b.yml community.cassandra.topology"
     assert out.command("x", extra={"msg": "two words"}) == \
         """ansible-playbook community.cassandra.x -e '{"msg": "two words"}'"""
+    # (hostile C4) the options after the playbook, as an operator writes them
     assert out.command("x", options=["--vault-id", "prod@file"], extra=["-e a=1"]) == \
-        "ansible-playbook --vault-id prod@file community.cassandra.x -e a=1"
+        "ansible-playbook community.cassandra.x --vault-id prod@file -e a=1"
+    assert out.command("apply_config", options=["--check", "--diff"], limit="n1") == \
+        "ansible-playbook community.cassandra.apply_config --check --diff --limit n1"
+
+
+def test_a_command_keeps_the_cluster_named_in_the_environment(monkeypatch):
+    # (hostile C3) a run whose cluster CASSANDRA_CLUSTER named: in front of its commands, as it was given
+    monkeypatch.setenv("CASSANDRA_CLUSTER", "Hostile Cluster")
+    assert out.command("rolling_restart", limit="h-n3") == \
+        "CASSANDRA_CLUSTER='Hostile Cluster' ansible-playbook community.cassandra.rolling_restart --limit h-n3"
+    assert out.command("status", hosts="prod") == "ansible-playbook community.cassandra.status -e cassandra_hosts=prod"
+    long = out.command("rolling_restart", inventory="inventories/prod/hosts.yml", limit="h-n3,h-n4,h-n5",
+                       extra=["-e cassandra_rolling_resume=true"])
+    lines = out.fit(["  " + long], 60)
+    assert lines[0] == "  CASSANDRA_CLUSTER='Hostile Cluster' ansible-playbook \\", lines
+    assert all(len(line) <= 60 for line in lines), lines
+    monkeypatch.delenv("CASSANDRA_CLUSTER")
+    assert out.command("status") == "ansible-playbook community.cassandra.status"
 
 
 def test_todo():
