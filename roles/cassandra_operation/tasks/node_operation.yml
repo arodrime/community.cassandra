@@ -185,6 +185,21 @@
       when: cassandra_progress_file is defined and not ansible_check_mode  # --check made no file
       diff: false  # the run's bookkeeping
 
+    # recorded done: a Ctrl+C from now until the next node's turn starts leaves every node as it is, and a run
+    # with -e cassandra_rolling_resume=true goes on from that node (the last node: nothing more to stop)
+    - name: Say when Ctrl+C is safe
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} done; Ctrl+C is safe until {{ _next }}'s turn starts"
+      when:
+        - cassandra_progress_file is defined and not ansible_check_mode
+        - not cassandra_service_node_batch | default(false) | bool
+        - _next | length > 0
+      vars:
+        cassandra_output: true  # an operator message (ops callback)
+        cassandra_output_info: true  # in the progress colour
+        _after: "{{ ansible_play_hosts_all[ansible_play_hosts_all.index(inventory_hostname) + 1:] }}"
+        _next: "{{ _after | reject('in', cassandra_progress_done | default([])) | first | default('') }}"
+
     # --check did nothing: what a real run would do, never "done"; add_node run again: a node already in the ring;
     # the node a resumed run found drained or stopped: (resumed), its time only the part of this run (not a slow one)
     - name: Record the result
