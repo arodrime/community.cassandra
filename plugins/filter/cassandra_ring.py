@@ -224,22 +224,33 @@ def _dc_block(dc, nodes, owner, guessed, names=None, width=None):
     return lines + [""] + _summaries(summary + [_summary(dc, nodes)]), cut
 
 
-def _differences(missing, known, leaving, stray, guessed, unreachable, run, outside):
-    """Where the run's hosts and the ring differ -> the notes, a line each."""
+NOTE_WIDTH = 79  # a note longer: its items one a row under its head
+
+
+def _note(head, items):
+    """A note, its head and its items: one line when it fits in NOTE_WIDTH, else one item a row under its head."""
+    line = "%s: %s" % (head, ", ".join(items))
+    return [line] if len(line) <= NOTE_WIDTH else [head + ":"] + ["  " + item for item in items]
+
+
+def _differences(missing, known, leaving, stray, guessed, unreachable, run, outside, left_out=()):
+    """Where the run's hosts and the ring differ -> the notes' lines; left_out: the ring nodes no host has when
+    --limit leaves out hosts with no address to match them (no difference said)."""
     notes = ["%s not reached by Ansible: taken for %s, the only node of the ring no host has (its ansible_host or"
              " cassandra_listen_address in the inventory would say for sure)" % (host, address)
              for address, host in guessed.items()]
     if missing:
-        notes.append("In %s, not in the ring: " % run + ", ".join(
-            h + (" (unreachable)" if h in unreachable else "") for h in missing))
+        notes += _note("In %s, not in the ring" % run, [h + (" (unreachable)" if h in unreachable else "") for h in missing])
     if known:
-        notes.append("In the ring and the inventory, not in %s: " % run + ", ".join(known))
+        notes += _note("In the ring and the inventory, not in %s" % run, known)
+    if left_out:
+        notes += _note("In the ring, not in %s" % run, left_out)
     if leaving:
-        notes.append("Marked cassandra_node_state: absent, still in the ring (the playbook topology removes them): "
-                     + ", ".join(leaving))
+        notes += _note("Marked cassandra_node_state: absent, still in the ring (the playbook topology removes them)",
+                       leaving)
     if stray:
-        notes.append("In the ring, not in %s%s: " % (run, "" if outside is None else " nor found elsewhere in the inventory")
-                     + ", ".join(stray))
+        notes += _note("In the ring, not in %s%s" % (run, "" if outside is None else " nor found elsewhere in the inventory"),
+                       stray)
     return notes
 
 
@@ -294,7 +305,12 @@ def cassandra_ring_report(cluster_status, inventory, unreachable=None, limited=F
     lines = _dc_tables(cluster_status, owner, guessed, names, width)
     missing = [h for h in inventory if h not in in_ring]
     run = "this run (--limit)" if limited else group
-    notes = _differences(missing, known, leaving, stray, guessed, unreachable, run, outside)
+    # (hostile B3) the hosts --limit leaves out, with no address in the inventory (no ansible_host IP): as many ring
+    # nodes no host has may be theirs, said as not in this run, no difference
+    unaddressed = [h for h, addresses in (outside or {}).items() if not any(_IP.search(str(a or "")) for a in addresses)]
+    left_out = stray if limited and len(stray) <= len(unaddressed) else []
+    stray = [n for n in stray if n not in left_out]
+    notes = _differences(missing, known, leaving, stray, guessed, unreachable, run, outside, left_out)
     differ = bool(missing or known or leaving or stray)
     matches = not differ and not guessed  # a guess is no match
     members = "inventory" if run == group else run

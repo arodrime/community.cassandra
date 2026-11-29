@@ -182,13 +182,15 @@ def cassandra_described_versions(text):
     return out
 
 
-def cassandra_apply_config_ring(nodes, absent, known, ring):
+def cassandra_apply_config_ring(nodes, absent, known, ring, unread=0):
     """nodes: the nodes of the run [{name, address}] (address: the one the ring shows); absent: the hosts marked
     cassandra_node_state: absent [{name, addresses}] (any address it may have); known: every address of the
-    inventory's hosts; ring: cassandra_status' cluster_status (none: no node running, nothing judged) ->
+    inventory's hosts; ring: cassandra_status' cluster_status (none: no node running, nothing judged); unread: how
+    many of the cluster's hosts this run did not read (left out by --limit: their ring address not known) ->
     {add: the nodes not in the ring, remove: the hosts marked absent still in it, unknown: the ring's addresses no
-    host has}. Adding or removing a node is topology's (a procedure of its own); a ring node the inventory lacks is
-    said, as topology says it (it refuses only when it has steps to do)."""
+    host has, none when there are no more than unread (they may be those hosts')}. Adding or removing a node is
+    topology's (a procedure of its own); a ring node the inventory lacks is said, as topology says it (it refuses
+    only when it has steps to do)."""
     if not ring:
         return {"add": [], "remove": [], "unknown": []}
     addresses = set()
@@ -197,7 +199,8 @@ def cassandra_apply_config_ring(nodes, absent, known, ring):
     add = [str(n["name"]) for n in nodes or [] if str(n.get("address") or "") not in addresses]
     remove = [str(h["name"]) for h in absent or [] if set(str(a) for a in h.get("addresses") or []) & addresses]
     known = set(str(a) for a in known or [])
-    return {"add": add, "remove": remove, "unknown": sorted(a for a in addresses if a not in known)}
+    unknown = sorted(a for a in addresses if a not in known)
+    return {"add": add, "remove": remove, "unknown": unknown if len(unknown) > int(unread or 0) else []}
 
 
 def _tokens(value):

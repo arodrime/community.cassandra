@@ -210,6 +210,11 @@ def test_the_ring_against_the_inventory():
     # no node running: nothing judged
     assert cassandra_apply_config_ring([{"name": "n4", "address": "10.0.0.4"}], [], [], {}) == \
         {"add": [], "remove": [], "unknown": []}
+    # (hostile B3) --limit left out a host whose ring address the run did not read: the one ring address no host
+    # has may be its own, not said; two such addresses for one host left out: said
+    args = ([{"name": "n1", "address": "10.0.0.1"}], [], ["10.0.0.1", "10.0.0.2", "10.0.0.4", "10.0.0.5"], RING)
+    assert cassandra_apply_config_ring(*args, unread=1)["unknown"] == []
+    assert cassandra_apply_config_ring(*args[:2], ["10.0.0.1"], RING, unread=1)["unknown"] == ["10.0.0.2", "10.0.0.9"]
 
 
 @pytest.mark.parametrize("inventory, live, owned, refused", [
