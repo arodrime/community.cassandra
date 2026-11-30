@@ -108,7 +108,7 @@ def test_no_b_with_or_without_become(tmp_path):
 
 
 def test_given_group_missing(tmp_path):
-    assert read([inventory(tmp_path)], given="prod")["refusal"].startswith("REFUSED  cassandra_hosts=prod names no cluster")
+    assert read([inventory(tmp_path)], given="prod")["refusal"].startswith("REFUSED  cassandra_hosts names no cluster")
 
 
 def test_several_clusters(tmp_path):
@@ -121,7 +121,7 @@ def test_several_clusters(tmp_path):
     assert model["found"] == ["orders  2 nodes  1 DC (dc1)"] and model["others"] == ["billing"]
     assert model["options"] == [] and model["sources"] == [source]
     # named, or refused when the name is wrong: as the playbooks
-    assert read([source], given="nope")["refusal"].startswith("REFUSED  cassandra_hosts=nope names no cluster")
+    assert read([source], given="nope")["refusal"].startswith("REFUSED  cassandra_hosts names no cluster")
     model = read([source], given="billing")
     assert model["auto"] == ""
     assert [c["name"] for c in model["clusters"]] == ["billing"]
@@ -147,7 +147,7 @@ def test_cluster_from_the_environment(tmp_path):
     assert read([source], given="orders", env="Orders")["env_cluster"] == ""
     assert read([source], given="orders")["env_cluster"] == ""
     assert isinstance(read([source], env="Orders")["default_sources"], list)  # the configuration's inventory: no -i
-    assert read([source], env="Nope")["refusal"].startswith("REFUSED  CASSANDRA_CLUSTER=Nope names no cluster")
+    assert read([source], env="Nope")["refusal"].startswith("REFUSED  CASSANDRA_CLUSTER names no cluster")
 
 
 def test_current_dir_group_vars_not_read(tmp_path, monkeypatch):
@@ -221,7 +221,8 @@ def test_transformed_vault_value_masked(tmp_path):
 
 def test_empty_group(tmp_path):
     hosts = HOSTS + "    empty:\n      hosts: {}\n"
-    assert read([inventory(tmp_path, hosts=hosts)], given="empty")["refusal"].startswith("REFUSED  cassandra_hosts=empty names no cluster  nothing was changed\n\nthat group has no host")
+    assert read([inventory(tmp_path, hosts=hosts)], given="empty")["refusal"].startswith(
+        "REFUSED  cassandra_hosts names no cluster  nothing was changed\n\ncassandra_hosts=empty\nthat group has no host")
 
 
 def test_random_value_not_taken_for_a_vaulted_one(tmp_path):

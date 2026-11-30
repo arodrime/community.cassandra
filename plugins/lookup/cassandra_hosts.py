@@ -116,7 +116,8 @@ def _others(groups):
 
 
 def _block(verdict, *lines):
-    """A refusal: its verdict line, as every refusal's ("REFUSED  <verdict>  nothing was changed"), a blank line
+    """A refusal: its verdict line, as every refusal's ("REFUSED  <verdict>  nothing was changed", a short verdict:
+    the value refused on the line under it, the line within 72 columns, as way_out's), a blank line
     (under the ops callback, the verdict line alone red), why and what to do, no blank line between them."""
     return "\n".join(("REFUSED  %s  nothing was changed" % verdict, "") + lines)
 
@@ -152,7 +153,7 @@ def picked(given, groups, env=None, cluster_name=None):
         # skipped and the run end ok
         if groups and not groups.get(given):
             why = "that group has no host" if given in groups else "no group of that name in the inventory"
-            raise ValueError(_block("cassandra_hosts=%s names no cluster" % given, why,
+            raise ValueError(_block("cassandra_hosts names no cluster", "cassandra_hosts=%s" % given, why,
                                     "its groups: %s" % _others(groups),
                                     "%s the cluster's group: -e cassandra_hosts=<group>"
                                     % ("Add its hosts to the inventory, or name" if given in groups else "Name")))
@@ -190,15 +191,14 @@ def picked(given, groups, env=None, cluster_name=None):
 
 def _same(given, env, groups, cluster_name):
     """-e cassandra_hosts and CASSANDRA_CLUSTER both set: they name the same group, else ValueError naming both."""
-    why = ""
     try:
         other = _named(env, groups, cluster_name)
-    except ValueError as exc:
-        other, why = None, str(exc).split("\n", maxsplit=1)[0].replace("REFUSED  ", "").replace("  nothing was changed", "")
+    except ValueError:
+        other = None
     if other == given:
         return
     said = ("it names the group %s" % other if other == env else "it is the cluster of the group %s" % other) if other \
-        else "it names no cluster of the inventory (%s)" % why.rstrip(".")
+        else "it names no cluster of the inventory"
     raise ValueError(_block("cluster named twice", "-e cassandra_hosts=%s" % given,
                             "%s=%s (from your shell)" % (ENV, env), "they disagree: %s" % said,
                             "Name one: unset %s, or run without -e cassandra_hosts." % ENV))
@@ -217,7 +217,7 @@ def _named(value, groups, cluster_name):
         unread = ("%d hosts have a cassandra_cluster_name only the node knows:" % unknown,
                   "  give the group instead") if unknown else ()
         lines = ("no group of that name with hosts", "no host with that cassandra_cluster_name") + unread + (found,)
-        raise ValueError(_block("%s=%s names no cluster" % (ENV, value), *(lines + way_out(clusters_found(groups)))))
+        raise ValueError(_block("%s names no cluster" % ENV, *(("%s=%s" % (ENV, value),) + lines + way_out(clusters_found(groups)))))
     # the largest groups of those hosts only, laid out as a cluster's (<cluster> with groups <cluster>_...:
     # not linux or monitoring when the name is set for all); prod, not prod_dc1 of the same hosts
     inside = dict((name, members) for name, members in cands.items() if members <= named and
@@ -235,7 +235,7 @@ def _named(value, groups, cluster_name):
         # a host whose name is not known could be the rest of a larger group: no guess
         if not any(members > named and members <= named | unread for members in cands.values()):
             return tops[0]
-    raise ValueError(_block("%s=%s names no one group" % (ENV, value),
+    raise ValueError(_block("%s names no one group" % ENV, "%s=%s" % (ENV, value),
                             "the hosts with that cassandra_cluster_name are not one group's",
                             "groups: %s" % (", ".join(tops) or "none"),
                             "Name the group instead, in the command:", "  -e cassandra_hosts=<group>",

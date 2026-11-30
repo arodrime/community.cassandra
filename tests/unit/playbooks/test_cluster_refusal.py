@@ -75,7 +75,8 @@ def test_empty_cassandra_hosts(tmp_path):
 def test_typo_in_cassandra_hosts(tmp_path):
     rc, lines = run(tmp_path, "status", "-e", "cassandra_hosts=ordrs")
     assert rc != 0
-    assert lines == HEAD + ["REFUSED  cassandra_hosts=ordrs names no cluster  nothing was changed"] + GAP + [
+    assert lines == HEAD + ["REFUSED  cassandra_hosts names no cluster  nothing was changed"] + GAP + [
+        "cassandra_hosts=ordrs",
         "no group of that name in the inventory",
         "its groups: billing, billing_dc1, orders, orders_dc1",
         "Name the cluster's group: -e cassandra_hosts=<group>"]
@@ -84,7 +85,8 @@ def test_typo_in_cassandra_hosts(tmp_path):
 def test_unknown_cassandra_cluster(tmp_path):
     rc, lines = run(tmp_path, "status", CASSANDRA_CLUSTER="ordrs")
     assert rc != 0
-    assert lines == HEAD + ["REFUSED  CASSANDRA_CLUSTER=ordrs names no cluster  nothing was changed"] + GAP + [
+    assert lines == HEAD + ["REFUSED  CASSANDRA_CLUSTER names no cluster  nothing was changed"] + GAP + [
+        "CASSANDRA_CLUSTER=ordrs",
         "no group of that name with hosts", "no host with that cassandra_cluster_name",
         "this inventory has 2 clusters: billing, orders"] + WAY_OUT
 

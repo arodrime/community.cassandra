@@ -50,7 +50,7 @@ def test_existing_group_passes():
 def test_missing_group_named_with_the_groups():
     passed, msg = check(cassandra_hosts="prd")
     assert passed is False
-    assert msg == ("REFUSED  cassandra_hosts=prd names no cluster  nothing was changed\n\n"
+    assert msg == ("REFUSED  cassandra_hosts names no cluster  nothing was changed\n\ncassandra_hosts=prd\n"
                    "no group of that name in the inventory\n"
                    "its groups: empty, prod, prod_dc1\n"
                    "Name the cluster's group: -e cassandra_hosts=<group>")
@@ -155,14 +155,15 @@ def test_the_cluster_line_once_per_run():
 
 def test_typo_refused_by_the_lookup_too():
     """Under --limit this play does not run: the lookup in the plays' hosts refuses the group."""
-    with pytest.raises(AnsibleError, match=r"REFUSED  cassandra_hosts=prd names no cluster  nothing was changed\n\n"
+    with pytest.raises(AnsibleError, match=r"REFUSED  cassandra_hosts names no cluster  nothing was changed\n\ncassandra_hosts=prd\n"
                        r"no group of that name in the inventory\nits groups: empty, prod, prod_dc1\n"):
         render("{{ lookup('community.cassandra.cassandra_hosts') }}", groups=GROUPS, cassandra_hosts="prd")
 
 
 def test_empty_group():
     passed, msg = check(cassandra_hosts="empty")
-    assert passed is False and msg.startswith("REFUSED  cassandra_hosts=empty names no cluster  nothing was changed\n\nthat group has no host\n")
+    assert passed is False and msg.startswith(
+        "REFUSED  cassandra_hosts names no cluster  nothing was changed\n\ncassandra_hosts=empty\nthat group has no host\n")
     assert msg.endswith("\nAdd its hosts to the inventory, or name the cluster's group: -e cassandra_hosts=<group>")
 
 

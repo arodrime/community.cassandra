@@ -36,14 +36,14 @@ def test_given_wins():
 
 def test_given_unknown_fails():
     """A typo matches no host: under --limit the localhost check is skipped, every play would be too."""
-    with pytest.raises(ValueError, match=r"^REFUSED  cassandra_hosts=prdo names no cluster  nothing was changed\n\n"
+    with pytest.raises(ValueError, match=r"^REFUSED  cassandra_hosts names no cluster  nothing was changed\n\ncassandra_hosts=prdo\n"
                        r"no group of that name in the inventory\n"
                        r"its groups: prod, prod_dc1, prod_dc1_r1, prod_dc1_r2\n"
                        r"Name the cluster's group: -e cassandra_hosts=<group>$"):
         cluster_group("prdo", IMPORTED)
-    with pytest.raises(ValueError, match="cassandra_hosts=ungrouped names no cluster  nothing was changed\n\nthat group has no host"):
+    with pytest.raises(ValueError, match="cassandra_hosts names no cluster  nothing was changed\n\ncassandra_hosts=ungrouped\nthat group has no host"):
         cluster_group("ungrouped", IMPORTED)
-    with pytest.raises(ValueError, match="cassandra_hosts=prdo names no cluster"):
+    with pytest.raises(ValueError, match="cassandra_hosts names no cluster"):
         picked("prdo", TWO, "cluster_b", NAMES.get)  # before CASSANDRA_CLUSTER, like a good one
 
 
@@ -197,7 +197,8 @@ def test_env_names_the_cluster():
     """Its cassandra_cluster_name, exact: the largest group of its hosts, not a dc or rack group of the same hosts."""
     assert cluster_group(None, TWO, "Cluster A", NAMES.get) == "cluster_a"
     assert cluster_group(None, TWO, "CLUSTER_B", NAMES.get) == "cluster_b"
-    with pytest.raises(ValueError, match="CASSANDRA_CLUSTER=cluster a names no cluster  nothing was changed\n\nno group of that name with hosts\nno host"):
+    with pytest.raises(ValueError, match="CASSANDRA_CLUSTER names no cluster  nothing was changed\n\n"
+                                         "CASSANDRA_CLUSTER=cluster a\nno group of that name with hosts\nno host"):
         cluster_group(None, TWO, "cluster a", NAMES.get)
 
 
@@ -210,7 +211,7 @@ def test_given_and_env_that_agree():
 @pytest.mark.parametrize("env, said", [
     ("cluster_b", "it names the group cluster_b"),
     ("CLUSTER_B", "it is the cluster of the group cluster_b"),
-    ("nope", "it names no cluster of the inventory (CASSANDRA_CLUSTER=nope names no cluster)"),
+    ("nope", "it names no cluster of the inventory"),
 ])
 def test_given_and_env_that_disagree(env, said):
     """A shell left with another cluster's CASSANDRA_CLUSTER: refused, naming both and where each comes from."""
@@ -229,7 +230,8 @@ def test_given_and_env_a_dc_group():
 
 
 def test_env_unknown():
-    with pytest.raises(ValueError, match=r"^REFUSED  CASSANDRA_CLUSTER=nope names no cluster .*\n\n(.*\n){2}top groups of this inventory: cluster_a, monitoring\n"):
+    with pytest.raises(ValueError, match=r"^REFUSED  CASSANDRA_CLUSTER names no cluster .*\n\nCASSANDRA_CLUSTER=nope\n(.*\n){2}"
+                                         r"top groups of this inventory: cluster_a, monitoring\n"):
         cluster_group(None, TWO, "nope", NAMES.get)
 
 
@@ -293,7 +295,7 @@ def test_lookup_env(monkeypatch):
     with pytest.raises(AnsibleError, match="-e cassandra_hosts=cluster_b\nCASSANDRA_CLUSTER=Cluster A .from your shell.\nthey disagree"):
         render(lookup, groups=TWO, hostvars=hostvars, the_name="Cluster A", cassandra_hosts="cluster_b")
     monkeypatch.setenv(ENV, "nope")
-    with pytest.raises(AnsibleError, match="CASSANDRA_CLUSTER=nope names no cluster"):
+    with pytest.raises(AnsibleError, match="CASSANDRA_CLUSTER names no cluster"):
         render(lookup, groups=TWO, hostvars=hostvars)
     monkeypatch.delenv(ENV)
     assert render("{{ lookup('community.cassandra.cassandra_hosts', explain=true) }}", groups=IMPORTED) == \
@@ -303,7 +305,7 @@ def test_lookup_env(monkeypatch):
 def test_lookup_error():
     with pytest.raises(AnsibleError, match="no cluster laid out .*\n.*\nother groups: a, b\n"):
         render("{{ lookup('community.cassandra.cassandra_hosts') }}", groups={"a": ["n1"], "b": ["n2"]})
-    with pytest.raises(AnsibleError, match="cassandra_hosts=prdo names no cluster"):
+    with pytest.raises(AnsibleError, match="cassandra_hosts names no cluster"):
         render("{{ lookup('community.cassandra.cassandra_hosts') }}", groups=IMPORTED, cassandra_hosts="prdo")
 
 
@@ -320,18 +322,18 @@ HEAD = "  nothing was changed\n\n"
      "REFUSED  no cluster named" + HEAD + "-e cassandra_hosts is empty\nthis inventory has 2 clusters: billing, orders\n"
      + WAY_OUT),
     ({"cassandra_hosts": "ordres"}, None,
-     "REFUSED  cassandra_hosts=ordres names no cluster" + HEAD + "no group of that name in the inventory\n"
+     "REFUSED  cassandra_hosts names no cluster" + HEAD + "cassandra_hosts=ordres\nno group of that name in the inventory\n"
      "its groups: billing, billing_dc1, orders, orders_dc1, orders_dc1_r1\n"
      "Name the cluster's group: -e cassandra_hosts=<group>"),
     ({"cassandra_hosts": ["orders"]}, None,
      "REFUSED  cassandra_hosts is no group name" + HEAD + "it is ['orders']\n"
      "Name the cluster's group: -e cassandra_hosts=<group>"),
     ({}, "ordres",
-     "REFUSED  CASSANDRA_CLUSTER=ordres names no cluster" + HEAD + "no group of that name with hosts\n"
+     "REFUSED  CASSANDRA_CLUSTER names no cluster" + HEAD + "CASSANDRA_CLUSTER=ordres\nno group of that name with hosts\n"
      "no host with that cassandra_cluster_name\nthis inventory has 2 clusters: billing, orders\n" + WAY_OUT),
     ({"hostvars": {"o1": {"cassandra_cluster_name": "Shop"}, "b1": {"cassandra_cluster_name": "Shop"}}}, "Shop",
-     "REFUSED  CASSANDRA_CLUSTER=Shop names no one group" + HEAD
-     + "the hosts with that cassandra_cluster_name are not one group's\ngroups: billing, orders\n"
+     "REFUSED  CASSANDRA_CLUSTER names no one group" + HEAD
+     + "CASSANDRA_CLUSTER=Shop\nthe hosts with that cassandra_cluster_name are not one group's\ngroups: billing, orders\n"
      "Name the group instead, in the command:\n  -e cassandra_hosts=<group>\n"
      "or in front of it:\n  CASSANDRA_CLUSTER=<group> ansible-playbook ..."),
 ])
@@ -378,7 +380,7 @@ def test_lookup_refusal(monkeypatch):
     lookup = "{{ lookup('community.cassandra.cassandra_hosts', refusal=true) }}"
     assert render(lookup, groups=IMPORTED) == ""
     assert render(lookup, groups=TWO).startswith("REFUSED  no cluster named  nothing was changed\n\nthis inventory has 2 clusters: cluster_a, cluster_b")
-    assert render(lookup, groups=IMPORTED, cassandra_hosts="prdo").startswith("REFUSED  cassandra_hosts=prdo names no cluster")
+    assert render(lookup, groups=IMPORTED, cassandra_hosts="prdo").startswith("REFUSED  cassandra_hosts names no cluster")
     monkeypatch.setenv(ENV, "cluster_b")
     assert render(lookup, groups=TWO, cassandra_hosts="cluster_b") == ""
     assert render(lookup, groups=TWO, cassandra_hosts="cluster_a").startswith(
