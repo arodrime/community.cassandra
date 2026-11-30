@@ -832,7 +832,7 @@ def test_drift_fix_says_what_git_status_showed(monkeypatch):
     assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line))
     result["git"] = {"rc": 128, "lines": []}
     dummy, lines = fix_screen(result)
-    assert "  review the edits: the report has them (git status failed in the inventory dir)" in lines
+    assert "  review the edits: the report has them (no git status of the inventory dir: rc 128)" in lines
 
 
 def test_drift_fix_diff_masks_a_key_s_value_and_a_pem_block():

@@ -39,8 +39,9 @@ KIND_WHY = {"version": "an upgrade, never down: the upgrade playbook", "release"
 # a node's own choice, as import_cluster keeps it: the time source (none: another one), besides the *_manage switches
 OWN_SWITCHES = ("cassandra_linux_timesync",)
 HARDWARE_WHY = "sized for the machine: one value only where the machines are alike"
-# never compared: where the inventory is (the copy's path differs), omit's placeholder (one per read on 2.16)
-NOT_COMPARED = ("inventory_dir", "inventory_file", "omit")
+# never compared: where the inventory is (the copy's path differs), omit's placeholder (one per read on 2.16), the
+# groups' host lists (their order differs from a read to the next; a vars edit never changes them)
+NOT_COMPARED = ("inventory_dir", "inventory_file", "omit", "groups")
 _TEMPLATE = re.compile(r"\{\{|\{%|\{#")
 _TOP = re.compile(r"""^(['"]?)([A-Za-z_][\w.-]*)\1\s*:(?:\s|$)""")  # a top-level variable of a vars file
 

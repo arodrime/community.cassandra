@@ -81,7 +81,8 @@ def _left_out(rel):
 
 def _reads_as_inventory(path):
     """Whether a file may be an inventory: an executable (a script), a vaulted file (not read), an INI section line
-    (ansible.cfg's own apart), a YAML mapping of groups (each value a mapping, or empty)."""
+    (ansible.cfg's own apart), an inventory plugin's config, a YAML mapping of groups (each value a mapping, or
+    empty)."""
     if os.access(path, os.X_OK):
         return True
     text = _text(path)
@@ -90,7 +91,8 @@ def _reads_as_inventory(path):
     if _INI_SECTION.search(text):
         return os.path.basename(path) != "ansible.cfg"
     data = fix.top_keys(text)
-    return isinstance(data, dict) and bool(data) and all(isinstance(v, dict) or v is None for v in data.values())
+    return isinstance(data, dict) and bool(data) and ("plugin" in data or all(
+        isinstance(v, dict) or v is None for v in data.values()))
 
 
 def _walk(root):
@@ -133,7 +135,7 @@ def layout_refusals(root, sources=()):
                                   " would query its source again (edit by hand)" % rel
         elif _reads_as_inventory(path):
             return "content", "%s may be another inventory reading the same group_vars and host_vars: drift_fix" \
-                              " checks the run's alone (move it out of the dir, or edit by hand)" % rel
+                              " checks the run's alone (-i the whole dir, move it out, or edit by hand)" % rel
     size = sum(os.lstat(p).st_size for p in walked)
     if len(walked) > COPY_MOST or size > COPY_BYTES:
         return "size", "the inventory dir %s holds %d files: drift_fix copies it to check its edits, %d files and" \

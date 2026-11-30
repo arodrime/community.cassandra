@@ -855,8 +855,10 @@ def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=Fals
         lines += ["  write it (the same command without --check):", _command(commands, "drift_fix")]
     elif (result.get("git") or {}).get("rc") == 0:
         lines += ["  review the edits:", "    git diff"]
-    else:  # (observed: git status gave no status there)
-        lines += ["  review the edits: the report has them (git status failed in the inventory dir)"]
+    else:  # (observed: git status gave no status there, or no git)
+        rc = (result.get("git") or {}).get("rc")
+        lines += ["  review the edits: the report has them (no git status of the inventory dir%s)" % (
+            ": rc %s" % rc if rc is not None else "")]
     return lines + ["  then, what apply_config would change on the nodes:",
                     _command(commands, "apply_config", ["--check", "--diff"]), ""]
 

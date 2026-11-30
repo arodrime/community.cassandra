@@ -379,7 +379,7 @@ def test_a_new_file_s_missing_dir_and_a_link_to_a_dir_are_refused(tmp_path):
 
 
 ANOTHER = "%s may be another inventory reading the same group_vars and host_vars: drift_fix checks the run's alone" \
-          " (move it out of the dir, or edit by hand)"
+          " (-i the whole dir, move it out, or edit by hand)"
 
 
 def test_another_inventory_in_the_dir_stops_it(tmp_path):
@@ -387,7 +387,8 @@ def test_another_inventory_in_the_dir_stops_it(tmp_path):
     # its name, hidden or of an extension Ansible's read of a dir leaves out, YAML or INI, a group at its top)
     for name, text in (("staging.yml", "all:\n  children:\n    dc1:\n      hosts:\n        s1: {}\n"),
                        ("other.txt", "[demo]\nzz ansible_host=192.0.2.99\n"), ("old.bak", "[demo]\nzz\n"),
-                       (".staging.yml", "demo:\n  hosts:\n    zz4: {}\n"), ("sub/x.ini", "[demo]\nzz\n")):
+                       (".staging.yml", "demo:\n  hosts:\n    zz4: {}\n"), ("sub/x.ini", "[demo]\nzz\n"),
+                       ("gen.yml", "plugin: ansible.builtin.generator\nlayers: {n: [a]}\n")):
         root = inventory(tmp_path / name.replace("/", "_"), {"group_vars/demo.yml": "%s: true\n" % JMX,
                                                              "host_vars/n2.yml": "%s: false\n" % JMX, name: text})
         result = run(root, [JMX_SPLIT])
@@ -433,3 +434,14 @@ def test_an_error_quoting_a_secret_is_masked_and_cut_to_its_line(tmp_path):
     assert result["stop"] == "read" and result["files"] == []
     assert len(result["refused"]) == 1 and "zorglub-leak" not in result["refused"][0], result["refused"]
 
+
+
+def test_two_clusters_in_the_dir_read_whole(tmp_path):
+    # (audit r6 B1: -i the dir, two clusters: Ansible's groups lists in another order from a read to the next)
+    hosts = HOSTS.replace("    other:\n      hosts:\n        o1: {}\n", "")
+    root = inventory(tmp_path, {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX,
+                                "zother.yml": "all:\n  children:\n    other:\n      hosts:\n        o1: {}\n"},
+                     hosts=hosts)
+    for dummy in range(4):
+        result = run(root, [JMX_SPLIT], sources=[str(root)])
+        assert result["refused"] == [] and [f["path"] for f in result["files"]] == ["host_vars/n2.yml"], result
