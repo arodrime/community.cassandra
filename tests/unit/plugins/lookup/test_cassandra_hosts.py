@@ -200,7 +200,7 @@ def test_env_names_the_cluster():
     assert cluster_group(None, TWO, "Cluster A", NAMES.get) == "cluster_a"
     assert cluster_group(None, TWO, "CLUSTER_B", NAMES.get) == "cluster_b"
     with pytest.raises(ValueError, match="CASSANDRA_CLUSTER names no cluster  nothing was changed\n\n"
-                                         "CASSANDRA_CLUSTER=cluster a\nno group of that name with hosts\nno host"):
+                                         "CASSANDRA_CLUSTER='cluster a'\nno group of that name with hosts\nno host"):
         cluster_group(None, TWO, "cluster a", NAMES.get)
 
 

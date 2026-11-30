@@ -74,6 +74,7 @@ _raw:
 
 import os
 import re
+import shlex
 
 from ansible import context
 from ansible.errors import AnsibleError, AnsibleLookupError
@@ -223,7 +224,7 @@ def _named(value, groups, cluster_name):
         unread = ("%d hosts have a cassandra_cluster_name only the node knows:" % unknown,
                   "  give the group instead") if unknown else ()
         lines = ("no group of that name with hosts", "no host with that cassandra_cluster_name") + unread + (found,)
-        raise ValueError(_block("%s names no cluster" % ENV, *(("%s=%s" % (ENV, value),) + lines + way_out(env=True))))
+        raise ValueError(_block("%s names no cluster" % ENV, *(("%s=%s" % (ENV, shlex.quote(value)),) + lines + way_out(env=True))))
     # the largest groups of those hosts only, laid out as a cluster's (<cluster> with groups <cluster>_...:
     # not linux or monitoring when the name is set for all); prod, not prod_dc1 of the same hosts
     inside = dict((name, members) for name, members in cands.items() if members <= named and
@@ -241,7 +242,7 @@ def _named(value, groups, cluster_name):
         # a host whose name is not known could be the rest of a larger group: no guess
         if not any(members > named and members <= named | unread for members in cands.values()):
             return tops[0]
-    raise ValueError(_block("%s names no one group" % ENV, "%s=%s" % (ENV, value),
+    raise ValueError(_block("%s names no one group" % ENV, "%s=%s" % (ENV, shlex.quote(value)),
                             "the hosts with that cassandra_cluster_name are not one group's",
                             "groups: %s" % (", ".join(tops) or "none"), *way_out(env=True, what="group")))
 
