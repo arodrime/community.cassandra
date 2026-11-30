@@ -460,7 +460,7 @@ def test_vault_skipped():
     text = help_(model(vault_skipped=["/work/inventories/orders/group_vars/orders/secrets.yml"],
                        options=["--ask-vault-pass"]), PLAYBOOKS, cwd=CWD)
     assert "- Vault-encrypted files not read (help decrypts nothing): group_vars/orders/secrets.yml." in text
-    assert "$ ansible-playbook -i inventories/orders/hosts.yml --ask-vault-pass community.cassandra.status" in text
+    assert "$ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.status --ask-vault-pass" in text
 
 
 def test_import_command_keeps_the_connection_and_jmx():
@@ -484,7 +484,7 @@ def test_reimport_reads_the_inventory():
     hosts[0]["names"] += ["cassandra_jmx_username", "cassandra_jmx_password"]
     text = help_(model(hosts=hosts, options=["--ask-vault-pass"], all_hosts=[h["name"] for h in hosts], **IMPORTED),
                  PLAYBOOKS, cwd=CWD)
-    assert ("$ ansible-playbook -i inventories/orders.yml --ask-vault-pass community.cassandra.import_cluster"
+    assert ("$ ansible-playbook -i inventories/orders.yml community.cassandra.import_cluster --ask-vault-pass"
             " -e import_force=true\n") in text
     assert "-i 192.0.2.11," not in text and "JMX_USER" not in text and "cassandra_jmx" not in commands(text)
 
@@ -610,7 +610,7 @@ def test_runbook_says_where_to_run_from():
 
 def test_vault_id_path_relative():
     text = help_(model(options=["--vault-id", "prod@/work/vault_pass"]), PLAYBOOKS, cwd=CWD)
-    assert "--vault-id prod@vault_pass community.cassandra.status" in text
+    assert "community.cassandra.status --vault-id prod@vault_pass" in text
 
 
 def test_no_node_chosen_for_removal():
@@ -651,14 +651,14 @@ def test_help_command_without_the_vault_prompt_help_added():
     assert "$ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.help\n" in text
     # given by the user (a vaulted group_vars/all): help needs it too
     text = help_(model(options=["--ask-vault-pass"]), PLAYBOOKS, cwd=CWD)
-    assert "$ ansible-playbook -i inventories/orders/hosts.yml --ask-vault-pass community.cassandra.help\n" in text
+    assert "$ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.help --ask-vault-pass\n" in text
 
 
 def test_help_command_without_the_sudo_password_prompt():
     # help becomes root nowhere: no -K for it; the operations keep it
     text = help_(model(options=["-K"]), PLAYBOOKS, cwd=CWD)
     assert "$ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.help\n" in text
-    assert "$ ansible-playbook -i inventories/orders/hosts.yml -K community.cassandra.status\n" in text
+    assert "$ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.status -K\n" in text
 
 
 @pytest.mark.parametrize("more, java", [

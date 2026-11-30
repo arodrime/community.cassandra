@@ -334,10 +334,10 @@ def test_apply_only_refuses_an_unknown_part():
                     + ["  all (every part, given alone)", "WAY OUT  run, with linux for linus:",
                        "  ansible-playbook -i inv community.cassandra.apply_config --check -e apply_only=config,linux"])
     # (hostile B1) a typo, a case: the part it is closest to, said; never a part dropped from the way out
-    assert cassandra_apply_only("jvaa", "CMD")["refused"][-2:] == ["WAY OUT  run, with java for jvaa:",
-                                                                  "  CMD -e apply_only=java"]
-    assert cassandra_apply_only("Java,medusa", "CMD")["refused"][-2:] == ["WAY OUT  run, with java for Java:",
-                                                                         "  CMD -e apply_only=java,medusa"]
+    assert cassandra_apply_only("jvaa", "CMD")["refused"][-2:] == [
+        "WAY OUT  run, with java for jvaa:", "  CMD -e apply_only=java"]
+    assert cassandra_apply_only("Java,medusa", "CMD")["refused"][-2:] == [
+        "WAY OUT  run, with java for Java:", "  CMD -e apply_only=java,medusa"]
     # one close to no part: no command to copy
     said = cassandra_apply_only("java,xyz", "CMD")["refused"]
     assert said[1] == "  xyz" and said[-1] == "WAY OUT  run it again, each part from the list above", said

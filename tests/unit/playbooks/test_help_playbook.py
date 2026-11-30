@@ -94,8 +94,8 @@ def test_help_reads_the_inventory_only(tmp_path):
     assert ('    "msg": [\n        "Plain text, without the quotes: callback_result_format = yaml in ansible.cfg'
             ' ([defaults])",\n        "",\n        "Cassandra help for the inventory') in out
     assert "rack2: node3 192.0.2.13 (seed), node4 192.0.2.14 (absent)" in out
-    assert ("$ ansible-playbook -i inventories/orders/hosts.yml --ask-vault-pass"
-            " community.cassandra.decommission_node -e cassandra_target_nodes=node4") in out
+    assert ("$ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.decommission_node"
+            " --ask-vault-pass -e cassandra_target_nodes=node4") in out
     assert ' \\\\",' not in out  # a list of lines: each command whole, to copy from
     assert "Vault-encrypted files not read (help decrypts nothing): group_vars/orders/secrets.yml." in out
     # the CQL user is in the file not read
@@ -119,7 +119,7 @@ def test_help_decrypts_nothing_even_with_the_vault_password(tmp_path):
     assert SECRET not in out and SECRET not in runbook
     assert "Vault-encrypted files not read (help decrypts nothing)" in out
     assert "cassandra_rack could not be read from the inventory alone" in out
-    assert "--vault-password-file vault_pass community.cassandra.status" in joined(out)  # no --ask-vault-pass added
+    assert "community.cassandra.status --vault-password-file vault_pass" in joined(out)  # no --ask-vault-pass added
     assert "--ask-vault-pass" not in out
 
 
@@ -151,7 +151,7 @@ def test_inline_vault_without_password_asks_for_it(tmp_path):
     (inv / "group_vars" / "orders" / "secrets.yml").write_text("cassandra_cql_password: !vault |\n%s\n" % secret)
     rc, out = run(tmp_path, "-i", "inventories/orders/hosts.yml")
     assert rc == 0, out
-    assert "--ask-vault-pass community.cassandra.status" in joined(out)
+    assert "community.cassandra.status --ask-vault-pass" in joined(out)
 
 
 def test_help_topic_under_the_yaml_result_format(tmp_path):
