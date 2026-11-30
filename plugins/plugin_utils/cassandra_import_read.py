@@ -432,6 +432,17 @@ def _read_line(tpl, live, ctx=None):
         seen = _read_text(text, live, text_value)
         if seen is not None and all(_read_condition(c, holds, seen) for c, holds in conditions):
             return _settled(seen, ctx)
+    # the stock line commented out otherwise by the node ("#key: 7" for "# key: 3"): that branch all the same, its
+    # variable off, as the old toggle {{ '' if x else '# ' }} read any comment (a value after "key: ", any text
+    # after "key:" when the stock line has none; never for a choice, y == 'group', which the old toggle read as is)
+    for conditions, text in alternatives:
+        key = re.match(r"^\s*#\s*([\w.]+):(.*)$", text)
+        seen = _Seen({}, {}, {}, {}, {})
+        after = "" if key and not key.group(2) else " "
+        if key and "{{" not in text and not any("==" in c for c, holds in conditions) \
+                and re.match(r"^\s*#\s*%s:%s" % (re.escape(key.group(1)), after), live) \
+                and all(_read_condition(c, holds, seen) for c, holds in conditions):
+            return _settled(seen, ctx)
     return None
 
 

@@ -128,7 +128,11 @@ def yaml_keys(text):
     too; those it writes whatever its variables: the same key active in every branch, no toggle before it; {key:
     the first variable of its first line, None if none})."""
     keys, always, variables = [], [], {}
-    for line in fold(text.split("\n")):
+    try:
+        logical = fold(text.split("\n"))
+    except ValueError:  # (your own template, a block of several lines in a branch: read line by line)
+        logical = text.split("\n")
+    for line in logical:
         # (each with the line it is in: the logical line, or a line a block adds)
         found = [(TOP_KEY.match(t), added(line)[0]) for dummy, t in branches(line)]
         found += [(TOP_KEY.match(t), t) for t in added_lines(line)]

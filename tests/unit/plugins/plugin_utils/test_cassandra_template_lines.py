@@ -95,3 +95,28 @@ def test_the_keys_a_cassandra_yaml_template_writes():
     assert "key_cache_size" in always and "cluster_name" in always and "file_cache_size" not in always
     assert variables["sstable"] == "cassandra_sstable_format" and variables["auto_bootstrap"] == "cassandra_auto_bootstrap"
     assert variables["commitlog_sync_period"] == "cassandra_commitlog_sync"
+
+
+def test_your_own_template_with_a_block_of_several_lines_read_line_by_line():
+    # (cassandra_config_template_overrides: any Jinja of yours; its keys read as before, no error)
+    keys, always, variables = lines.yaml_keys("cluster_name: x\n{% if a %}\nfoo: 1\nbar: 2\n{% else %}\nfoo: 3\n"
+                                              "{% endif %}\n")
+    assert sorted(set(keys)) == ["bar", "cluster_name", "foo"] and "cluster_name" in always
+
+
+@pytest.mark.parametrize("series", sorted(import_read.SERIES))
+@pytest.mark.parametrize("live", ["#allocate_tokens_for_local_replication_factor: 3",
+                                  "# allocate_tokens_for_local_replication_factor: 7",
+                                  "#  allocate_tokens_for_local_replication_factor: 3"])
+def test_a_stock_line_commented_out_otherwise_is_still_off(series, live):
+    # (the node's own comment of the line: its variable unset, as the old toggle read any comment)
+    env, ctx, dummy = import_read.load_role(series, {"default_ipv4": {"address": "10.0.0.1"}, "hostname": "n1"})
+    tpl = next(t for t in import_read.render_template(env, series, "cassandra.yaml", ctx)[0]
+               if "allocate_tokens_for_local_replication_factor:" in t)
+    assert import_read._read_line(tpl, live, ctx) == {"cassandra_allocate_tokens_for_local_replication_factor": ""}
+
+
+def test_a_line_a_block_adds_is_still_a_variable_s_line():
+    # (auto_bootstrap: written by a block after the line above it; a hand edit of it names its variable)
+    from ansible_collections.community.cassandra.plugins.filter import cassandra_import_convergence as conv
+    assert conv._carry("cassandra.yaml", "auto_bootstrap: false") == ("cassandra_auto_bootstrap", "false")
