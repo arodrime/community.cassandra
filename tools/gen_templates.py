@@ -52,12 +52,13 @@ TAIL = {"5.0": declared_tail([AUTO_BOOTSTRAP]), "4.1": TAIL_4X, "4.0": TAIL_4X}
 # Ends every cassandra.yaml template (renders nothing when empty)
 EXTRA = """{% set _extra = {} %}
 {% for key, value in cassandra_extra_settings.items() if key not in _cassandra_config_extra_sections %}
-{% set _ = _extra.update({key: value}) %}
+{%   set _ = _extra.update({key: value}) %}
 {% endfor %}
 {% if _extra %}
 
 # Settings no variable covers (cassandra_extra_settings)
-{{ _extra | to_nice_yaml(indent=2) }}{% endif %}"""
+{{ _extra | to_nice_yaml(indent=2) -}}
+{% endif %}"""
 # The audit logger's line: its parameters (cassandra_audit_logger_parameters) under its entry, then the sub-keys
 # cassandra_extra_settings adds to audit_logging_options (_cassandra_config_extra_sections), indented as the
 # section's other sub-keys (fixed for each series by section_indent)

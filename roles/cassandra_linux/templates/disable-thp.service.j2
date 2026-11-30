@@ -8,7 +8,7 @@ Description=Set Transparent Huge Pages (THP)
 
 [Service]
 Type=simple
-{# one echo per setting set: echo 'never' > /sys/kernel/mm/transparent_hugepage/enabled #}
+{# one echo per value set (cassandra_linux_thp_enabled, _defrag): echo 'never' > .../transparent_hugepage/enabled #}
 {% set commands = [] %}
 {% for name, value in _cassandra_linux_thp_set.items() %}
 {%   set _ = commands.append("echo '" ~ value ~ "' > /sys/kernel/mm/transparent_hugepage/" ~ name) %}

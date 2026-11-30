@@ -875,5 +875,7 @@ def test_runbook_says_how_to_find_a_setting():
                             "cassandra.yaml.j2")
     assert os.path.isfile(template)
     assert "\ngrep -n -B1 -A3 '<key>:' %s\n" % template in section
+    assert "\ngrep -n '^<variable>:' %s\n" % os.path.join(COLLECTION, "roles", "cassandra_config", "defaults",
+                                                          "main.yml") in section
     assert "\ngrep -Rnw <variable> inventories/orders\n" in section
     assert "`cassandra_extra_settings`" in section and runbook.endswith("group_vars).\n")

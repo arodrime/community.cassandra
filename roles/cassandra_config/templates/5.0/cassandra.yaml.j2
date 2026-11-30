@@ -2713,9 +2713,10 @@ auto_bootstrap: {{ (cassandra_auto_bootstrap | bool) | lower }}
 {% endif %}
 {% set _extra = {} %}
 {% for key, value in cassandra_extra_settings.items() if key not in _cassandra_config_extra_sections %}
-{% set _ = _extra.update({key: value}) %}
+{%   set _ = _extra.update({key: value}) %}
 {% endfor %}
 {% if _extra %}
 
 # Settings no variable covers (cassandra_extra_settings)
-{{ _extra | to_nice_yaml(indent=2) }}{% endif %}
+{{ _extra | to_nice_yaml(indent=2) -}}
+{% endif %}

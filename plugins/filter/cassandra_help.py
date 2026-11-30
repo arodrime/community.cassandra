@@ -979,11 +979,14 @@ def _find_a_setting(model, cwd):
     sets it (the collection's own path and the inventory's dir)."""
     series = sorted(set(SERIES_DIRS.get(str(v), "<series>") for c in _clusters(model) if c.hosts
                         for v in c.values("cassandra_version", c.defaults["cassandra_version"]))) or ["<series>"]
-    template = os.path.join(COLLECTION, "roles", "cassandra_config", "templates", "%s", "cassandra.yaml.j2")
+    role = os.path.join(COLLECTION, "roles", "cassandra_config")
+    template = os.path.join(role, "templates", "%s", "cassandra.yaml.j2")
     return ["## 4. Find a setting", "",
-            "The variable that sets a cassandra.yaml key, and its default (the stock line, commented out), are"
-            " next to the key in the role's template (series %s):" % ", ".join(series), "",
-            "```sh"] + ["grep -n -B1 -A3 '<key>:' %s" % (template % s) for s in series] + ["```", "",
+            "The variable that sets a cassandra.yaml key is next to the key in the role's template (series %s), with"
+            " the stock line when the stock file has it commented out; the role's defaults give its default:"
+            % ", ".join(series), "",
+            "```sh"] + ["grep -n -B1 -A3 '<key>:' %s" % (template % s) for s in series] + [
+            "grep -n '^<variable>:' %s" % os.path.join(role, "defaults", "main.yml"), "```", "",
             "Where the inventory sets that variable:", "",
             "```sh", "grep -Rnw <variable> %s" % _path(_inventory_dir(model), cwd), "```", "",
             "A key no variable covers: `cassandra_extra_settings` (`<key>: <value>` under it, in the cluster's"

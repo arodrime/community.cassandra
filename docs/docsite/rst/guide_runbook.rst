@@ -150,21 +150,24 @@ are. drift_fix leaves those to you anyway (step 4).
 Find a setting
 --------------
 
-You know the ``cassandra.yaml`` key; the role's template shows the variable that sets it and its default (the
-stock line, commented out). Then ``grep`` the variable in the inventory::
+You know the ``cassandra.yaml`` key; the role's template shows the variable that sets it (and, for a setting
+commented out in the stock file, the stock line). The role's defaults give its default; ``grep`` then finds it in
+the inventory (``<collections path>``: ``ansible-galaxy collection list community.cassandra``)::
 
-   $ ansible-galaxy collection list community.cassandra
-   $ grep -n -B1 -A3 'file_cache_size:' <collections path>/ansible_collections/community/cassandra/roles/cassandra_config/templates/5.0/cassandra.yaml.j2
-   806:{% if cassandra_file_cache_size %}
+   $ R=<collections path>/ansible_collections/community/cassandra/roles/cassandra_config
+   $ grep -n -B1 -A3 'file_cache_size:' $R/templates/5.0/cassandra.yaml.j2
+   806-{% if cassandra_file_cache_size %}
    807:file_cache_size: {{ cassandra_file_cache_size }}
    808-{% else %}
    809:# file_cache_size: 512MiB
    810-{% endif %}
+   $ grep -n '^cassandra_file_cache_size:' $R/defaults/main.yml
+   237:cassandra_file_cache_size: ""  # e.g. 512MiB
    $ grep -Rnw cassandra_file_cache_size inventories
 
 Use the series directory of your cluster (``4.0``, ``4.1`` or ``5.0``). A key no variable covers goes in
 ``cassandra_extra_settings`` (``<key>: <value>`` under it, in the cluster's ``group_vars``). ``RUNBOOK.md``
-(``help -e help_write=true``) gives the same two commands with your paths.
+(``help -e help_write=true``) gives the same commands with your paths.
 
 
 4. Align the inventory: drift_fix
