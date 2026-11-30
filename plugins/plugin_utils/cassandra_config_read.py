@@ -398,10 +398,14 @@ def mask_pem(line, inside):
 def masked(lines):
     """The lines of a file (their line ends kept), secrets masked."""
     out, state, continued, pem = [], None, False, False
-    for line in lines:
+    lines = list(lines)
+    # (a BEGIN with no END after it, e.g. in a comment: masked to the end of its line only, not the rest of the file)
+    last_end = max([i for i, line in enumerate(lines) if PEM_END.search(line)] or [-1])
+    for at, line in enumerate(lines):
         text = line.rstrip("\r\n")
         end = line[len(text):]
         text, pem = mask_pem(text, pem)
+        pem = pem and at < last_end
         indent = len(text) - len(text.lstrip())
         if state is not None:
             after = still_on(state, text)

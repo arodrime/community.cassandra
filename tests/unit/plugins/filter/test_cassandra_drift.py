@@ -865,3 +865,11 @@ def test_drift_fix_another_inventory_s_way_out_is_the_whole_dir():
     dummy, lines = fix_screen({"refused": ["billing.yml is not in the run's inventory"], "stop": "content",
                                "dir": "/x/inventories", "files": [], "aligned": [], "left": []})
     assert "    ansible-playbook -i inventories community.cassandra.drift_fix -e cassandra_hosts=prod --check" in lines
+
+
+def test_a_drift_fix_diff_masks_a_nested_secret_key():
+    # (rc4 integration audit F1: a dict sub-key named pw, in the context lines of a drift_fix diff)
+    before = "cassandra_extra_settings:\n  auth:\n    pw: zorglub\ncassandra_x: 1\n"
+    lines = cassandra_drift._fix_files([{"path": "group_vars/demo/main.yml", "before": before,
+                                         "after": before.replace("cassandra_x: 1", "cassandra_x: 2")}], True, 79)
+    assert "zorglub" not in "\n".join(lines) and any("pw: ****" in line for line in lines)

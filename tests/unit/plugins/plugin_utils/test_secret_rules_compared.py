@@ -69,3 +69,20 @@ def test_a_pem_private_key_masked_by_both_line_rules():
     assert node.masked([line + "\n" for line in pem]) == [line + "\n" for line in shown]
     line = 'k: "-----BEGIN RSA PRIVATE KEY-----MIIEzorglub-----END RSA PRIVATE KEY-----"'
     assert secrets.mask(line) == node.masked([line])[0] == 'k: "****"'
+
+
+def test_a_pem_begin_never_closed_masks_its_own_line_only():
+    # (rc4 integration audit F2: a BEGIN in a comment masked the rest of the file, a real change then unseen)
+    text = ["# paste a -----BEGIN RSA PRIVATE KEY----- block below", "cluster_name: x", "num_tokens: 16"]
+    shown = ["# paste a ****", "cluster_name: x", "num_tokens: 16"]
+    assert secrets.mask("\n".join(text)).split("\n") == shown
+    assert node.masked([line + "\n" for line in text]) == [line + "\n" for line in shown]
+
+
+@pytest.mark.parametrize("name", ["pw", "pass", "credentials", "credential"])
+def test_a_nested_key_named_as_a_secret_alone_masked_in_a_line(name):
+    # (rc4 integration audit F1: hidden() took auth: {pw: ...} for a secret, the line rule showed "pw: zorglub" in
+    # drift_fix's diff and its report)
+    assert secrets.hidden("cassandra_extra_settings", {"auth": {name: "zorglub"}})
+    assert secrets.mask("    %s: zorglub" % name) == "    %s: ****" % name
+    assert secrets.mask("bypass: 1\ncompass: 2\npw_file: /x") == "bypass: 1\ncompass: 2\npw_file: /x"

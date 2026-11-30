@@ -57,7 +57,10 @@ _KEY_NAME = re.compile("|".join(SECRET_WORDS + tuple(w + "$" for w in SHORT_WORD
 # not a path: a name ending in file or path, e.g. -Dcom.sun.management.jmxremote.password.file; not a YAML file's
 # name: group_vars/prod/secrets.yml:), a quote between the name and the colon (JSON, Python), then its value
 _ANYWHERE = "|".join(SECRET_WORDS + SHORT_WORDS)
-_OWN_NAME = r"(?<![\w.-])(?:" + "|".join(OWN_NAMES) + r")(?![\w.-])"
+# (a whole name pw, pass or credentials too, as for a variable: a nested key's, e.g. auth: {pw: ...}; not a path's
+# /credentials)
+_OWN_NAME = (r"(?:(?<![\w.-])(?:" + "|".join(OWN_NAMES) + r")|(?<![\w./-])(?:"
+             + "|".join(KEY_OWN_NAMES + ("credentials?",)) + r"))(?![\w.-])")
 _LINE_END = r"(?:" + "|".join(LINE_ENDINGS) + r")(?![\w.-])"
 _NAME_IN_LINE = (r"(?<![\w.-])[\w.-]*(?:" + _ANYWHERE + "|" + _LINE_END + "|" + _OWN_NAME
                  + r")[\w.-]*(?<![._-]file)(?<![._-]path)(?<!\.yml)(?<!\.yaml)[\"']?")
@@ -250,8 +253,12 @@ def mask(text):
     state = None  # how the value of the last secret goes on (_goes_on)
     continued = False  # the line before, of the value, ends with a backslash: this one goes on with it
     pem = False  # a PEM private key goes on to this line
-    for line in str(text).split("\n"):
+    lines = str(text).split("\n")
+    # (a BEGIN with no END after it, e.g. in a comment: masked to the end of its line only, not the rest of the text)
+    last_end = max([i for i, line in enumerate(lines) if PEM_END.search(line)] or [-1])
+    for at, line in enumerate(lines):
         line, pem = _mask_pem(line, pem)
+        pem = pem and at < last_end
         indent = len(line) - len(line.lstrip())
         if state is not None:
             after = _still_on(state, line)
