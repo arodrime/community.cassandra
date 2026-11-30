@@ -120,3 +120,12 @@ def test_a_line_a_block_adds_is_still_a_variable_s_line():
     # (auto_bootstrap: written by a block after the line above it; a hand edit of it names its variable)
     from ansible_collections.community.cassandra.plugins.filter import cassandra_import_convergence as conv
     assert conv._carry("cassandra.yaml", "auto_bootstrap: false") == ("cassandra_auto_bootstrap", "false")
+
+
+@pytest.mark.parametrize("series", sorted(import_read.SERIES))
+def test_allocate_tokens_given_as_the_text_none_renders_as_before(series):
+    # (the text 'None' is unset for the switch, written as it is in the commented line: rc4's bytes)
+    env, ctx, dummy = import_read.load_role(series, {"default_ipv4": {"address": "10.0.0.1"}, "hostname": "n1"})
+    rendered = import_read.render_template(env, series, "cassandra.yaml", dict(
+        ctx, cassandra_allocate_tokens_for_local_replication_factor="None"))[1]
+    assert "# allocate_tokens_for_local_replication_factor: None" in rendered

@@ -16,8 +16,9 @@ fold() gives the template's logical lines, one per line it writes:
   ("{% if x %}key: {{ x }}{% else %}# key: 3{% endif %}");
 - any other block (no else, a {% for %}, a {% set %}, a {# comment #}) writes lines after the line above it, or
   none: it goes at the end of that line, each of its lines after a newline.
-Jinja (trim_blocks, as Ansible renders) renders the folded text as the template. branches() gives a logical
-line's alternatives.
+The folded text, rendered without trim_blocks (the newline after a tag line already gone), gives what the template
+gives with trim_blocks, as Ansible renders it (but the file's last newline when a block ends the file). branches()
+gives a logical line's alternatives.
 """
 
 from __future__ import absolute_import, division, print_function

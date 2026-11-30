@@ -439,7 +439,7 @@ def _read_line(tpl, live, ctx=None):
         key = re.match(r"^\s*#\s*([\w.]+):(.*)$", text)
         seen = _Seen({}, {}, {}, {}, {})
         after = "" if key and not key.group(2) else " "
-        if key and "{{" not in text and not any("==" in c for c, holds in conditions) \
+        if key and not any("==" in c for c, holds in conditions) \
                 and re.match(r"^\s*#\s*%s:%s" % (re.escape(key.group(1)), after), live) \
                 and all(_read_condition(c, holds, seen) for c, holds in conditions):
             return _settled(seen, ctx)

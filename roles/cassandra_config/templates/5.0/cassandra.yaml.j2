@@ -60,7 +60,7 @@ num_tokens: {{ cassandra_num_tokens }}
 {% if cassandra_allocate_tokens_for_local_replication_factor | string not in ['', 'None'] %}
 allocate_tokens_for_local_replication_factor: {{ cassandra_allocate_tokens_for_local_replication_factor or '3' }}
 {% else %}
-# allocate_tokens_for_local_replication_factor: 3
+# allocate_tokens_for_local_replication_factor: {{ cassandra_allocate_tokens_for_local_replication_factor or '3' }}
 {% endif %}
 
 # initial_token allows you to specify tokens manually.  While you can use it with
