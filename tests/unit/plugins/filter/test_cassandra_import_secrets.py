@@ -174,6 +174,13 @@ def test_writing_again_gives_the_same_bytes():
     # two places whose names read the same: the second one numbered
     ({"cassandra_extra_settings": {"a.password": "x", "a_password": "y"}},
      'a_password: "{{ vault_cassandra_extra_settings_a_password_2 }}"', "_a_password_2: y\n"),
+    # the AxonOps agent's key (rc4: no secret word in its name before), not every *_key
+    ({"cassandra_axonops_key": "zorglub-0", "cassandra_extra_settings": {"key_cache_size": "100MiB"}},
+     'cassandra_axonops_key: "{{ vault_cassandra_axonops_key }}"\n', "vault_cassandra_axonops_key: zorglub-0\n"),
+    ({"cassandra_extra_settings": {"key_cache_size": "100MiB"}}, "  key_cache_size: 100MiB\n", None),
+    # a PEM private key, whatever its name
+    ({"cassandra_extra_settings": {"tls": "-----BEGIN PRIVATE KEY-----\nzorglubPEM\n-----END PRIVATE KEY-----"}},
+     'tls: "{{ vault_cassandra_extra_settings_tls }}"', "zorglubPEM"),
 ])
 def test_secret_values(variables, main, secrets):
     files = files_of(cassandra_inventory_layout([node("n1", **variables)], "Orders"))

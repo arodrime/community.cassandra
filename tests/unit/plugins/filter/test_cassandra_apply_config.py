@@ -253,6 +253,18 @@ def test_a_block_value_is_its_key_s_value(tmp_path):
     assert now != inventory  # their digests (the value before, the value after)
 
 
+def test_a_pem_private_key_under_any_name_never_shown(tmp_path):
+    # (rc4: a PEM private key's body masked whatever its key: here a name without a secret word in it)
+    def yml(body):
+        return YAML + "my_tls:\n  material: |\n    -----BEGIN EC PRIVATE KEY-----\n    %s\n" \
+            "    -----END EC PRIVATE KEY-----\n" % body
+    lines = view(Node(tmp_path, "node1", files={"cassandra.yaml": yml("zorglubOLD")},
+                      targets={"cassandra.yaml": yml("zorglubNEW")}))
+    assert "zorglub" not in str(lines)
+    # (its 3 lines masked: their digest the same whatever the key)
+    assert lines == [("cassandra.yaml", "my_tls.material", "**** ... (3 lines, 830fa84f)", "**** (another)", "node1")]
+
+
 def test_the_parsers():
     assert _yaml_settings(YAML.splitlines()) == {
         "cluster_name": ["Demo", 0], "max_hint_window": ["3h", 1], "client_encryption_options.enabled": ["false", 3],

@@ -203,6 +203,18 @@ def test_secrets_never_shown():
     assert "Also set, not settings of the nodes (how the roles and playbooks work): cassandra_jmx_password" in shown
 
 
+def test_the_axonops_key_and_a_pem_key_never_shown():
+    # (rc4 audit: cassandra_axonops_key, a PEM private key under a name without a secret word, printed in clear)
+    pem = "-----BEGIN PRIVATE KEY-----\nzorglubPEM\n-----END PRIVATE KEY-----\n"
+    values = every(cassandra_axonops_key="zorglub-0", cassandra_extra_settings={"tls_material": pem})
+    values["db3"]["cassandra_axonops_key"] = "zorglub-1"
+    result = sections(values)
+    assert "zorglub" not in text(result)
+    assert stock(result) == [("cassandra_axonops_key", "****", '""', "db1, db2"),
+                             ("cassandra_axonops_key", "**** (value 2)", '""', "db3"),
+                             ("cassandra_extra_settings", "****", "{}", "all")]
+
+
 def test_per_node_settings_not_counted():
     values = every(cassandra_cluster_name="Prod", cassandra_dc="dc2")
     for n, address in (("db1", "192.0.2.11"), ("db2", "192.0.2.12"), ("db3", "192.0.2.13")):
@@ -836,16 +848,16 @@ def test_drift_fix_says_what_git_status_showed(monkeypatch):
 
 
 def test_drift_fix_diff_masks_a_key_s_value_and_a_pem_block():
-    # (audit r4 A1: cassandra_axonops_key and a PEM key, no secret word in their names)
-    from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import _masked_vars
+    # (audit r4 A1: cassandra_axonops_key and a PEM key, no secret word in their names; the shared rule since rc4)
+    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import mask_lines
     text = ("cassandra_axonops_key: zorglub-AXKEY\ncassandra_ssl_server_key: |\n  -----BEGIN PRIVATE KEY-----\n"
             "  zorglubPEM\n  -----END PRIVATE KEY-----\nother: |\n  -----BEGIN RSA PRIVATE KEY-----\n  zorglubRSA\n"
             "  -----END RSA PRIVATE KEY-----\nkept: 1\n")
-    lines = _masked_vars(text)
+    lines = mask_lines(text.splitlines())
     assert "zorglub" not in "\n".join(lines) and lines[0] == "cassandra_axonops_key: ****" and lines[-1] == "kept: 1"
-    # (audit r5 C1: a PEM on one line: that line alone)
-    lines = _masked_vars('cert: "-----BEGIN PRIVATE KEY-----zorglub-----END PRIVATE KEY-----"\nkept: 1\n')
-    assert lines == ["****", "kept: 1"], lines
+    # (audit r5 C1: a PEM on one line: the key alone)
+    lines = mask_lines(['cert: "-----BEGIN PRIVATE KEY-----zorglub-----END PRIVATE KEY-----"', "kept: 1"])
+    assert lines == ['cert: "****"', "kept: 1"], lines
 
 
 def test_drift_fix_another_inventory_s_way_out_is_the_whole_dir():

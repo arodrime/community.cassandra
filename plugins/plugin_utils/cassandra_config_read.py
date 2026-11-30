@@ -370,12 +370,38 @@ USERINFO = re.compile(r"(?P<head>(?P<q>['\"])?[A-Za-z][\w+.-]*://(?P<user>[^\s/:
                       r"|(?:(?!(?P=q))[^\s/])+)@")
 
 
+# a PEM private key, whatever its key's name: each of its lines as **** (cassandra_secrets' PEM_BEGIN, PEM_END,
+# _mask_pem)
+PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+
+
+def mask_pem(line, inside):
+    """(line with its PEM private keys, from BEGIN to END, as ****; whether one goes on to the next line); inside:
+    the line before left one open."""
+    out = ""
+    while line:
+        if not inside:
+            begin = PEM_BEGIN.search(line)
+            if not begin:
+                return out + line, False
+            out, line, inside = out + line[:begin.start()], line[begin.start():], True
+        end = PEM_END.search(line)
+        kept = len(line) - len(line.lstrip()) if not out else 0  # (a line of the key alone: its indentation kept)
+        out += line[:kept] + "****"
+        if not end:
+            return out, True
+        line, inside = line[end.end():], False
+    return out, inside
+
+
 def masked(lines):
     """The lines of a file (their line ends kept), secrets masked."""
-    out, state, continued = [], None, False
+    out, state, continued, pem = [], None, False, False
     for line in lines:
         text = line.rstrip("\r\n")
         end = line[len(text):]
+        text, pem = mask_pem(text, pem)
         indent = len(text) - len(text.lstrip())
         if state is not None:
             after = still_on(state, text)

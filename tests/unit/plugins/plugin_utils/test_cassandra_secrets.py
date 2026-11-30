@@ -12,7 +12,7 @@ from ansible_collections.community.cassandra.plugins.plugin_utils import cassand
 @pytest.mark.parametrize("name", ["password", "passwd", "secret", "private_key", "sse_c_key", "access_key",
                                   "key_material", "auth_token", "api_token", "apitoken", "api_key", "apikey",
                                   "access_token", "bearer_token", "refresh_token", "session_token", "private_token",
-                                  "passphrase", "encryption_key", "ca_key"])
+                                  "passphrase", "encryption_key", "ca_key", "axonops_key"])
 def test_a_secret_word_anywhere_in_a_name(name):
     for key in (name, "cassandra_%s" % name, "my_%s_old" % name, name.upper()):
         assert secrets.hidden(key, "v1"), key
@@ -55,3 +55,26 @@ def test_an_ending_in_a_line(ending):
 
 def test_not_initial_token():
     assert not secrets.hidden("initial_token", "5") and secrets.mask("initial_token: 5") == "initial_token: 5"
+
+
+@pytest.mark.parametrize("name", ["key_cache_size_in_mb", "row_cache_keys_to_save", "partition_key", "num_tokens",
+                                  "cassandra_axonops_repository_key_url", "cassandra_axonops_tls_key_file"])
+def test_not_every_key(name):
+    assert not secrets.hidden(name, "5") and secrets.mask("%s: 5" % name) == "%s: 5" % name
+
+
+@pytest.mark.parametrize("kind", ["", "RSA ", "EC ", "ENCRYPTED "])
+def test_a_pem_private_key_s_body_whatever_its_name(kind):
+    pem = ["-----BEGIN %sPRIVATE KEY-----" % kind, "MIIEzorglub", "abc==", "-----END %sPRIVATE KEY-----" % kind]
+    text = "\n".join(["tls: |"] + ["  " + line for line in pem] + ["next: 1"])
+    assert secrets.mask(text).split("\n") == ["tls: |", "  ****", "  ****", "  ****", "  ****", "next: 1"]
+    assert secrets.hidden("tls", "\n".join(pem)) and secrets.hidden("x", {"a": ["\n".join(pem)]})
+    # on one line (a JSON string, escaped line ends): from BEGIN to END
+    line = '{"k": "-----BEGIN PRIVATE KEY-----\\nMIIEzorglub\\n-----END PRIVATE KEY-----\\n", "n": 1}'
+    assert secrets.mask(line) == '{"k": "****\\n", "n": 1}'
+
+
+def test_a_certificate_or_a_public_key_is_no_secret():
+    for text in ("-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----",
+                 "-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----"):
+        assert secrets.mask(text) == text and not secrets.hidden("cert", text)

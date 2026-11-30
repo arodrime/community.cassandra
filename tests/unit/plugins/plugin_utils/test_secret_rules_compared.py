@@ -46,6 +46,7 @@ RULES = [
     ("passphrase", True, False, False),
     ("encryption_key", True, False, False),
     ("aws_credentials", True, False, False),
+    ("cassandra_axonops_key", True, False, False),  # (an inventory variable: in no file the node diffs)
     # none of them
     ("num_tokens", False, False, False),
     ("initial_token", False, False, False),
@@ -58,3 +59,13 @@ def test_the_three_secret_rules(name, controller, on_node, medusa):
     line = "%s: hunter2" % name
     assert (secrets.mask(line) != line, node.masked([line]) != [line], bool(MEDUSA_KEY.search(name))) \
         == (controller, on_node, medusa)
+
+
+def test_a_pem_private_key_masked_by_both_line_rules():
+    # (medusa's rule: a key's name only)
+    pem = ["tls: |", "  -----BEGIN PRIVATE KEY-----", "  MIIEzorglub", "  -----END PRIVATE KEY-----", "next: 1"]
+    shown = ["tls: |", "  ****", "  ****", "  ****", "next: 1"]
+    assert secrets.mask("\n".join(pem)).split("\n") == shown
+    assert node.masked([line + "\n" for line in pem]) == [line + "\n" for line in shown]
+    line = 'k: "-----BEGIN RSA PRIVATE KEY-----MIIEzorglub-----END RSA PRIVATE KEY-----"'
+    assert secrets.mask(line) == node.masked([line])[0] == 'k: "****"'

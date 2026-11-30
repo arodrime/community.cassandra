@@ -28,10 +28,11 @@ MASK = "****"
 # --- the rule: which names are a secret's --------------------------------------------------
 
 # A word that makes a name a secret's wherever it is in it: db_password, sse_c_key and access_key (Medusa's),
-# my_api_token, a passphrase, an encryption_key
+# my_api_token, a passphrase, an encryption_key, cassandra_axonops_key (the AxonOps agent's; not every *_key:
+# not key_cache_size_in_mb, partition_key)
 SECRET_WORDS = ("password", "passwd", "secret", "private_key", "sse_c_key", "access_key", "key_material", "auth_token",
                 "api_?token", "api_?key", "access_token", "bearer_token", "refresh_token", "session_token",
-                "private_token", "passphrase", "encryption_key", "ca_key")
+                "private_token", "passphrase", "encryption_key", "ca_key", "axonops_key")
 # A short one: at the end of a variable's or setting's name (cassandra_pw; _kspw, _tspw: a keystore's and a
 # truststore's in a JVM option); inside a line, anywhere in a name
 SHORT_WORDS = ("_kspw", "_tspw", "_pw", "_pass")
@@ -90,6 +91,31 @@ USERINFO = re.compile(r"(?P<head>(?P<q>['\"])?[A-Za-z][\w+.-]*://(?P<user>[^\s/:
 
 # a line without any of these words holds no secret setting (looked for first: the patterns above are slow)
 SECRET_WORD = re.compile(r"(?i)" + _ANYWHERE + r"|(?:" + _LINE_END + "|" + _OWN_NAME + r")[\"']?\s*[:=]")
+
+
+# a PEM private key, whatever its key's name: from its -----BEGIN RSA PRIVATE KEY----- to its -----END ...-----,
+# each of its lines as **** (as a secret's lines under its key)
+PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+
+
+def _mask_pem(line, inside):
+    """(line with its PEM private keys, from BEGIN to END, as ****; whether one goes on to the next line); inside:
+    the line before left one open."""
+    out = ""
+    while line:
+        if not inside:
+            begin = PEM_BEGIN.search(line)
+            if not begin:
+                return out + line, False
+            out, line, inside = out + line[:begin.start()], line[begin.start():], True
+        end = PEM_END.search(line)
+        kept = len(line) - len(line.lstrip()) if not out else 0  # (a line of the key alone: its indentation kept)
+        out += line[:kept] + MASK
+        if not end:
+            return out, True
+        line, inside = line[end.end():], False
+    return out, inside
 
 
 def _in_flow(before):
@@ -218,11 +244,14 @@ def mask(text):
     key=value, "key": "value", -pw value, --password value, and the lines its
     value goes on to: a YAML block value (key: |), a plain value on more
     indented lines, a value under key: (a mapping, a list), a quote or a flow
-    [ { left open, a line ending with a backslash."""
+    [ { left open, a line ending with a backslash; a PEM private key too,
+    whatever its key."""
     out = []
     state = None  # how the value of the last secret goes on (_goes_on)
     continued = False  # the line before, of the value, ends with a backslash: this one goes on with it
+    pem = False  # a PEM private key goes on to this line
     for line in str(text).split("\n"):
+        line, pem = _mask_pem(line, pem)
         indent = len(line) - len(line.lstrip())
         if state is not None:
             after = _still_on(state, line)

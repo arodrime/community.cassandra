@@ -702,38 +702,6 @@ def _fix_table(aligned, items, nodes, width):
     return changes.screen((changes.NOW, changes.INVENTORY, "nodes"), rows, groups, named, width, "  ")
 
 
-# a vars file's key whose value is a key's (cassandra_axonops_key, an ssl key: no secret word in their names), and
-# a PEM private key's block (its lines, whatever their variable)
-_KEY_LINE = re.compile(r"""^(\s*-?\s*['"]?[\w.-]*_key['"]?\s*:)(\s*)(\S.*)?$""")
-_PEM = re.compile(r"-----(BEGIN|END) [A-Z ]*PRIVATE KEY-----")
-
-
-def _masked_vars(text):
-    """A vars file's lines as drift_fix shows them: secrets masked (mask_lines), a *_key's value and its block's
-    lines, a PEM private key's lines too."""
-    lines, block, pem = [], None, False
-    for line in text.splitlines():
-        depth = len(line) - len(line.lstrip())
-        if block is not None and line.strip() and depth > block:
-            lines.append(" " * depth + MASK)
-            continue
-        block = None
-        found = _PEM.search(line)
-        if pem or found:
-            ends = [m.group(1) for m in _PEM.finditer(line)]
-            pem = (pem or "BEGIN" in ends) and (not ends or ends[-1] != "END")
-            lines.append(" " * depth + MASK)
-            continue
-        key = _KEY_LINE.match(line)
-        if key and key.group(3):
-            if key.group(3)[0] in "|>":
-                block = depth
-            lines.append(key.group(1) + " " + (key.group(3) if key.group(3)[0] in "|>" else MASK))
-            continue
-        lines.append(line)
-    return mask_lines(lines)
-
-
 def _fix_files(files, diff, width):
     """The files drift_fix writes: each with how many variables it sets and takes out; diff: each one's unified
     diff (its secrets ****), never cut."""
@@ -750,7 +718,7 @@ def _fix_files(files, diff, width):
     if diff:
         for f in files:
             # (each whole text masked first: a secret's lines away from its key's masked too)
-            before, after = (_masked_vars(text or "") for text in (f["before"], f["after"]))
+            before, after = (mask_lines((text or "").splitlines()) for text in (f["before"], f["after"]))
             body = list(difflib.unified_diff(before, after, lineterm="", n=2))[2:]
             lines += [" "] + ["  " + line for line in changes.diff_lines("", f["path"], body)[1:]]
     return lines
