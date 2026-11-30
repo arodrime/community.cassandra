@@ -8,6 +8,7 @@ __metaclass__ = type
 
 import glob
 import os
+import re
 
 import yaml
 
@@ -56,6 +57,21 @@ def task_files():
 def test_no_package_or_service_facts_on_the_operations_way():
     found = sorted(set(path for path, found in task_files() for task in found if any(m in task for m in FACTS_MODULES)))
     assert found == sorted(FACTS_LEFT)
+
+
+def test_no_set_fact_reads_a_fact_it_sets_beside():
+    # set_facts merged to save tasks (a task less, a build of every node's variables less): each value is rendered
+    # before any is set, so one that read another of the same task would read its value of before the task
+    found = []
+    for path, tasks_found in task_files():
+        for task in tasks_found:
+            facts = task.get("ansible.builtin.set_fact") or task.get("set_fact")
+            if not isinstance(facts, dict):
+                continue
+            names = [n for n in facts if n != "cacheable" and n not in (task.get("vars") or {})]
+            found += ["%s :: %s :: %s reads %s" % (path, task.get("name"), name, other) for name in names for other in names
+                      if other != name and re.search(r"(?<![\w.'\"])%s\b" % re.escape(other), str(facts[name]))]
+    assert found == []
 
 
 def test_task_count_ceiling():
