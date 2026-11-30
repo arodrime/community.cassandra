@@ -378,8 +378,8 @@ def test_a_new_file_s_missing_dir_and_a_link_to_a_dir_are_refused(tmp_path):
         "host_vars/o1: a link to host_vars/n2/main.yml, which drift_fix would edit: edit them by hand"]
 
 
-ANOTHER = "%s may be another inventory reading the same group_vars and host_vars: drift_fix checks the run's alone" \
-          " (-i the whole dir, move it out, or edit by hand)"
+ANOTHER = "%s is not in the run's inventory: drift_fix checks the run's alone, and another inventory would read" \
+          " the same group_vars and host_vars (-i the whole dir, move it out, or edit by hand)"
 
 
 def test_another_inventory_in_the_dir_stops_it(tmp_path):
@@ -388,16 +388,21 @@ def test_another_inventory_in_the_dir_stops_it(tmp_path):
     for name, text in (("staging.yml", "all:\n  children:\n    dc1:\n      hosts:\n        s1: {}\n"),
                        ("other.txt", "[demo]\nzz ansible_host=192.0.2.99\n"), ("old.bak", "[demo]\nzz\n"),
                        (".staging.yml", "demo:\n  hosts:\n    zz4: {}\n"), ("sub/x.ini", "[demo]\nzz\n"),
-                       ("gen.yml", "plugin: ansible.builtin.generator\nlayers: {n: [a]}\n")):
+                       ("gen.yml", "plugin: ansible.builtin.generator\nlayers: {n: [a]}\n"),
+                       # (audit r7 A1: whatever its form: an INI section with a comment, groups and a scalar, TOML,
+                       # a host list, a vault password file: any file but the known ones)
+                       ("legacy.ini", "[legacy]  # the old ring\nn1\n"), ("mixed.yml", "demo: {hosts: {n2: {}}}\nzz: 1\n"),
+                       ("x.toml", "demo.hosts.n2 = {}\n"), ("adhoc", "n1 ansible_host=192.0.2.11\n"),
+                       ("vault_password", "zorglub\n")):
         root = inventory(tmp_path / name.replace("/", "_"), {"group_vars/demo.yml": "%s: true\n" % JMX,
                                                              "host_vars/n2.yml": "%s: false\n" % JMX, name: text})
         result = run(root, [JMX_SPLIT])
         assert result["stop"] == "content" and result["refused"] == [ANOTHER % name] and not result["files"], name
-    # (audit r5 B2: a text that reads as no inventory: a .gitignore, a README, a vault password file, ansible.cfg,
-    # requirements.yml, a linter's config)
+    # (audit r5 B2: the files known to be no inventory: a .gitignore, a README, ansible.cfg, requirements.yml, a
+    # linter's config)
     root = inventory(tmp_path / "ok", {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX,
                                        ".gitignore": "*.retry\n", "README.md": "# Inventory\n\nCluster: demo\n",
-                                       "vault_password": "zorglub vault-pw:42\n", "ansible.cfg": "[defaults]\nx = 1\n",
+                                       "ansible.cfg": "[defaults]\nx = 1\n",
                                        "requirements.yml": "collections:\n  - name: zorglub.x\n",
                                        ".yamllint": "extends: default\n"})
     assert run(root, [JMX_SPLIT])["refused"] == []
