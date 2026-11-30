@@ -468,7 +468,7 @@ def _logback_secret_lines(lines):
         commented = token.group(0) == "<!--" or (commented and token.group(0) != "-->")
         # (its text up to the next tag, a comment or a CDATA section between: never closed, it holds the secret
         # all the same; opened in a comment, up to the comment's end)
-        if text_from is not None and (name or closed or (noted and token.group(0) == "-->")):
+        if text_from is not None and ((token.group(0) == "-->") if noted else (name or closed) and not commented):
             found.update(range(text_from, first + 1))
             text_from = None
         if name:

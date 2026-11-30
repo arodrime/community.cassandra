@@ -642,6 +642,9 @@ def test_a_change_next_to_a_logback_secret_is_read(tmp_path, attribute, element)
     '  <password>\n      hunter2XX\n',
     '  <password>\n<![CDATA[\n      hunter2XX\n]]>\n',  # (round 1 rc4 B3: a CDATA, a comment before the value)
     '  <password>\n  <!-- db -->\n      hunter2XX\n',
+    '  <password>\n  <!-- <x/> -->\n      hunter2XX\n',  # (round 2 B1: a tag in a comment between)
+    '  <password>\n  <!-- see <a href=x> -->\n      hunter2XX\n',
+    '  <!-- <password>\n  <x/>\n   hunter2XX\n -->\n',
 ])
 def test_a_logback_secret_never_in_clear_in_a_comment_or_a_broken_file(tmp_path, text):
     # (round 5 A2)
