@@ -15,6 +15,7 @@ cassandra_inventory_files: cassandra_inventory_layout's layout -> the files to
     write, passwords apart, variables grouped by subject.
 cassandra_inventory_generated: a file's content -> the same with the import's
     first line (naming the cluster).
+cassandra_inventory_diff: the files to write -> their --diff, secrets masked.
 cassandra_leading_comments: a file's text -> its lines before the first line
     of data (what tells an earlier import's file).
 cassandra_inventory_file_heads: the inventory dir's files as read -> what of
@@ -47,6 +48,7 @@ from ansible.errors import AnsibleFilterError
 from ansible.module_utils.common.text.converters import to_bytes, to_text
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible_collections.community.cassandra.plugins.filter.cassandra_repository_import import SERIES_TOKEN
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_config_read as config_read
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_secrets
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import (
     APPENDERS, ENV_END, LOGBACK_END)
@@ -784,6 +786,26 @@ def cassandra_inventory_generated(content, cluster, path=""):
     if str(path).endswith(".j2"):
         return _as_is("{%s #}\n%s" % (GENERATED % cluster, content))
     return _as_is(GENERATED % cluster + "\n" + content)
+
+
+def cassandra_inventory_diff(files, before, modes, cluster, hosts=None):
+    """files (cassandra_inventory_files'), before: {path: text} and modes: {path: mode} of the files there, cluster
+    (its group), hosts: {path: text} of the hosts file -> --diff of the ones there that change, as apply_config's: the
+    secrets masked (Ansible's own diff would show them), a mode that changes said. A new file and a secrets.yml
+    (its keys are not all secret names) are not shown."""
+    lines = []
+    written = [(f["path"], cassandra_inventory_generated(f["content"], cluster, f["path"]))
+               for f in files if not f["secret"]] + sorted((hosts or {}).items())
+    for path, text in written:
+        if path not in modes:
+            continue
+        if path not in before:
+            lines.append("%s: not read (over 1 MB), its diff not shown" % path)
+        elif before[path] != text:
+            lines += config_read.diff_lines(path, before[path].splitlines(True), text.splitlines(True))[1].splitlines()
+        if modes[path] != "0644":
+            lines.append("%s: mode %s -> 0644" % (path, modes[path]))
+    return lines
 
 
 def written_for(text):

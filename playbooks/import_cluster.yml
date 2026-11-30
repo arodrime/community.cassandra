@@ -1171,6 +1171,10 @@
           or lookup('ansible.builtin.config', 'DEFAULT_VAULT_PASSWORD_FILE') | default('', true)) | string | expanduser }}
     _vault: "{{ _vault_file != '' }}"
     _hosts_file: "{{ _layout.cluster_group ~ '.yml' }}"
+    _hosts_text: "{{ (('' if _self_check_ok | bool else '# NOT VALID: the import self-check failed, see '
+                                                    ~ (_report_dir ~ '/report.txt') | relpath(_dir) ~ '\n')
+                    ~ _layout.hosts | community.cassandra.cassandra_inventory_yaml)
+                   | community.cassandra.cassandra_inventory_generated(_layout.cluster_group) }}"
     # CQL authentication on a node read: the operations that read the replication need a CQL login
     _cql_on: >-
       {{ _nodes | default([]) | selectattr('read') | map(attribute='vars') | map(attribute='cassandra_authenticator', default='')
@@ -1750,13 +1754,19 @@
               {%- endfor -%}
               {{ out }}
 
-        # known as an earlier import's by their layout only (no first line), or taken over: kept as <file>.<date>~
+        # --diff: the files there that change, their secrets masked as apply_config's (the writes below: no diff of
+        # their own, it would show them)
         - name: Say the inventory is written
           ansible.builtin.debug:
-            msg: "{{ ('Comparing the inventory with ' if ansible_check_mode else 'Writing the inventory to ') ~ _dir }}..."
+            msg: >-
+              {{ [('Comparing the inventory with ' if ansible_check_mode else 'Writing the inventory to ') ~ _dir ~ '...']
+                 + (_files | community.cassandra.cassandra_inventory_diff(import_cluster_existing_text,
+                      import_cluster_existing_modes, _layout.cluster_group, {_hosts_file: _hosts_text})
+                    if ansible_diff_mode else []) }}
           vars:
             cassandra_output: true
 
+        # known as an earlier import's by their layout only (no first line), or taken over: kept as <file>.<date>~
         - name: Keep a backup of the files it removes that do not say they are its
           ansible.builtin.copy:
             src: "{{ _dir }}/{{ item }}"
@@ -1806,20 +1816,15 @@
         # (one there as it would be written, its mode too, left alone: as copy would, without its module run)
         - name: Write the hosts file
           ansible.builtin.copy:
-            content: "{{ _content }}"
+            content: "{{ _hosts_text }}"
             dest: "{{ _dir }}/{{ _hosts_file }}"
             mode: "0644"
             backup: "{{ _hosts_file in _leftovers.replaced | default([]) }}"  # not an import's
           register: import_cluster_wrote_hosts
-          diff: "{{ ansible_diff_mode | bool and _hosts_file in import_cluster_existing_modes }}"  # (--diff) a new file: listed on the screen, not shown whole
+          diff: false  # (--diff: shown above, masked)
           when: >-
             not (import_cluster_existing_modes[_hosts_file] | default('') == '0644'
-                 and import_cluster_existing_text[_hosts_file] | default(none) == _content)
-          vars:
-            _content: "{{ (('' if _self_check_ok | bool else '# NOT VALID: the import self-check failed, see '
-                                                           ~ (_report_dir ~ '/report.txt') | relpath(_dir) ~ '\n')
-                           ~ _layout.hosts | community.cassandra.cassandra_inventory_yaml)
-                          | community.cassandra.cassandra_inventory_generated(_layout.cluster_group) }}"
+                 and import_cluster_existing_text[_hosts_file] | default(none) == _hosts_text)
 
         # Passwords found in the config go to secrets.yml files next to the other variables: encrypted as a whole
         # with ansible-vault (Ansible reads vaulted vars files) with the vault password above, else written 0600
@@ -1839,7 +1844,7 @@
             label: "{{ item.path }}"
           register: import_cluster_wrote_vars
           no_log: "{{ item.secret }}"
-          diff: "{{ ansible_diff_mode | bool and item.path in import_cluster_existing_modes }}"  # (--diff) a new file: listed on the screen, not shown whole
+          diff: false  # (--diff: shown above, masked)
           # a vaulted file already there with the same content is left as it is (not encrypted again); one in clear
           # there as it would be written, its mode too, also (as copy would, without its module run)
           when: >-

@@ -17,6 +17,7 @@ cassandra_inventory_files: that layout -> the files to write, passwords apart,
     variables grouped by subject.
 cassandra_inventory_generated: a file's content -> the same with the import's
     first line (naming the cluster).
+cassandra_inventory_diff: the files to write -> their --diff, secrets masked.
 cassandra_inventory_leftovers: the inventory dir's files -> the ones of an
     earlier import to remove, keep or replace, and the conflicts with others.
 cassandra_inventory_same_secret: a vaulted file, a content -> whether writing
@@ -69,8 +70,8 @@ __metaclass__ = type
 
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import cassandra_import_error
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import (
-    cassandra_import_kept_ansible_host, cassandra_import_kept_last, cassandra_inventory_file_heads, cassandra_inventory_files,
-    cassandra_inventory_generated, cassandra_inventory_leftovers, cassandra_inventory_own_values,
+    cassandra_import_kept_ansible_host, cassandra_import_kept_last, cassandra_inventory_diff, cassandra_inventory_file_heads,
+    cassandra_inventory_files, cassandra_inventory_generated, cassandra_inventory_leftovers, cassandra_inventory_own_values,
     cassandra_inventory_restyled, cassandra_inventory_same_secret, cassandra_inventory_yaml, keep_parts_option, leading_comments)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_jvm import cassandra_jmx_files
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_config import (
@@ -98,6 +99,7 @@ class FilterModule(object):
             "cassandra_inventory_user_files": cassandra_inventory_user_files,
             "cassandra_inventory_files": cassandra_inventory_files,
             "cassandra_inventory_generated": cassandra_inventory_generated,
+            "cassandra_inventory_diff": cassandra_inventory_diff,
             "cassandra_inventory_leftovers": cassandra_inventory_leftovers,
             "cassandra_inventory_same_secret": cassandra_inventory_same_secret,
             "cassandra_inventory_own_values": cassandra_inventory_own_values,

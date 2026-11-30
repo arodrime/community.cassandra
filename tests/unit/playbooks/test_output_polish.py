@@ -6,6 +6,7 @@ __metaclass__ = type
 # --diff, rendered from the playbooks themselves.
 
 import os
+import re
 import warnings
 
 import pytest
@@ -108,17 +109,51 @@ def test_a_setting_that_differs_stops_with_a_sentence():
     assert "_cassandra_service_seeds" not in msg and "{" not in msg
 
 
-def test_the_import_shows_no_whole_new_file_under_diff():
-    play = load("playbooks", "import_cluster.yml")
-    found = {t["name"]: t for p in play for t in tasks(p.get("tasks")) if "name" in t}
-    hosts, files = found["Write the hosts file"], found["Write group_vars and host_vars"]
-    existing = {"hosts.yml": "0644", "group_vars/prod/main.yml": "0644"}
-    for on in (True, False):  # without --diff: none (the keyword sets the diff mode, it does not only narrow it)
-        v = dict(import_cluster_existing_modes=existing, ansible_diff_mode=on)
-        assert render(hosts["diff"], _hosts_file="hosts.yml", **v) is on
-        assert render(hosts["diff"], _hosts_file="prod.yml", **v) is False
-        assert render(files["diff"], item={"path": "group_vars/prod/main.yml"}, **v) is on
-        assert render(files["diff"], item={"path": "host_vars/node1.yml"}, **v) is False
+# the modules that write a file, and what names the inventory dir in their dest (import_cluster, drift_fix: _dir)
+WRITERS = ("copy", "template", "lineinfile", "blockinfile", "replace")
+INVENTORY_DEST = re.compile(r"\b(_dir|inventory_dir)\b")
+
+
+def test_no_inventory_write_shows_ansible_s_diff():
+    """Ansible's --diff of a file shows it unmasked (an operator's -D...password=x on its - line): every task that
+    writes in the inventory dir has diff: false (the playbook shows it masked) or no_log: true (hides the diff)."""
+    found = []
+    for path in ["playbooks/" + f for f in os.listdir(os.path.join(TOP, "playbooks")) if f.endswith(".yml")] + [
+            os.path.relpath(os.path.join(d, f), TOP) for d, dummy, files in os.walk(os.path.join(TOP, "roles"))
+            if os.sep + "tasks" in d for f in files if f.endswith(".yml")]:
+        tree = load(path)
+        for t in tasks(sum([p.get("tasks") or [] for p in tree], []) if path.startswith("playbooks/") else tree):
+            args = next((v for k, v in t.items() if k.split(".")[-1] in WRITERS and isinstance(v, dict)), None)
+            if args and INVENTORY_DEST.search(str(args.get("dest") or args.get("path") or "")):
+                found.append(t["name"])
+                assert t.get("diff") is False or t.get("no_log") is True, "%s: %s" % (path, t["name"])
+    assert {"Write the hosts file", "Write group_vars and host_vars", "Write the values in the cluster's files",
+            "Keep a backup of the files it removes that do not say they are its"} <= set(found)
+
+
+def test_the_import_shows_its_diff_masked():
+    """--diff: the files there that change, as apply_config's (secrets ****), a mode that changes said; a new file,
+    a secrets.yml, nothing without --diff."""
+    msg = {t["name"]: t for p in load("playbooks", "import_cluster.yml") for t in tasks(p.get("tasks"))
+           if "name" in t}["Say the inventory is written"]["ansible.builtin.debug"]["msg"]
+    head = "# Written by community.cassandra.import_cluster for prod: the next import replaces it. Your own settings:" \
+           " other files.\n"
+    main = "group_vars/prod/main.yml"
+    v = dict(_dir="/inv", ansible_check_mode=True, _hosts_file="prod.yml", _hosts_text=head + "all: {}\n",
+             _layout={"cluster_group": "prod"},
+             import_cluster_existing_text={"prod.yml": head + "all: {}\n", "group_vars/prod/secrets.yml": "x: 1\n",
+                                           main: head + "jvm:\n  - -Dcom.example.store.password=S3cret-Old\n"},
+             import_cluster_existing_modes={"prod.yml": "0664", main: "0644", "group_vars/prod/secrets.yml": "0600"},
+             _files=[{"path": main, "secret": False, "content": "jvm:\n  - -Dcom.example.store.password={{ x }}\n"},
+                     {"path": "group_vars/prod/secrets.yml", "secret": True, "content": "x: S3cret-New\n"},
+                     {"path": "host_vars/n1/main.yml", "secret": False, "content": "a: 1\n"}])
+    assert render(msg, ansible_diff_mode=False, **v) == ["Comparing the inventory with /inv..."]
+    shown = render(msg, ansible_diff_mode=True, **v)
+    assert shown == ["Comparing the inventory with /inv...",
+                     "--- %s (live)" % main, "+++ (new)", "@@ -1,3 +1,3 @@", " " + head.rstrip("\n"), " jvm:",
+                     "-  - -Dcom.example.store.password=****", "+  - -Dcom.example.store.password=****",
+                     "prod.yml: mode 0664 -> 0644"]
+    assert "S3cret" not in str(shown) and "host_vars" not in str(shown)
 
 
 def test_add_node_cleanup_recap_is_the_cleanup_s():

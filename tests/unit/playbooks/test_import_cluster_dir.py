@@ -159,8 +159,9 @@ def test_vault_password_script(tmp_path, monkeypatch):
 
 def test_every_file_written_is_marked():
     """hosts.yml, the vars files and report.txt start with the line that tells a re-import they are its own."""
-    for name in ("Write the hosts file", "Write group_vars and host_vars", "Write report.txt and report.details.txt"):
-        assert "community.cassandra.cassandra_inventory_generated(_layout.cluster_group)" in str(TASKS[name]), name
+    for text in (WRITE_VARS["_hosts_text"], TASKS["Write group_vars and host_vars"],
+                 TASKS["Write report.txt and report.details.txt"]):
+        assert "community.cassandra.cassandra_inventory_generated(_layout.cluster_group)" in str(text)
 
 
 @pytest.mark.parametrize("path, client", [("/k/vault-client", True), ("/k/vault-client.py", True),
@@ -312,8 +313,8 @@ def test_stop_on_another_clusters_files():
 def test_invalid_hosts_file_points_to_the_report(report_dir, line):
     variables = write_vars(_report_dir=report_dir, _self_check_ok=False)
     variables["_layout"]["hosts"] = {"all": {}}
-    assert TASKS["Write the hosts file"]["ansible.builtin.copy"]["content"] == "{{ _content }}"
-    content = render(TASKS["Write the hosts file"]["vars"]["_content"], **variables)
+    assert TASKS["Write the hosts file"]["ansible.builtin.copy"]["content"] == "{{ _hosts_text }}"
+    content = render(WRITE_VARS["_hosts_text"], **variables)
     assert content.split("\n")[1] == line
 
 
@@ -815,7 +816,7 @@ def test_files_that_would_not_change_left_alone(secret, mode, same, written):
         "{# Written by community.cassandra.import_cluster for cluster_a: the next import replaces it. Your own" \
         " settings: other files. #}\n<x/>\n"
     hosts = TASKS["Write the hosts file"]
-    variables.update(_content=text, import_cluster_existing_text={"cluster_a.yml": text} if same else {},
+    variables.update(_hosts_text=text, import_cluster_existing_text={"cluster_a.yml": text} if same else {},
                      import_cluster_existing_modes={"cluster_a.yml": mode} if mode else {})
     assert render("{{ %s }}" % hosts["when"], **variables) is not (mode == "0644" and same)  # (always 0644)
 
