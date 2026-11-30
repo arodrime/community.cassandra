@@ -109,6 +109,7 @@ def test_a_stack_set_twice_is_flagged_with_the_one_the_jvm_takes():
                        cassandra_jvm17_extra_options=["-Djavax.net.ssl.keyStorePassword=OtherS3cret"])
     out = cassandra_config_import(files, "50x", FACTS, java="17")
     # (each password moved to a secret: as Ansible gives it to drift, resolved)
+
     def secret(m):
         return out["vars"][m.group(1)]
     resolved = dict(out, vars=dict(

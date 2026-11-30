@@ -5,8 +5,8 @@ minor_changes:
     nor counts of entries to review in the head (``1 TODO`` when there are steps; the ops callback no longer colours
     the IMPORT line green), a shorter ``expected:`` under ``apply_config --check --diff``. A value not compared, a
     vaulted file not read and the settings of your files the nodes' values were kept over are said under in sync
-    with Ansible, the inventory of ``ansible.cfg`` a ``-i`` run did not read under it; a snippet of yours no longer read and a replace flag in a
-    file kept by hand are TODO steps; the values of your files the nodes do not have are listed in
+    with Ansible, the inventory of ``ansible.cfg`` a ``-i`` run did not read under it; a snippet of yours no longer read and a replace flag (in a
+    file kept by hand, or carried into a variable) are TODO steps; the values of your files the nodes do not have are listed in
     ``report.details.txt`` (FOR INFO).
   - >-
     drift - a WORTH A LOOK section, after BETWEEN NODES: what works but deserves a look, each finding with its nodes,

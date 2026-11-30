@@ -44,7 +44,7 @@ from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_impo
     vars_sort_key)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_nodes import CONFIG_FILE
 from ansible_collections.community.cassandra.plugins.filter.cassandra_os import NO_EFFECT_NOTE
-from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious import REPLACE
+from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious import REPLACE, suspicious
 from ansible_collections.community.cassandra.plugins.filter.cassandra_output import terminal_width
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
@@ -1077,7 +1077,9 @@ def _todo_steps(report, allow_unread, self_check_ok, self_check_error, check_ite
 
 def _kept_replace_steps(report):
     """A TODO step per replace flag left in a file kept by hand (cassandra_config_keep_files): its line, its file,
-    its nodes (a file Ansible writes: under HAND EDITS) -> [_Step]."""
+    its nodes (a file Ansible writes: under HAND EDITS); and per one carried into a variable (the JVM's extra
+    options, the unit's environment: cassandra_suspicious' replace_address, the nodes read being ring members) ->
+    [_Step]."""
     found = {}
     for n in report.read:
         kept, current = (n.get("keep") or {}).get("cassandra_config_keep_files") or [], ""
@@ -1091,7 +1093,11 @@ def _kept_replace_steps(report):
                   "the line %s: the next start of these nodes, members of the ring already, would fail or replace a"
                   " node again; Ansible leaves the file as it is (cassandra_config_keep_files)" % line,
                   "on each of these nodes, delete the line from %s" % f, "the next import no longer lists it")
-            for (f, line), members in sorted(found.items())]
+            for (f, line), members in sorted(found.items())] + [
+        _Step("Remove the replace flag from the inventory on %s" % _who(report, names), text.format(
+            nodes=_who(report, names)), "%s, then apply_config" % fix, "the next import no longer lists it")
+        for row, names, text, fix in suspicious(dict((n["name"], n.get("vars") or {}) for n in report.read),
+                                                report.names) if row == "replace_address"]
 
 
 def _unread_step(report, again):

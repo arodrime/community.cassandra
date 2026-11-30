@@ -194,7 +194,7 @@ _WAIT = re.compile(r"\S+  \S.*  (waiting  .*  \d+[smhd]\S*/\d+[smhd]\S*|(all bac
 PLAN_COLOUR = "PROGRESS"
 _WARNING = re.compile(r"WARNING\b")  # wherever it is indented
 # the colour of a message line by its start, the lines indented under it the same (import_cluster's IMPORT line: read
-# with the verdict under it, _import_head)
+# with the lines under it, _import_head: red when they say FAILED)
 _COLOURS = (
     (re.compile(r"(REFUSED|FAILED|STOPPED|NOT HEALTHY|UNREACHABLE|SELF-CHECK FAILED)\b"), "COLOR_ERROR"),
     (re.compile(r"\[\d+/\d+\] .*\b(STALLED|FAILED|TOO LONG|STOPPED|REFUSED)\b"), "COLOR_ERROR"),

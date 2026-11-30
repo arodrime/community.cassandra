@@ -1280,7 +1280,8 @@ drift_details=true`` shows BETWEEN NODES and OFF STOCK whole on the screen too. 
 - **WORTH A LOOK**: what works but deserves a look, each finding with its nodes, why, what to do and the id that
   keeps it on purpose (``cassandra_settings_kept_on_purpose``), one fact a line: the settings ``health_check``'s
   SETTINGS TO REVIEW finds too (a heap too small for the RAM, no authentication on a reachable address, a size far
-  over Cassandra's default, a JVM option set twice or worth a look, a later release's stock line switched off...),
+  over Cassandra's default, a JVM option set twice or worth a look, a later release's stock line switched off...;
+  not a replace flag, which needs the ring: ``health_check`` and the operations' plans say it, and the import a TODO step),
   and what the nodes run beside their settings, read on them with the brief part of ``import_cluster``'s OS script
   (no kernel settings, limits, swap, time sync nor firewall; 120 seconds at most a node): transparent huge pages on,
   a large read-ahead on the data SSDs (and tuned setting it again), the unit's ``Restart=`` other than

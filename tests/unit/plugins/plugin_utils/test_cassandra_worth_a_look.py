@@ -196,7 +196,8 @@ def test_medusa_installed_not_set_up():
     found = findings(every(), nodes=read([], "", {"install": True, "ini": False}))
     assert [(f.what, f.why, f.todo, f.id) for f in found] == [(
         "Medusa installed, no /etc/medusa/medusa.ini", ["it is not set up there"],
-        ["nothing to do if the backups are made another way; cassandra_medusa sets it up"], "medusa_not_set_up")]
+        ["nothing to do if the backups are made another way",
+         "to set it up: cassandra_medusa (cassandra_medusa_enabled: true)"], "medusa_not_set_up")]
 
 
 def test_what_the_nodes_run_kept_on_purpose_by_its_id():

@@ -305,7 +305,7 @@ def _later_stock(values, node):
         removed = "cassandra_%s_removed_options" % name.split("-")[0]
         stock = set(line for dummy, line in _template_options(series, name) if line)
         for line in [line for line in lines if line in (values.get(removed) or []) and line in stock]:
-            found.append(("{nodes}: %s not in %s (switched off in %s): %s" % (line, name, removed, lines[line][0]),
+            found.append(("{nodes}: %s not in %s (switched off in %s): %s" % (line, name, removed, lines[line]),
                           "to have it: take it out of %s, then apply_config" % removed))
     return found
 

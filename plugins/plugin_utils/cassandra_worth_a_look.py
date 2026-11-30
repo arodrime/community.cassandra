@@ -168,7 +168,8 @@ def os_findings(nodes):
         if medusa.get("install") and not medusa.get("ini"):
             add("medusa_not_set_up", "Medusa installed, no /etc/medusa/medusa.ini",
                 ["it is not set up there"],
-                ["nothing to do if the backups are made another way; cassandra_medusa sets it up"], n["name"])
+                ["nothing to do if the backups are made another way",
+                 "to set it up: cassandra_medusa (cassandra_medusa_enabled: true)"], n["name"])
     return [(row, text, members, list(why), list(todo)) for (row, text, why, todo), members in found.items()]
 
 

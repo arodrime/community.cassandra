@@ -1080,6 +1080,18 @@ def test_replace_flag_in_a_file_kept_by_hand_said_too():
     assert 'the line JVM_OPTS="$JVM_OPTS -Dcassandra.replace_address=10.0.0.9": the next start' in todo[1]
 
 
+def test_replace_flag_carried_into_a_variable_a_todo_step():
+    # (audit) drift does not read the ring: the import, whose nodes read are ring members, says it
+    nodes = [node(1), node(2)]
+    nodes[0]["vars"]["cassandra_jvm_extra_options"] = ["-Dcassandra.replace_address_first_boot=10.0.0.9"]
+    todo = [" ".join(line.split()) for line in section(report(nodes, details=False), "TODO")]
+    assert todo[0] == "1. Remove the replace flag from the inventory on node1 (1 node)"
+    assert todo[1].startswith("replace flag -Dcassandra.replace_address_first_boot=10.0.0.9 in"
+                              " cassandra_jvm_extra_options on node1 (1 node): the node is a member of the ring")
+    assert "run: remove -Dcassandra.replace_address_first_boot=10.0.0.9 from cassandra_jvm_extra_options, then" \
+        " apply_config" in " ".join(todo)
+
+
 def test_a_suspicious_setting_does_not_change_whom_the_other_settings_are_for():
     # the WARNING names node1; the settings every node has are still for all of them
     nodes = [node(i) for i in range(1, 4)]
