@@ -111,7 +111,7 @@ def branches(line):
 def added_lines(line):
     """The lines the blocks after a logical line may add, their tags left out (cassandra.yaml's auto_bootstrap)."""
     text = re.sub(r"\{%.*?%\}|\{#.*?#\}", "", added(line)[1])
-    return [t for t in text.split("\n")[1:]]
+    return text.split("\n")[1:]
 
 
 # a cassandra.yaml line's top-level key, active (maybe behind a {{ toggle }})
