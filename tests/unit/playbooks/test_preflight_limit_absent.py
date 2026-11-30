@@ -65,3 +65,17 @@ def test_a_retry_file_is_read_as_the_limit(tmp_path):
     (tmp_path / "retry").write_text("a3\n")
     rc, out = run(tmp_path, "@%s" % (tmp_path / "retry"))
     assert "REFUSED  alpha  nothing was changed" in out and "Could not match" not in out, out
+
+
+def test_remove_dead_node_target_is_not_said_left_out():
+    # (round 3 B: remove_dead_node's target is the host marked absent it removes)
+    import yaml
+    from ansible_collections.community.cassandra.tests.unit.helpers import render
+    path = __file__.split("/tests/")[0] + "/playbooks/preflight.yml"
+    with open(path, encoding="utf-8") as f:
+        play = yaml.safe_load(f)[1]
+    dead = render(play["vars"]["_cassandra_preflight_dead"], _cassandra_preflight_target="dead",
+                  cassandra_target_nodes="a3")
+    assert dead == ["a3"]
+    assert render(play["vars"]["_cassandra_preflight_dead"], _cassandra_preflight_target="leave",
+                  cassandra_target_nodes="a3") == []

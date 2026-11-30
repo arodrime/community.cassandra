@@ -56,7 +56,9 @@
     _cassandra_preflight_limited_absent: >-
       {{ [] if _cassandra_preflight_adding is defined
          else _cassandra_preflight_limited | select('in', query('community.cassandra.cassandra_nodes', state='absent'))
-              | reject('in', _cassandra_preflight_nodes) | list }}
+              | reject('in', _cassandra_preflight_nodes) | reject('in', _cassandra_preflight_dead) | list }}
+    # (remove_dead_node's target: the host it removes, marked absent)
+    _cassandra_preflight_dead: "{{ [cassandra_target_nodes | default('')] if _cassandra_preflight_target | default('') == 'dead' else [] }}"
   tasks:
     # first: each node its own facts before any run_once task (ansible/ansible#87148)
     - name: Give each node its own facts
