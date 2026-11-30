@@ -393,7 +393,7 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     counts: {stock, between, kept}}. Secrets shown ****. No file is named: where a value is set is Ansible's
     precedence, the grep finds the files."""
     width = min(SCREEN_WIDTH, terminal_width()) if width == "terminal" else int(width) if width else REPORT_WIDTH
-    values, by_name, everyone, rows, drift, other, per_node, items = _read(values, nodes, cluster, facts)
+    values, by_name, everyone, rows, dummy, other, per_node, items = _read(values, nodes, cluster, facts)
     commands = _commands(inventory, default_inventory, hosts, cwd)
     groups = named_groups([{"name": n, "dc": by_name[n].get("dc"), "rack": by_name[n].get("rack")} for n in everyone])
 
@@ -733,8 +733,9 @@ FIX_WAY_OUT = {
     "content": "move that file out of the inventory dir (or give -i a dir of the inventory alone), or edit by"
                " hand where these find each setting, then run drift:",
     "read": "correct what Ansible says above, then run drift_fix again",
-    "error": "edit by hand where these find each setting, then run drift; the error above is drift_fix's own:"
-             " report it with its report file"}
+    "error": "edit by hand where these find each setting, then run drift (the error above is drift_fix's own)",
+    "size": "give -i an inventory dir of the cluster's own (fewer files), or edit by hand where these find each"
+            " setting, then run drift:"}
 FIX_SHOWN = 10  # the reasons a refusal lists at most
 
 
@@ -747,9 +748,15 @@ def _on_disk(root, path):
         return None
 
 
-def cassandra_drift_fix_changed(files, root):
-    """drift_fix's files (the lookup's), its dir -> [the paths whose text is no longer the one it read]."""
-    return [f["path"] for f in files or [] if _on_disk(root, f["path"]) != f["before"]]
+def cassandra_drift_fix_changed(files, root, cluster=""):
+    """drift_fix's files (the lookup's), its dir -> the lines of its stop when a file's text is no longer the one
+    it read (by hand, another run: never written over), [] when none."""
+    changed = [f["path"] for f in files or [] if _on_disk(root, f["path"]) != f["before"]]
+    if not changed:
+        return []
+    return _heading("REFUSED  drift_fix", cluster, "nothing was written") + [
+        "  changed since this run read them:"] + ["    " + p for p in changed] + [
+        "  WAY OUT  run drift_fix again (it reads the files as they are now)"]
 
 
 def cassandra_drift_fix_failed(files, root, cluster=""):
@@ -808,7 +815,7 @@ def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=Fals
     status = (result.get("git") or {}).get("lines") or []
     if status and not check:  # (observed: git status before the write)
         more = ["  (%d more)" % (len(status) - FIX_SHOWN)] if len(status) > FIX_SHOWN else []
-        lines += ["", "WARNING  git status showed these before the fix (they come with it in git diff):"]
+        lines += ["", "WARNING  git status showed these before the fix (git diff shows them too):"]
         lines += ["  " + line for line in status[:FIX_SHOWN]] + more
     lines += ["", "NEXT"]
     if check:

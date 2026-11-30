@@ -172,7 +172,7 @@ def test_an_inventory_of_two_dirs_is_refused(tmp_path):
     assert result["refused"] == ["the inventory: 2 inventory dirs: drift_fix edits one"] and result["files"] == []
     assert result["stop"] == "layout"
     # (a host list: no file)
-    assert run(root, [JMX_SPLIT], sources=["n1,n2"])["refused"] == ["the inventory: n1,n2: no file (a host list?)"]
+    assert run(root, [JMX_SPLIT], sources=["n1,n2"])["refused"] == ["the inventory: n1,n2: no such file or dir"]
 
 
 def test_nothing_to_align_reads_no_inventory(tmp_path):
@@ -424,7 +424,7 @@ def test_a_dir_too_large_to_copy_is_refused(tmp_path, monkeypatch):
     root = inventory(tmp_path, {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX})
     monkeypatch.setattr(lookup, "COPY_MOST", 2)
     result = run(root, [JMX_SPLIT])
-    assert result["stop"] == "content" and result["refused"][0].endswith(
+    assert result["stop"] == "size" and result["refused"][0].endswith(
         ": drift_fix copies it to check its edits, 2 files and 64.0 MiB at most"), result["refused"]
 
 
@@ -442,3 +442,23 @@ def test_an_inventory_the_dir_s_read_leaves_out_stops_it(tmp_path):
     root = inventory(tmp_path / "ok", {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX,
                                        ".gitignore": "*.retry\n", "README.md": "# the inventory\n"})
     assert run(root, [JMX_SPLIT])["refused"] == []
+
+
+def test_an_error_of_its_own_ends_in_its_stop(tmp_path, monkeypatch):
+    # (audit r4 A2: the playbook reads differ and info of every result)
+    look = LookupModule(loader=DataLoader())
+    monkeypatch.setattr(look, "_run", lambda *a, **k: 1 / 0)
+    result = look.run([[JMX_SPLIT]], {}, cluster="demo")[0]
+    assert result["stop"] == "error" and result["differ"] == [] and result["info"] == [] and result["git"] is None
+    assert result["refused"] == ["drift_fix could not work out the fix: division by zero"]
+
+
+def test_a_new_file_s_missing_dir_and_a_link_to_a_dir_are_refused(tmp_path):
+    # (audit r4 B2: guards no test killed)
+    assert fix.apply([{"path": "group_vars/demo/main.yml", "key": "x", "value": 1}], str(tmp_path))[1] == [
+        "group_vars/demo/main.yml: a new file, its dir group_vars/demo/ is not there: make it (mkdir -p), then run"
+        " drift_fix again"]
+    root = inventory(tmp_path / "l", {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2/main.yml": "%s: false\n" % JMX})
+    os.symlink(str(root / "host_vars" / "n2"), str(root / "host_vars" / "o1"))
+    assert run(root, [JMX_SPLIT])["refused"] == [
+        "host_vars/o1: a link to host_vars/n2/main.yml, which drift_fix would edit: edit them by hand"]

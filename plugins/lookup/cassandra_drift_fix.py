@@ -36,7 +36,9 @@ _raw:
   description:
     - "A dict: dir: the inventory dir; files: [{path (from dir), before, after, checksum, new, first, gone}] to
       write (first: the files that get a value; gone: to remove); aligned: [{name, key}]; left: [[name, why]];
-      refused: [lines] (nothing to write then) and stop: what stopped it (layout, file, values, read)."
+      refused: [lines] (nothing to write then); stop: what stopped it (layout, content, size, file, values, read,
+      error); differ: BETWEEN NODES' items; info: [{name, dc, rack}] of the nodes; git: {rc, lines} of git status
+      in dir (None: no file to write)."
   type: list
   elements: dict
 """
@@ -90,8 +92,8 @@ def _reads_as_inventory(path):
 
 def layout_refusals(root, sources=()):
     """The inventory dir root, as drift_fix reads it again (every inventory in it, Ansible's own parsers, and the
-    run's sources) -> [its files, .git left out, its links to dirs listed, not followed], or why drift_fix does
-    not: an executable file Ansible reads (it would run it, an inventory script), an inventory plugin's config (it
+    run's sources) -> [its files, .git left out, its links to dirs listed, not followed], or (stop, why) drift_fix
+    does not: an executable file Ansible reads (it would run it, an inventory script), an inventory plugin's config (it
     would query its source again), a file Ansible's read of the dir leaves out that reads as an inventory (its
     hosts not checked), too many files to copy."""
     walked = []
@@ -107,18 +109,18 @@ def layout_refusals(root, sources=()):
             continue  # (vars files: read, never run; a link to a dir: refused by linked when edited through)
         if _left_out(rel):
             if os.path.realpath(path) not in mine and _reads_as_inventory(path):
-                return "%s reads as an inventory that Ansible's read of the dir leaves out: drift_fix cannot check" \
+                return "content", "%s reads as an inventory that Ansible's read of the dir leaves out: drift_fix cannot check" \
                        " its hosts (move it out of the dir)" % rel
             continue
         if os.access(path, os.X_OK):
-            return "%s is executable: reading the dir, Ansible would run it, an inventory script (chmod -x it, or" \
+            return "content", "%s is executable: reading the dir, Ansible would run it, an inventory script (chmod -x it, or" \
                    " move it out of the dir)" % rel
         if path.endswith((".yml", ".yaml")) and "plugin" in (fix.top_keys(_text(path)) or {}):
-            return "%s is an inventory plugin's config: reading the dir, Ansible would query its source (move it" \
+            return "content", "%s is an inventory plugin's config: reading the dir, Ansible would query its source (move it" \
                    " out of the dir)" % rel
     size = sum(os.lstat(p).st_size for p in walked)
     if len(walked) > COPY_MOST or size > COPY_BYTES:
-        return "the inventory dir %s holds %d files: drift_fix copies it to check its edits, %d files and %s at" \
+        return "size", "the inventory dir %s holds %d files: drift_fix copies it to check its edits, %d files and %s at" \
                " most" % (root, len(walked), COPY_MOST, out.size(COPY_BYTES))
     return walked
 
@@ -169,7 +171,7 @@ def inventory_dir(sources):
     dirs = set()
     for source in sources or []:
         if not os.path.exists(source):
-            return "", "%s: no file (a host list?)" % source
+            return "", "%s: no such file or dir" % source
         dirs.add(source if os.path.isdir(source) else os.path.dirname(source))
     if len(dirs) != 1:
         return "", "%s inventory dirs: drift_fix edits one" % (len(dirs) or "no")
@@ -204,7 +206,8 @@ class LookupModule(LookupBase):
         try:
             return self._run(terms, variables, **kwargs)
         except Exception as e:  # pylint: disable=broad-except  # (a stop with its screen, never a hidden failure)
-            return [{"files": [], "aligned": [], "left": [], "dir": "", "stop": "error",
+            return [{"files": [], "aligned": [], "left": [], "dir": "", "stop": "error", "differ": [], "info": [],
+                     "git": None,
                      "refused": ["drift_fix could not work out the fix: %s" % _first_line(e)]}]
 
     def _run(self, terms, variables=None, **kwargs):
@@ -254,8 +257,8 @@ class LookupModule(LookupBase):
         try:
             hosts = sorted(h.name for h in InventoryManager(loader=self._loader, sources=sources).get_hosts(cluster))
             walked = layout_refusals(root, sources)
-            if isinstance(walked, str):
-                return dict(result, stop="content", refused=[walked])
+            if isinstance(walked, tuple):
+                return dict(result, stop=walked[0], refused=[walked[1]])
             whole = [root] + [s for s in sources if os.path.isfile(s)]  # (a source the dir's read leaves out too)
             before, inventory = raw_vars(whole, self._loader)
             mine = raw_vars(sources, self._loader)[0]

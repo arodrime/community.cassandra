@@ -102,3 +102,25 @@ def test_a_value_written_at_the_cluster_s_level(tmp_path):
     assert (inv / "group_vars" / "demo" / "main.yml").read_text() == \
         "cassandra_cluster_name: Demo\ncassandra_concurrent_reads: 64\n"
     assert all((inv / "host_vars" / n / "main.yml").read_text() == "" for n in ("db1", "db2", "db3"))
+
+
+@pytest.mark.playbook
+def test_an_import_file_left_with_no_variable_is_removed(tmp_path):
+    # (audit r4 A1: an emptied group file of import_cluster's was kept, its value then the one most nodes lacked)
+    inv = inventory(tmp_path)
+    head = "# Written by community.cassandra.import_cluster for demo: the next import replaces it. Your own" \
+           " settings: other files.\n"
+    (inv / "group_vars" / "demo" / "main.yml").write_text("cassandra_cluster_name: Demo\n")
+    (inv / "host_vars" / "db3" / "main.yml").write_text("zorglub_own: 1\n")
+    (inv / "group_vars" / "demo_dc1").mkdir()
+    (inv / "group_vars" / "demo_dc1" / "main.yml").write_text(head + "# Other cassandra.yaml settings\n"
+                                                              "cassandra_concurrent_reads: 64\n")
+    for node in ("db2", "db3"):
+        (inv / "host_vars" / node).mkdir(exist_ok=True)
+        with open(str(inv / "host_vars" / node / "main.yml"), "a") as f:
+            f.write("cassandra_concurrent_reads: 128\n")
+    rc, output = run(tmp_path, "-v")
+    assert rc == 0, output
+    assert not (inv / "group_vars" / "demo_dc1" / "main.yml").exists(), output
+    assert "cassandra_concurrent_reads: 128" in (inv / "group_vars" / "demo" / "main.yml").read_text()
+    assert "zorglub-s3cr3t" not in output and "Written by" not in output  # (-v: paths only, no text)

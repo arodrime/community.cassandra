@@ -66,15 +66,11 @@
       run_once: true  # (its block as it is: no host's name before it)
       ansible.builtin.assert:
         that: _fix.refused | length == 0 and _changed | length == 0
-        fail_msg: "{{ (_screen if _fix.refused else _stop) | join(_nl) }}"
+        fail_msg: "{{ (_screen if _fix.refused else _changed) | join(_nl) }}"
         quiet: true
       vars:
         cassandra_output: true
-        _changed: "{{ _fix.files | community.cassandra.cassandra_drift_fix_changed(_dir) }}"
-        _stop: >-
-          {{ ['REFUSED  drift_fix  ' ~ _cluster ~ '  nothing was written', '  changed since this run read them:']
-             + (_changed | map('regex_replace', '^', '    ') | list)
-             + ['  WAY OUT  run drift_fix again (it reads the files as they are now)'] }}
+        _changed: "{{ _fix.files | community.cassandra.cassandra_drift_fix_changed(_dir, _cluster) }}"
 
     # the values first, then they are taken out of the groups' files, then of the hosts' (the most specific last:
     # a run stopped half way leaves no node with a value neither the inventory nor the fix gives it); each step a
@@ -110,9 +106,8 @@
             path: "{{ _dir ~ '/' ~ item }}"
             state: absent
           loop: >-
-            {{ (_rest | selectattr('gone') | rejectattr('path', 'match', 'host_vars/') | list)
-               + (_rest | selectattr('gone') | selectattr('path', 'match', 'host_vars/') | list)
-               | map(attribute='path') | list }}
+            {{ (_rest | selectattr('gone') | rejectattr('path', 'match', 'host_vars/') | map(attribute='path') | list)
+               + (_rest | selectattr('gone') | selectattr('path', 'match', 'host_vars/') | map(attribute='path') | list) }}
       vars:
         _rest: "{{ _fix.files | rejectattr('first') | list }}"
       rescue:

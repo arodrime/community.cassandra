@@ -797,3 +797,37 @@ def test_drift_fix_headings_and_way_outs_in_79_columns_for_a_long_cluster_name()
             {"refused": ["why"], "stop": stop} for stop in FIX_WAY_OUT]:
         lines = cassandra_drift_fix_screen(result, items, NODES, name, **CMD)
         assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), lines
+
+
+def test_drift_fix_changed_files_and_a_failed_write(tmp_path):
+    # (audit r4 B2, B5: the playbook's stop on a file changed since the run read it, its FAILED block)
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (
+        cassandra_drift_fix_changed, cassandra_drift_fix_failed)
+    (tmp_path / "a.yml").write_text("x: 1\n")
+    (tmp_path / "b.yml").write_text("y: 2\n")
+    files = [{"path": "a.yml", "before": "x: 1\n", "after": "", "gone": False},
+             {"path": "b.yml", "before": "y: 1\n", "after": "y: 3\n", "gone": False},
+             {"path": "c.yml", "before": None, "after": "z: 1\n", "gone": False}]
+    assert cassandra_drift_fix_changed(files[:1], str(tmp_path), "prod") == []
+    assert cassandra_drift_fix_changed(files, str(tmp_path), "prod") == [
+        "REFUSED  drift_fix  prod  nothing was written", "  changed since this run read them:", "    b.yml",
+        "  WAY OUT  run drift_fix again (it reads the files as they are now)"]
+    (tmp_path / "b.yml").write_text("y: 3\n")
+    lines = cassandra_drift_fix_failed(files, str(tmp_path), "prod")
+    assert lines[:5] == ["FAILED  drift_fix  prod  a file could not be written", "  written:", "    b.yml",
+                         "  not written:", "    a.yml"] and lines[5] == "    c.yml"
+    assert all(len(line) <= SCREEN_WIDTH for line in lines)
+
+
+def test_drift_fix_says_what_git_status_showed(monkeypatch):
+    monkeypatch.setattr(cassandra_build, "label", lambda: "community.cassandra 3.0.0-rc4")
+    result = {"files": [{"path": "host_vars/db1.yml", "before": "cassandra_log_pattern: x\n", "after": "",
+                         "new": False}], "aligned": [{"name": "cassandra_log_pattern", "key": "cassandra_log_pattern"}],
+              "left": [], "refused": [], "git": {"rc": 0, "lines": [" M group_vars/prod/main.yml", "?? zz.yml"]}}
+    dummy, lines = fix_screen(result)
+    at = lines.index("WARNING  git status showed these before the fix (git diff shows them too):")
+    assert lines[at + 1:at + 3] == ["   M group_vars/prod/main.yml", "  ?? zz.yml"] and "    git diff" in lines
+    assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line))
+    result["git"] = {"rc": 128, "lines": []}
+    dummy, lines = fix_screen(result)
+    assert "  review the edits: the report has them (git status failed in the inventory dir)" in lines
