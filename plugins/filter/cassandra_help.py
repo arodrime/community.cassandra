@@ -965,7 +965,29 @@ def _markdown(header, sections, model, cwd, runbook_dir):
                 out += ["### Cluster %s" % item[1], ""]
             else:
                 out += ["%s %s" % ("####" if len(model.get("clusters") or []) > 1 else "###", item[1]), ""]
+    out += _find_a_setting(model, cwd)
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+# this collection's directory, where its templates are
+COLLECTION = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+SERIES_DIRS = {"40x": "4.0", "41x": "4.1", "50x": "5.0"}
+
+
+def _find_a_setting(model, cwd):
+    """RUNBOOK.md's last section: the variable that sets a cassandra.yaml key, its default, where the inventory
+    sets it (the collection's own path and the inventory's dir)."""
+    series = sorted(set(SERIES_DIRS.get(str(v), "<series>") for c in _clusters(model) if c.hosts
+                        for v in c.values("cassandra_version", c.defaults["cassandra_version"]))) or ["<series>"]
+    template = os.path.join(COLLECTION, "roles", "cassandra_config", "templates", "%s", "cassandra.yaml.j2")
+    return ["## 4. Find a setting", "",
+            "The variable that sets a cassandra.yaml key, and its default (the stock line, commented out), are"
+            " next to the key in the role's template (series %s):" % ", ".join(series), "",
+            "```sh"] + ["grep -n -B1 -A3 '<key>:' %s" % (template % s) for s in series] + ["```", "",
+            "Where the inventory sets that variable:", "",
+            "```sh", "grep -Rnw <variable> %s" % _path(_inventory_dir(model), cwd), "```", "",
+            "A key no variable covers: `cassandra_extra_settings` (`<key>: <value>` under it, in the cluster's"
+            " group_vars).", ""]
 
 
 def _topic(topic, header, model, clusters, cwd, flow=False, cut=True):

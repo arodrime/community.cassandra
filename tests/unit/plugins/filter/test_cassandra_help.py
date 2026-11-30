@@ -18,7 +18,7 @@ from ansible.errors import AnsibleFilterError
 
 from ansible_collections.community.cassandra.plugins.callback.ops import rule_width
 from ansible_collections.community.cassandra.plugins.filter.cassandra_help import (
-    GUIDE, OPERATIONS, OPTION_ROOM, _common, _option_text, cassandra_help, cassandra_help_runbook)
+    COLLECTION, GUIDE, OPERATIONS, OPTION_ROOM, _common, _option_text, cassandra_help, cassandra_help_runbook)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import (
     FLOW, NBSP, command_words, is_command, laid_out)
 from ansible_collections.community.cassandra.tests.unit.helpers import golden
@@ -610,7 +610,7 @@ def test_values_are_quoted_for_the_shell():
 def test_runbook_says_where_to_run_from():
     runbook = help_(MODEL, PLAYBOOKS, cwd=CWD, markdown=True)
     assert "Run the commands from `../..`, relative to this file (where help was run, with its ansible.cfg" in runbook
-    assert "/work" not in runbook
+    assert "/work" not in runbook.replace(COLLECTION, "")  # (the collection's own path: where it is installed)
     runbook = help_(MODEL, PLAYBOOKS, cwd="/work/inventories/orders", markdown=True)
     assert "Run the commands from this file's directory (where help was run, with its ansible.cfg" in runbook
 
@@ -864,3 +864,16 @@ def test_the_overview_names_the_collection_installed():
 def test_the_import_topic_says_import_strict():
     text = " ".join(cassandra_help(MODEL, PLAYBOOKS, topic="import_cluster", cwd=CWD).split())
     assert "-e import_strict=false writes it even if self-check fails (default: true)" in text
+
+
+def test_runbook_says_how_to_find_a_setting():
+    # the template that shows a key's variable and default (the collection's own path, the cluster's series), then
+    # where the inventory sets it (its dir, as the commands give it)
+    runbook = help_(MODEL, PLAYBOOKS, cwd=CWD, markdown=True)
+    section = runbook.split("## 4. Find a setting\n", 1)[1]
+    template = os.path.join(COLLECTION, "roles", "cassandra_config", "templates", "4.1",
+                            "cassandra.yaml.j2")
+    assert os.path.isfile(template)
+    assert "\ngrep -n -B1 -A3 '<key>:' %s\n" % template in section
+    assert "\ngrep -Rnw <variable> inventories/orders\n" in section
+    assert "`cassandra_extra_settings`" in section and runbook.endswith("group_vars).\n")
