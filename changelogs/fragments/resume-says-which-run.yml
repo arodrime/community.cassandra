@@ -1,0 +1,2 @@
+minor_changes:
+  - "the rolling playbooks that resume (``-e cassandra_rolling_resume=true``: rolling_restart, rolling_reboot, update_java, apply_config, cleanup, upgrade, decommission_node) - the line that says what is resumed now says when that run started and how long ago (from the progress file's name), then the nodes skipped (when there are), then the file, one per line. A resume takes the newest progress file of its cluster and operation, which can be an earlier run's when the one just interrupted stopped before its own file."

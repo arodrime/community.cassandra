@@ -135,8 +135,7 @@
           {{ ('Nothing left to resume: every node is done in ' ~ cassandra_progress_file
               ~ '. Run without cassandra_rolling_resume to start a new ' ~ cassandra_service_node_action ~ '.')
              if ansible_play_hosts_all | difference(cassandra_progress_done) | length == 0
-             else ('Resuming ' ~ cassandra_progress_file ~ ': ' ~ cassandra_progress_done | length
-                   ~ ' node(s) already done, skipped: ' ~ cassandra_progress_done | join(', ')) }}
+             else cassandra_progress_file | community.cassandra.cassandra_resuming(cassandra_progress_done) }}
       when: _progress_resuming | bool
       vars:
         cassandra_output: true

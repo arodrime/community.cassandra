@@ -19,11 +19,13 @@ cassandra_warnings: [{label, text}] -> their WARNING lines, 79 columns.
 cassandra_op_results: the nodes of the cluster -> [{node, result, stage}] (each node's cassandra_op_result, else
     why it has none).
 cassandra_limit_patterns: a --limit (ansible_limit) -> its host patterns, its @files read.
+cassandra_resuming: a resume's progress file, its nodes done -> the lines that say which run it resumes.
 """
 
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
+import datetime
 import re
 import shlex
 import textwrap
@@ -529,6 +531,42 @@ def cassandra_differs(values, setting, group=""):
     return "%s: every node needs the same. %s Nothing was changed." % (what, fix)
 
 
+# the progress file of a run: <cluster>-<action>-<when it started>.done (roles/cassandra_operation/tasks/progress.yml)
+_STARTED = re.compile(r"-(\d{8}T\d{6})[.]done$")
+
+
+def _age(seconds):
+    """seconds -> "12 min", "3 h 5 min", "2 days"."""
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        return "%d min" % minutes
+    if minutes < 24 * 60:
+        return "%d h %d min" % (minutes // 60, minutes % 60)
+    return out.plural(minutes // (24 * 60), "day")
+
+
+def cassandra_resuming(path, done, now=None):
+    """The progress file a resume takes (the newest of its cluster and operation, maybe another run's than the one
+    just interrupted) and its nodes done -> its lines: when that run started (the file's name, set when it was
+    created; its mtime is its last node's) and how long ago, the nodes skipped (79 columns), the file.
+    e.g. ("p/c-restart-20261130T092006.done", ["n1"]) at 09:32 -> ["Resuming the run of 2026-11-30 09:20 (12 min
+    ago): 1 node(s) done", "skipped: n1", "p/c-restart-20261130T092006.done"]."""
+    done = [str(node) for node in done or []]
+    count = "%d node(s) done" % len(done)
+    head = "Resuming a run: " + count  # (a file named otherwise, or no date in its name: no start said)
+    try:
+        start = datetime.datetime.strptime(_STARTED.search(str(path)).group(1), "%Y%m%dT%H%M%S")
+    except (AttributeError, ValueError):
+        start = None
+    if start:
+        seconds = ((now or datetime.datetime.now()) - start).total_seconds()
+        head = "Resuming the run of %s%s: %s" % (start.strftime("%Y-%m-%d %H:%M"),
+                                                 " (%s ago)" % _age(seconds) if seconds >= 0 else "", count)
+    skipped = textwrap.wrap("skipped: " + ", ".join(done), 79, subsequent_indent="  ", break_long_words=False,
+                            break_on_hyphens=False) if done else []
+    return [head] + skipped + [str(path)]
+
+
 class FilterModule(object):
     def filters(self):
         return {
@@ -542,4 +580,5 @@ class FilterModule(object):
             "cassandra_warnings": cassandra_warnings,
             "cassandra_notes_lines": cassandra_notes_lines,
             "cassandra_path_lines": cassandra_path_lines,
+            "cassandra_resuming": cassandra_resuming,
         }

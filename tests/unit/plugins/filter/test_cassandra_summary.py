@@ -4,10 +4,14 @@ __metaclass__ = type
 # The end of the node operations (summary.yml), of reset_node, and the
 # preflight's stop on a setting that differs between nodes.
 
+import datetime
+import os
+
 import pytest
+import yaml
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_summary import (
-    cassandra_differs, cassandra_op_recap, cassandra_reset_recap, cassandra_stop_block)
+    cassandra_differs, cassandra_op_recap, cassandra_reset_recap, cassandra_resuming, cassandra_stop_block)
 
 
 def recap(pairs, **kwargs):
@@ -428,3 +432,38 @@ def test_an_apply_config_node_restarted_is_said_so_in_the_stop():
     assert outcome(**dict(results[0], result=results[0]["result"]))[0]["outcome"] == "applied, restarted"
     assert outcome("n1", "apply_config done in 4s")[0]["outcome"] == "applied"
     assert outcome("n1", "apply_config done in 4s", then="start")[0]["outcome"] == "applied, started"
+
+
+@pytest.mark.parametrize("minutes, age", [(12, "12 min"), (0.5, "0 min"), (185, "3 h 5 min"), (60 * 49, "2 days"),
+                                          (60 * 24, "1 day")])
+def test_a_resume_says_which_run_it_resumes(minutes, age):
+    """A resume takes the newest progress file of its cluster and operation, maybe an earlier run's than the one
+    just interrupted (stopped before its own file): it says when that run started (the file's name) and how long
+    ago, one fact per line, the file on its own line."""
+    path = "/inv/.cassandra_progress/prod-restart-20261130T092006.done"
+    now = datetime.datetime(2026, 11, 30, 9, 20, 6) + datetime.timedelta(minutes=minutes)
+    assert cassandra_resuming(path, ["n1"], now=now) == [
+        "Resuming the run of 2026-11-30 09:20 (%s ago): 1 node(s) done" % age, "skipped: n1", path]
+
+
+def test_a_resume_s_lines_fit():
+    nodes = ["cassandra-node-%02d.example.org" % n for n in range(20)]
+    lines = cassandra_resuming("p/c-restart-20261130T092006.done", nodes, now=datetime.datetime(2026, 12, 1))
+    assert max(len(line) for line in lines[:-1]) <= 79 and lines[1].startswith("skipped: cassandra-node-00")
+    assert " ".join(line.strip() for line in lines[1:-1]).split(": ", 1)[1].split(", ") == nodes
+    # a file named otherwise, a clock behind its name: no start, no age said (not known)
+    assert cassandra_resuming("p/mine.done", ["n1"])[0] == "Resuming a run: 1 node(s) done"
+    assert cassandra_resuming("p/c-restart-20261130T092006.done", [], now=datetime.datetime(2026, 11, 30)) == [
+        "Resuming the run of 2026-11-30 09:20: 0 node(s) done", "p/c-restart-20261130T092006.done"]  # (none skipped)
+    # a name with no real date (renamed by hand): said without it, no failure
+    assert cassandra_resuming("p/c-restart-20261340T092006.done", ["n1"]) == [
+        "Resuming a run: 1 node(s) done", "skipped: n1", "p/c-restart-20261340T092006.done"]
+
+
+def test_every_resume_says_it_with_the_filter():
+    """progress.yml (every playbook that resumes) says what it resumes with cassandra_resuming."""
+    top = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..")
+    with open(os.path.join(top, "roles", "cassandra_operation", "tasks", "progress.yml"), encoding="utf-8") as f:
+        tasks = [t for b in yaml.safe_load(f) for t in b.get("block", [b])]
+    say = next(t for t in tasks if t.get("name") == "Say what is resumed")
+    assert "cassandra_resuming(cassandra_progress_done)" in say["ansible.builtin.debug"]["msg"]

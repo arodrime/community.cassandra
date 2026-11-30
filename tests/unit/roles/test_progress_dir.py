@@ -121,7 +121,7 @@ def test_resume_finds_the_file_again(tmp_path):
     rc, out = run(tmp_path, inventory, "-e", "cassandra_rolling_resume=true")
     assert rc == 0, out
     assert "FILE=" + first in out
-    assert "1 node(s) already done, skipped: node1" in out
+    assert "Resuming the run of " in out and "1 node(s) done" in out and "skipped: node1" in out
 
 
 @pytest.mark.playbook

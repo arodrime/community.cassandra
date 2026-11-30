@@ -356,7 +356,7 @@
 320	roles/cassandra_operation/tasks/note.yml :: Keep the note for the plan :: ansible.builtin.set_fact._cassandra_notes (jinja)
 558	roles/cassandra_operation/tasks/os_window.yml :: OS settings with Cassandra stopped / Stop the run :: ansible.builtin.fail.msg (jinja)
 550	roles/cassandra_operation/tasks/package_unfinished.yml :: Refuse a node whose Cassandra package is left half done :: vars._refusal (jinja)
-420	roles/cassandra_operation/tasks/progress.yml :: Set up the progress file / Say what is resumed :: ansible.builtin.debug.msg (jinja)
+352	roles/cassandra_operation/tasks/progress.yml :: Set up the progress file / Say what is resumed :: ansible.builtin.debug.msg (jinja)
 435	roles/cassandra_operation/tasks/progress.yml :: Set up the progress file / Stop if the progress dir is not usable :: ansible.builtin.fail.msg (jinja)
 778	roles/cassandra_operation/tasks/replace_unit_check.yml :: The replacement gets the role's unit :: ansible.builtin.assert.fail_msg (jinja)
 440	roles/cassandra_operation/tasks/reset_node.yml :: Confirm the reset :: vars._blocks (jinja)
