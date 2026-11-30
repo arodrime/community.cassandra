@@ -1,8 +1,8 @@
 minor_changes:
   - >-
-    Rolling operations (``rolling_restart``, ``rolling_reboot``, ``update_java``, ``apply_config``, ``upgrade``,
-    ``decommission_node``...) - after each node is done and recorded in the progress file, a 5 s pause before the
-    next node's turn: Ctrl+C, then A, there stops the run with every node as it is, said as a ``STOPPED`` block
+    Rolling operations (``rolling_restart``, ``rolling_reboot``, ``update_java``, ``apply_config``,
+    ``decommission_node``, ``upgrade``'s sstables phase) - after each node is done and recorded in the progress
+    file, a 5 s pause before the next node's turn: Ctrl+C, then A, there stops the run with every node as it is, said as a ``STOPPED`` block
     whose way out resumes it (``-e cassandra_rolling_resume=true``, with the run's ``--limit`` and target
     variables). Not where a playbook has no resume (``move_node``, ``topology``, ``sync_clocks``, ``add_node``).
   - >-
@@ -25,6 +25,9 @@ bugfixes:
   - >-
     ``apply_config`` - a ``logback.xml`` secret element never closed (``<password>`` with its value on the next
     lines, a comment or CDATA between) was shown in clear on the screen and in the ``.diff`` file.
+  - >-
+    Rolling operations - the resume a stop gives keeps the run's ``--limit`` and target variables
+    (``cassandra_target_nodes``, ``cassandra_upgrade_phase``...): it was refused or ran on every node.
   - >-
     ``status`` and ``apply_config`` under ``--limit`` - the cluster's hosts the limit leaves out, with no address
     in the inventory (reached by name), no longer give a false "not in the inventory" ring warning; the header no

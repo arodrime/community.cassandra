@@ -240,7 +240,7 @@
                action=cassandra_service_node_action, hint=cassandra_service_resume_hint | default(''),
                resume=cassandra_progress_file is defined, progress_file=cassandra_progress_file | default(''),
                batch=cassandra_service_node_batch | default(false) | bool, task=ansible_failed_task.name | default(''),
-               stderr=ansible_failed_result.stderr | default(''), **_cassandra_run_command_args)
+               stderr=ansible_failed_result.stderr | default(''), **_cassandra_run_stop_args)
              if ansible_failed_task is defined or not cassandra_service_node_batch | default(false) | bool
              else 'Stopped with the node that failed.' }}
 
@@ -284,10 +284,6 @@
         _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
         _asked: "{{ 'stopped as asked, ' ~ _next ~ ' not touched' ~ _nl ~ 'WAY OUT  resume' }}"
         _stop: >-
-          {{ _cassandra_run_command_args | combine({'cluster': _cluster, 'action': cassandra_service_node_action,
-               'operation': cassandra_service_summary_operation | default(''), 'progress_file': cassandra_progress_file,
-               'limit': ansible_limit | default(''), 'targets': dict(_names | zip(_values))}) }}
-        # the run's own target variables, kept in the resume (as a "no" to the question keeps them: confirm_ask.yml)
-        _names: [cassandra_target_dc, cassandra_target_rack, cassandra_target_nodes, cassandra_upgrade_phase]
-        _values: "{{ query('ansible.builtin.vars', *_names, default='') }}"
+          {{ _cassandra_run_stop_args | combine({'cluster': _cluster, 'action': cassandra_service_node_action,
+               'operation': cassandra_service_summary_operation | default(''), 'progress_file': cassandra_progress_file}) }}
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)

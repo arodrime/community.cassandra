@@ -86,4 +86,4 @@
                task=ansible_failed_task.name | default(''), stderr=ansible_failed_result.stderr | default(''),
                hint=cassandra_service_resume_hint | default('' if cassandra_progress_file is defined
                                                             else 'clean up this batch and the ones after it with the cleanup playbook (--limit those nodes)'),
-               batch=true, **_cassandra_run_command_args) }}
+               batch=true, **_cassandra_run_stop_args) }}

@@ -412,7 +412,8 @@ def test_the_stop_passes_the_limit_the_caller_s_command_and_a_resume():
     def rendered(name, **variables):
         variables = dict(dict(hostvars={"localhost": {}}, _cassandra_run_command_args={"inventory": ["inv.yml"]},
                               cassandra_screen={"operation": "apply_config"}), **variables)
-        variables["_target_names"] = stop["vars"]["_target_names"]
+        with open(os.path.join(os.path.dirname(path), "..", "vars", "main.yml"), encoding="utf-8") as f:
+            variables["_target_names"] = yaml.safe_load(f)["_cassandra_run_target_names"]  # (the role's one list)
         for key in ("_operation", "_cluster", "_targets", "_unchanged"):
             variables[key] = render_with(stop["vars"][key], variables)
         return variables[name] if name in variables else render_with(stop["vars"][name], variables)

@@ -35,6 +35,14 @@ _cassandra_run_command_args:
   hosts: "{{ cassandra_hosts | default('') }}"
   cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
 
+# the run's own target variables, for a command that runs it again (a stop's resume, a no to the question)
+_cassandra_run_target_names: [cassandra_target_dc, cassandra_target_rack, cassandra_target_nodes, cassandra_replace_address,
+                              cassandra_upgrade_phase]
+# a stop's resume (cassandra_stop_block): the run's command, its --limit and target variables kept
+_cassandra_run_stop_args: >-
+  {{ _cassandra_run_command_args | combine({'limit': ansible_limit | default(''), 'targets': dict(
+       _cassandra_run_target_names | zip(query('ansible.builtin.vars', *_cassandra_run_target_names, default='')))}) }}
+
 # The screens of long operations (screen.yml: session=) warn when the
 # controller's shell is not inside tmux or screen (a lost SSH session would stop the run)
 _cassandra_session_warning: >-

@@ -196,4 +196,4 @@
                cluster=_cluster, operation=cassandra_service_summary_operation | default(''),
                action='restart', resume=cassandra_progress_file is defined, progress_file=cassandra_progress_file | default(''),
                task=ansible_failed_task.name | default(''), stderr=ansible_failed_result.stderr | default(''),
-               batch=true, **_cassandra_run_command_args) }}
+               batch=true, **_cassandra_run_stop_args) }}

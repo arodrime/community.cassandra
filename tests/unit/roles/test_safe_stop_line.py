@@ -66,14 +66,23 @@ def test_the_stop_is_ours_with_the_resume():
 
 
 def test_the_resume_keeps_the_limit_and_the_run_targets():
-    # (audit r2 A: decommission_node's targets, upgrade's phase, --limit: kept, the resume not refused)
-    rescue = STOP["rescue"][0]
-    assert "'limit': ansible_limit | default('')" in rescue["vars"]["_stop"]
-    values = render(rescue["vars"]["_values"], **dict(rescue["vars"], cassandra_target_nodes="n4"))
-    assert values == ["", "", "n4", ""], values
+    # (audit r2, r3 A: decommission_node's targets, upgrade's phase, --limit: kept by every stop, the resume not
+    # refused; one list of the run's target variables, the question's too)
+    with open(os.path.join(TOP, "roles", "cassandra_operation", "vars", "main.yml"), encoding="utf-8") as f:
+        role_vars = yaml.safe_load(f)
+    names = role_vars["_cassandra_run_target_names"]
+    assert "_cassandra_run_stop_args" in STOP["rescue"][0]["vars"]["_stop"]
+    for name in ("node_operation.yml", "restart_batch.yml", "cleanup_batch.yml"):
+        with open(os.path.join(TOP, "roles", "cassandra_operation", "tasks", name), encoding="utf-8") as f:
+            text = f.read()
+        assert "cassandra_stop_block(" in text and "**_cassandra_run_command_args)" not in text, name
+    stop = render(role_vars["_cassandra_run_stop_args"], **dict(
+        role_vars, ansible_inventory_sources=[], ansible_limit="n1,n4", cassandra_target_nodes=["n4"]))
+    assert stop["limit"] == "n1,n4" and stop["targets"]["cassandra_target_nodes"] == ["n4"], stop
+    assert set(stop["targets"]) == set(names)
     asked = "stopped as asked, n2 not touched\nWAY OUT  resume"
     lines = cassandra_stop_block([{"node": "n1", "result": "decommission done in 40s", "stage": "after"}], "n1", asked,
-                                 operation="decommission_node", action="decommission", limit="n1,n4",
-                                 targets=dict(zip(rescue["vars"]["_names"], values)))
+                                 operation="decommission_node", action="decommission", limit=stop["limit"],
+                                 targets=stop["targets"])
     command = " ".join(line.strip().rstrip("\\") for line in lines)
     assert "--limit n1,n4 -e cassandra_target_nodes=n4 -e cassandra_rolling_resume=true" in " ".join(command.split()), lines

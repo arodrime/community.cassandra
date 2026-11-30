@@ -75,8 +75,7 @@
       {%-   if value | string | length -%}{%- set _ = out.update({name: value | string}) -%}{%- endif -%}
       {%- endfor -%}
       {{ out }}
-    _target_names: [cassandra_target_dc, cassandra_target_rack, cassandra_target_nodes, cassandra_replace_address,
-                    cassandra_upgrade_phase]
+    _target_names: "{{ _cassandra_run_target_names }}"
     _operation: "{{ _cassandra_confirm_operation | default((cassandra_screen | default({})).operation | default('')) }}"
     _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
 
