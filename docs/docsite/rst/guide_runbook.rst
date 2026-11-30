@@ -174,8 +174,8 @@ drift_fix edits the inventory's files, never a node. Run it with ``--check`` fir
        ansible-playbook community.cassandra.apply_config --check --diff
 
 **Read:** ``now`` is what these nodes have in the inventory today, ``inventory`` what they will have once it is
-written, ``nodes`` the nodes that change (here ``group 2``: ``dr-n2``; group and value names as drift's). Then run it without ``--check``: the screen says
-``ALIGNED`` and ``WRITTEN``.
+written, ``nodes`` the nodes that change (here ``group 2``: ``dr-n2``; group and value names as drift's). Then run
+it without ``--check``: the screen says ``ALIGNED`` and ``WRITTEN``.
 
 Before it writes anything, Ansible itself checks the edits: drift_fix reads the inventory again from a copy with the
 edits made, and writes nothing unless the only values that change are these settings, on this cluster's hosts.
