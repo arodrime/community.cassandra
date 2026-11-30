@@ -756,7 +756,7 @@ def test_drift_fix_names_a_long_value_as_drift_does(monkeypatch):
     assert "  group 1 (2)   dc1/rack1   db1  db2" in lines and "  group 2 (1)   dc1/rack1   db3" in lines
     assert "  host_vars/db1.yml   1 variable taken out" in lines
     assert lines[-3:-1] == ["  then, what apply_config would change on the nodes:",
-                          "    ansible-playbook -i inventories/prod.yml community.cassandra.apply_config --check --diff"]
+                            "    ansible-playbook -i inventories/prod.yml community.cassandra.apply_config --check --diff"]
     assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line))
     # --diff: the file's lines, never cut, its secrets masked
     result["files"][0].update(before="cassandra_log_pattern: x\ncassandra_jmx_password: zorglub-s3cret\n",

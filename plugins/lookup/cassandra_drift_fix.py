@@ -99,8 +99,8 @@ def _walk(root):
             continue
         seen.add(real)
         dirs[:] = [d for d in dirs if d != ".git"]
-        found += [os.path.join(top, n) for n in names] + [os.path.join(top, d) for d in dirs
-                                                             if os.path.islink(os.path.join(top, d))]
+        links = [os.path.join(top, d) for d in dirs if os.path.islink(os.path.join(top, d))]
+        found += [os.path.join(top, n) for n in names] + links
     return found
 
 

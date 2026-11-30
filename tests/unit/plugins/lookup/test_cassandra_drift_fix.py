@@ -441,7 +441,6 @@ def test_an_error_quoting_a_secret_is_masked_and_cut_to_its_line(tmp_path):
     assert len(result["refused"]) == 1 and "zorglub-leak" not in result["refused"][0], result["refused"]
 
 
-
 def test_two_clusters_in_the_dir_read_whole(tmp_path):
     # (audit r6 B1: -i the dir, two clusters: Ansible's groups lists in another order from a read to the next)
     hosts = HOSTS.replace("    other:\n      hosts:\n        o1: {}\n", "")
