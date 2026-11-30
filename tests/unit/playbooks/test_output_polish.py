@@ -127,8 +127,8 @@ def test_no_inventory_write_shows_ansible_s_diff():
             if not isinstance(tree, list):  # (defaults, vars, meta)
                 continue
             plays = [p for p in tree if isinstance(p, dict) and "hosts" in p]
-            for t in tasks(sum([p.get(k) or [] for p in plays for k in ("pre_tasks", "tasks", "post_tasks",
-                                                                         "handlers")], []) if plays else tree):
+            parts = ("pre_tasks", "tasks", "post_tasks", "handlers")
+            for t in tasks(sum([p.get(k) or [] for p in plays for k in parts], []) if plays else tree):
                 args = next((v for k, v in t.items() if k.split(".")[-1] in WRITERS and isinstance(v, dict)),
                             None) if isinstance(t, dict) else None
                 if args and INVENTORY_DEST.search(str(args.get("dest") or args.get("path") or "")):
@@ -141,8 +141,13 @@ def test_no_inventory_write_shows_ansible_s_diff():
 def test_the_import_shows_its_diff_masked():
     """--diff: the files there that change, as apply_config's (secrets ****), a mode that changes said; a new file,
     a secrets.yml, nothing without --diff."""
-    msg = {t["name"]: t for p in load("playbooks", "import_cluster.yml") for t in tasks(p.get("tasks"))
-           if "name" in t}["Say the inventory is written"]["ansible.builtin.debug"]["msg"]
+    say = {t["name"]: t for p in load("playbooks", "import_cluster.yml") for t in tasks(p.get("tasks"))
+           if "name" in t}["Say the inventory is written"]
+
+    def screen(diff_mode, **v):
+        diff = render(say["vars"]["_diff"], **v) if diff_mode else None  # (lazy: under --diff only)
+        return render(say["ansible.builtin.debug"]["msg"], ansible_diff_mode=diff_mode, _diff=diff, **v)
+
     head = "# Written by community.cassandra.import_cluster for prod: the next import replaces it. Your own settings:" \
            " other files.\n"
     main = "group_vars/prod/main.yml"
@@ -152,20 +157,25 @@ def test_the_import_shows_its_diff_masked():
                                            main: head + "jvm:\n  - -Dcom.example.store.password=S3cret-Old\n"
                                            "cassandra_axonops_key: S3cret-Ax\nmedusa_api_token: S3cret-Tk\n"},
              import_cluster_existing_modes={"prod.yml": "0664", main: "0644", "group_vars/prod/secrets.yml": "0600"},
-             _files=[{"path": main, "secret": False, "content": "jvm:\n  - -Dcom.example.store.password={{ x }}\n"},
+             _files=[{"path": main, "secret": False, "content": "jvm:\n  - -Dcom.example.store.password=$X\n"},
                      {"path": "group_vars/prod/secrets.yml", "secret": True, "content": "x: S3cret-New\n"},
                      {"path": "host_vars/n1/main.yml", "secret": False, "content": "a: 1\n"}])
-    assert render(msg, ansible_diff_mode=False, **v) == ["Comparing the inventory with /inv..."]
-    shown = render(msg, ansible_diff_mode=True, **v)
+    assert screen(False, **v) == ["Comparing the inventory with /inv..."]
+    shown = screen(True, **v)
     assert shown == ["Comparing the inventory with /inv...",
                      "--- %s (now)" % main, "+++ %s (import)" % main, "@@ -1,5 +1,3 @@", " " + head.rstrip("\n"), " jvm:",
                      "-  - -Dcom.example.store.password=****", "-cassandra_axonops_key: ****",
                      "-medusa_api_token: ****", "+  - -Dcom.example.store.password=****",
                      "prod.yml: mode 0664 -> 0644"]
     assert "S3cret" not in str(shown) and "host_vars" not in str(shown)
-    # a value going on past a lone CR (a line for YAML, not for mask): masked too
-    v["import_cluster_existing_text"][main] = head + "jvm:\n  - -Dx.password=a\r    S3cret-Cr\n"
-    assert "S3cret" not in str(render(msg, ansible_diff_mode=True, **v))
+    # YAML's other line breaks (CR, NEL, U+2028): read as YAML reads them, a value on the line after its key masked
+    for brk in ("\r", "\r\n", u"\x85", u"\u2028"):
+        v["import_cluster_existing_text"][main] = head + "a: 1" + brk + "password: |\n  S3cret-Br\n"
+        shown = screen(True, **v)
+        assert "S3cret" not in str(shown) and "-password: ****" in shown, repr(brk)
+    v["import_cluster_existing_text"] = {"prod.yml": head.replace("\n", "\r\n") + "all: {}\r\n"}
+    v["import_cluster_existing_modes"] = {"prod.yml": "0644"}
+    assert screen(True, **v)[1:] == ["prod.yml: its line ends change"]
 
 
 def test_add_node_cleanup_recap_is_the_cleanup_s():

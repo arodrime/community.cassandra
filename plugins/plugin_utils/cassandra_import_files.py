@@ -789,6 +789,7 @@ def cassandra_inventory_generated(content, cluster, path=""):
 
 
 _NEWLINE_ENDED = re.compile(r"[^\n]*\n|[^\n]+$")  # a text's lines, each with its "\n"
+_LINE_BREAK = re.compile(u"\r\n?|[\x85\u2028\u2029]")  # YAML's other line breaks
 
 
 def _masked(lines):
@@ -811,10 +812,12 @@ def cassandra_inventory_diff(files, before, modes, cluster, hosts=None):
         if path not in before:
             lines.append("%s: not read (over 1 MB), its diff not shown" % path)
         elif before[path] != text:
-            # (cut at "\n" only, as mask reads a file; headers as the other screens' diffs, the ops callback's colours)
-            body = config_read.diff_lines(path, _NEWLINE_ENDED.findall(before[path]), _NEWLINE_ENDED.findall(text),
-                                          _masked)[1].rstrip("\n").split("\n")[2:]
-            lines += ["--- %s (now)" % path, "+++ %s (import)" % path] + body
+            # (each YAML line break a "\n": mask reads the lines YAML reads; headers as the other screens' diffs, the
+            # ops callback's colours)
+            old, new = (_NEWLINE_ENDED.findall(_LINE_BREAK.sub("\n", t)) for t in (before[path], text))
+            body = config_read.diff_lines(path, old, new, _masked)[1].rstrip("\n").split("\n")[2:]
+            lines += ["--- %s (now)" % path, "+++ %s (import)" % path] + body if body else [
+                "%s: its line ends change" % path]
         if modes[path] != "0644":
             lines.append("%s: mode %s -> 0644" % (path, modes[path]))
     return lines
