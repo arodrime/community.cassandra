@@ -757,20 +757,19 @@ def cassandra_drift_fix_failed(files, root, cluster=""):
     the others, its WAY OUT."""
     done = [f["path"] for f in files or [] if _on_disk(root, f["path"]) == (None if f.get("gone") else f["after"])]
     left = [f["path"] for f in files or [] if f["path"] not in done]
-    return ["FAILED  drift_fix  %s  a file could not be written" % cluster,
-            "  written:" + ("" if done else " none")] + ["    " + p for p in done] + [
-            "  not written:"] + ["    " + p for p in left] + [
-            "  (the write's own error is hidden: the files hold secrets)",
-            "  WAY OUT  check the files not written, then run drift_fix again (it reads", "           the files as"
-            " they are now)"]
+    lines = ["FAILED  drift_fix  %s  a file could not be written" % cluster, "  written:" + ("" if done else " none")]
+    lines += ["    " + p for p in done] + ["  not written:"] + ["    " + p for p in left]
+    return lines + ["  (the write's own error is hidden: the files hold secrets)",
+                    "  WAY OUT  check the files not written, then run drift_fix again (it reads",
+                    "           the files as they are now)"]
 
 
 def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=False, diff=False, inventory=None,
                                default_inventory=None, hosts="", cwd=None, width=None):
     """result: the cassandra_drift_fix lookup's (files, aligned, left, refused, stop, git); items: BETWEEN NODES'
     (cassandra_drift_differ's); nodes: [{name, dc, rack}]; check: --check (nothing written); diff: the files' diffs
-    too (--diff; the report always); inventory..cwd: the commands' (cassandra_command's) -> the lines: DRIFT FIX (or REFUSED, NOTHING TO DO), the settings aligned (the
-    change format), the files, the settings left to a hand edit, NEXT."""
+    too (--diff; the report always); inventory..cwd: the commands' (cassandra_command's) -> the lines: DRIFT FIX
+    (or REFUSED, NOTHING TO DO), the settings aligned (the change format), the files, the settings left to a hand edit, NEXT."""
     width = min(SCREEN_WIDTH, int(width or SCREEN_WIDTH))
     commands = _commands(inventory, default_inventory, hosts, cwd)
     by_name = dict((str(n["name"]), dict(n)) for n in nodes or [])
@@ -791,11 +790,11 @@ def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=Fals
     else:
         lines = _heading("DRIFT FIX", cluster, "--check: nothing written" if check else
                          "the inventory written, no node changed") + ["  made by:  %s" % cassandra_build.label(), ""]
-        lines += ["%s  %s on the value most nodes have" % ("WOULD ALIGN" if check else "ALIGNED",
-                                                          out.plural(len(aligned), "setting")), " "]
+        lines += ["%s  %s on the value most nodes have" % (
+            "WOULD ALIGN" if check else "ALIGNED", out.plural(len(aligned), "setting")), " "]
         lines += _fix_table(aligned, items, by_name, width) + [""]
-        lines += ["%s  %s of the inventory, never a node" % ("WOULD WRITE" if check else "WRITTEN",
-                                                            out.plural(len(files), "file")), " "]
+        lines += ["%s  %s of the inventory, never a node" % (
+            "WOULD WRITE" if check else "WRITTEN", out.plural(len(files), "file")), " "]
         lines += _fix_files(files, diff, width)
         if not diff:
             lines += [" ", "  the edits line by line: --diff, and the report"]
@@ -808,9 +807,9 @@ def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=Fals
         return lines
     status = (result.get("git") or {}).get("lines") or []
     if status and not check:  # (observed: git status before the write)
-        lines += ["", "WARNING  git status showed these before the fix (they come with it in git diff):"] + [
-            "  " + line for line in status[:FIX_SHOWN]] + (["  (%d more)" % (len(status) - FIX_SHOWN)]
-                                                          if len(status) > FIX_SHOWN else [])
+        more = ["  (%d more)" % (len(status) - FIX_SHOWN)] if len(status) > FIX_SHOWN else []
+        lines += ["", "WARNING  git status showed these before the fix (they come with it in git diff):"]
+        lines += ["  " + line for line in status[:FIX_SHOWN]] + more
     lines += ["", "NEXT"]
     if check:
         lines += ["  write it (the same command without --check):", _command(commands, "drift_fix")]

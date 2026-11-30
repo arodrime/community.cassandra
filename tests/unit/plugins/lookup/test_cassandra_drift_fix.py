@@ -89,8 +89,8 @@ def test_the_value_written_at_the_cluster_s_level_when_no_file_has_it(tmp_path):
 def test_most_nodes_on_the_default_the_others_lose_their_value(tmp_path):
     root = inventory(tmp_path, {"group_vars/demo_dc2.yml": "%s: 128\n" % READS},
                      hosts=HOSTS.replace("    other:", "        n9: {}\n    other:").replace(
-                         "        n3: {}\n", "        n3: {}\n      children:\n        demo_dc2:\n          hosts:\n"
-                                            "            n3: {}\n"))
+                         "        n3: {}\n",
+                         "        n3: {}\n      children:\n        demo_dc2:\n          hosts:\n            n3: {}\n"))
     result = run(root, [item(READS, [("32 (default)", ["n1", "n2", "n9"]), ("128", ["n3"])])])
     assert result["refused"] == []
     # (a group of the cluster's hosts only: edited)
@@ -192,8 +192,8 @@ def test_same_values_by_type(a, b, alike):
 def test_any_other_change_refuses_the_whole_fix():
     before = {"n1": {READS: 64, "x": 1, "omit": "a"}, "o1": {"x": 1}}
     after_ = {"n1": {READS: 64, "omit": "b"}, "o1": {"x": 2}}
-    assert fix.changes(before, after_, {READS: 64}, ["n1"]) == [("n1", "x", "would change too"),
-                                                               ("o1", "x", "would change too")]
+    assert fix.changes(before, after_, {READS: 64}, ["n1"]) == [
+        ("n1", "x", "would change too"), ("o1", "x", "would change too")]
 
 
 def test_an_edit_that_would_change_more_than_its_variable_is_refused(tmp_path):

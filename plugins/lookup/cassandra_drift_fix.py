@@ -97,8 +97,8 @@ def layout_refusals(root, sources=()):
     walked = []
     for top, dirs, names in os.walk(root):
         dirs[:] = [d for d in dirs if d != ".git"]
-        walked += [os.path.join(top, n) for n in names] + [os.path.join(top, d) for d in dirs
-                                                              if os.path.islink(os.path.join(top, d))]
+        links = [os.path.join(top, d) for d in dirs if os.path.islink(os.path.join(top, d))]
+        walked += [os.path.join(top, n) for n in names] + links
     mine = set(os.path.realpath(s) for s in sources)
     for path in walked:
         rel = os.path.relpath(path, root)

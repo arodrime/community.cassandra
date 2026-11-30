@@ -786,7 +786,6 @@ def test_drift_fix_nothing_to_do_lists_what_it_leaves():
                      "    a tie: as many nodes on each value", "    " + GREP % "cassandra_log_pattern"]
 
 
-
 def test_drift_fix_headings_and_way_outs_in_79_columns_for_a_long_cluster_name():
     # (audit r1 A2, A3: the cluster's name inline went past 79; each stop its own WAY OUT)
     from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (
