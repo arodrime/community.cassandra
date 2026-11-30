@@ -70,7 +70,7 @@ def report(seen, role, items, state=None):
 
 INSTALL = named(load("roles", "cassandra_install", "tasks", "report.yml"), "Report")["vars"]
 LINUX = named(load("roles", "cassandra_linux", "tasks", "report.yml"), "Report")["vars"]
-REPOSITORY = named(load("roles", "cassandra_repository", "tasks", "main.yml"), "Keep what was done with the repository")
+REPOSITORY = named(load("roles", "cassandra_repository", "tasks", "main.yml"), "Keep what was done with the repository and what changes")
 PACKAGES = {"cassandra": [{"version": "5.0.9"}], "openjdk-17-jre-headless": [{"version": "17.0.12+7-1~deb12u1"}]}
 
 

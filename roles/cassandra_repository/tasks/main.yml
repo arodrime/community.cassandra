@@ -38,7 +38,8 @@
 # off, packages (no repository), set (its source, keys or credentials written or
 # changed now, the other series' removed; under --check also
 # a Debian node without python3-debian yet, where it can't be compared) or ok
-- name: Keep what was done with the repository
+# ... and what changes, by part (apply_config's plan: the repository beside the config): [{item, before, after}]
+- name: Keep what was done with the repository and what changes
   ansible.builtin.set_fact:
     _cassandra_repository_outcome: >-
       {{ 'off' if not cassandra_repository_manage | bool
@@ -51,10 +52,6 @@
                         _cassandra_repository_credentials_removed | default({})] | select('changed') | list | length > 0
                    or (_cassandra_repository_python_debian | default({})).rc | default(0) != 0
          else 'ok' }}
-
-# What changes, by part (apply_config's plan: the repository beside the config): [{item, before, after}]
-- name: Keep what changes in the repository
-  ansible.builtin.set_fact:
     _cassandra_repository_items: >-
       {%- set out = [] -%}
       {%- for label, result in [['repository ' ~ cassandra_version, _cassandra_repository_yum | default({})],
