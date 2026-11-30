@@ -4,8 +4,10 @@ Taking over a cluster: the runbook
 ==================================
 
 Seven steps take a running cluster into an inventory, give its nodes one value of each setting that differs, and
-end with the nodes and the inventory in sync. Each step is one command. The screens below are real ones, from a
+end with the nodes and the inventory in sync. Each step is a command or two. The screens below are real ones, from a
 3-node test cluster (``demo_cluster``: ``dr-n1``, ``dr-n2``, ``dr-n3``), cut where it says ``(...)``.
+A long value is shown by a name (``log_pattern_1``); the names are each screen's own, the full value is
+under the table.
 
 Before you start, in the directory you run the playbooks from:
 
@@ -157,8 +159,10 @@ drift_fix edits the inventory's files, never a node. Run it with ``--check`` fir
    WOULD WRITE  3 files of the inventory, never a node
 
      group_vars/demo_cluster/main.yml   2 variables set
-     host_vars/dr-n1/main.yml   2 variables taken out
-     host_vars/dr-n3/main.yml   2 variables taken out
+     host_vars/dr-n1/main.yml           2 variables taken out, then removed: only
+                                        import_cluster's comments left
+     host_vars/dr-n3/main.yml           2 variables taken out, then removed: only
+                                        import_cluster's comments left
 
      the edits line by line: --diff, and the report
 
@@ -192,26 +196,30 @@ value; its ``WAY OUT`` gives the ``grep`` of each setting, to edit by hand. A fi
    $ git diff
    $ git add -A inventories && git commit -m "drift_fix: one value per setting"
 
-Here the value most nodes had moves up to the cluster's ``group_vars``, and leaves the ``host_vars``::
+Here the value most nodes had moves up to the cluster's ``group_vars``, into the block the import writes it in, and
+the two ``host_vars`` files left with the import's comments only are removed (as the next import would)::
 
    --- a/inventories/group_vars/demo_cluster/main.yml
    +++ b/inventories/group_vars/demo_cluster/main.yml
-   @@ -47,3 +47,5 @@ cassandra_service_start: package_script
-    # Other
-    cassandra_dsbulk_version: 1.11.2
-    cassandra_firewall_enabled: false
+   @@ -31,6 +31,8 @@ cassandra_heap_newsize: 128M
+
+    # Logging (logback.xml)
+    cassandra_log_console: true
    +cassandra_log_jmx_configurator: true
    +cassandra_log_pattern: '%-5level [%thread] %date{ISO8601} %F:%L - %msg%n'
+
+    # OS tuning (found on the nodes, for the nodes added later)
    --- a/inventories/host_vars/dr-n1/main.yml
-   +++ b/inventories/host_vars/dr-n1/main.yml
-   @@ -1,4 +1,2 @@
-    # Written by community.cassandra.import_cluster for demo_cluster: (...)
-    # Logging (logback.xml)
+   +++ /dev/null
+   @@ -1,4 +0,0 @@
+   -# Written by community.cassandra.import_cluster for demo_cluster: (...)
+   -# Logging (logback.xml)
    -cassandra_log_jmx_configurator: true
    -cassandra_log_pattern: '%-5level [%thread] %date{ISO8601} %F:%L - %msg%n'
    (the same for dr-n3)
 
-Not happy with an edit: ``git checkout -- inventories`` and edit by hand.
+Not happy with an edit: ``git checkout -- inventories`` (and ``git status``: a file drift_fix created is
+new, remove it) then edit by hand.
 
 
 6. Apply to the nodes
