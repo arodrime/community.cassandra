@@ -45,7 +45,7 @@ KEY_ENDINGS = ("credentials?", "(?<!initial)_token", "_pwd")
 KEY_OWN_NAMES = ("pw", "pass")
 # The same endings for a name inside a line, after a _ or a . (not credentials_validity, not $PWD, not a path's
 # /credentials; with its = or : only)
-LINE_ENDINGS = ("(?<!initial)[._]token", "[._]pwd", "[._]pass", "[._]credentials?")
+LINE_ENDINGS = ("(?<!initial)[._]token", "[._]pwd", "[._]pass", "[._]credentials?", r"\.pw")  # (_pw: SHORT_WORDS)
 
 # a variable's or setting's name (re.search, any case)
 _KEY_NAME = re.compile("|".join(SECRET_WORDS + tuple(w + "$" for w in SHORT_WORDS + KEY_ENDINGS))
@@ -100,12 +100,17 @@ SECRET_WORD = re.compile(r"(?i)" + _ANYWHERE + r"|(?:" + _LINE_END + "|" + _OWN_
 # each of its lines as **** (as a secret's lines under its key)
 PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+# a line of a key's body (base64, its headers, a blank, the quote or tag a value closes with): any other line ends a
+# key cut short (no END), shown as it is; a BEGIN in a comment masked to the end of its line only
+PEM_BODY = re.compile(r"^\s*(?:[A-Za-z0-9+/=]+|Proc-Type:.*|DEK-Info:.*)?\s*$")
 
 
 def _mask_pem(line, inside):
     """(line with its PEM private keys, from BEGIN to END, as ****; whether one goes on to the next line); inside:
     the line before left one open."""
     out = ""
+    if inside and not PEM_END.search(line) and not PEM_BODY.match(line):
+        inside = False
     while line:
         if not inside:
             begin = PEM_BEGIN.search(line)
@@ -253,12 +258,8 @@ def mask(text):
     state = None  # how the value of the last secret goes on (_goes_on)
     continued = False  # the line before, of the value, ends with a backslash: this one goes on with it
     pem = False  # a PEM private key goes on to this line
-    lines = str(text).split("\n")
-    # (a BEGIN with no END after it, e.g. in a comment: masked to the end of its line only, not the rest of the text)
-    last_end = max([i for i, line in enumerate(lines) if PEM_END.search(line)] or [-1])
-    for at, line in enumerate(lines):
+    for line in str(text).split("\n"):
         line, pem = _mask_pem(line, pem)
-        pem = pem and at < last_end
         indent = len(line) - len(line.lstrip())
         if state is not None:
             after = _still_on(state, line)

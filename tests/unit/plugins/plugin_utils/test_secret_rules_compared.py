@@ -86,3 +86,22 @@ def test_a_nested_key_named_as_a_secret_alone_masked_in_a_line(name):
     assert secrets.hidden("cassandra_extra_settings", {"auth": {name: "zorglub"}})
     assert secrets.mask("    %s: zorglub" % name) == "    %s: ****" % name
     assert secrets.mask("bypass: 1\ncompass: 2\npw_file: /x") == "bypass: 1\ncompass: 2\npw_file: /x"
+
+
+@pytest.mark.parametrize("text, shown", [
+    # a key cut short (a run's output tail): its body masked, the next setting shown
+    (["k: |", "  -----BEGIN PRIVATE KEY-----", "  MIIEzorglub", "x: 1"], ["k: |", "  ****", "  ****", "x: 1"]),
+    # a BEGIN in a comment, then a real key: only the comment's end and the key masked
+    (["# put -----BEGIN RSA PRIVATE KEY----- here", "num_tokens: 16", "k: |", "  -----BEGIN PRIVATE KEY-----",
+      "  MIIEzorglub", "  -----END PRIVATE KEY-----", "x: 1"],
+     ["# put ****", "num_tokens: 16", "k: |", "  ****", "  ****", "  ****", "x: 1"])])
+def test_a_pem_key_ends_at_its_end_or_its_last_body_line(text, shown):
+    # (rc4 integration re-audit R1, R2)
+    assert secrets.mask("\n".join(text)).split("\n") == shown
+    assert node.masked([line + "\n" for line in text]) == [line + "\n" for line in shown]
+
+
+def test_a_dotted_pw_ending_masked_in_a_line():
+    # (rc4 integration re-audit: -Dx.pw=..., a JVM option, was shown and imported in clear)
+    assert secrets.mask("-Dx.pw=zorglub") == "-Dx.pw=****"
+    assert secrets.mask("-Dx.pwd_hint=1 -Dx.pw_file=/a") == "-Dx.pwd_hint=1 -Dx.pw_file=/a"

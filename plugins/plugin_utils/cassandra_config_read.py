@@ -374,12 +374,17 @@ USERINFO = re.compile(r"(?P<head>(?P<q>['\"])?[A-Za-z][\w+.-]*://(?P<user>[^\s/:
 # _mask_pem)
 PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+# a line of a key's body (base64, its headers, a blank, the quote or tag a value closes with): any other line ends a
+# key cut short (no END), shown as it is; a BEGIN in a comment masked to the end of its line only
+PEM_BODY = re.compile(r"^\s*(?:[A-Za-z0-9+/=]+|Proc-Type:.*|DEK-Info:.*)?\s*$")
 
 
 def mask_pem(line, inside):
     """(line with its PEM private keys, from BEGIN to END, as ****; whether one goes on to the next line); inside:
     the line before left one open."""
     out = ""
+    if inside and not PEM_END.search(line) and not PEM_BODY.match(line):
+        inside = False
     while line:
         if not inside:
             begin = PEM_BEGIN.search(line)
@@ -398,14 +403,10 @@ def mask_pem(line, inside):
 def masked(lines):
     """The lines of a file (their line ends kept), secrets masked."""
     out, state, continued, pem = [], None, False, False
-    lines = list(lines)
-    # (a BEGIN with no END after it, e.g. in a comment: masked to the end of its line only, not the rest of the file)
-    last_end = max([i for i, line in enumerate(lines) if PEM_END.search(line)] or [-1])
-    for at, line in enumerate(lines):
+    for line in lines:
         text = line.rstrip("\r\n")
         end = line[len(text):]
         text, pem = mask_pem(text, pem)
-        pem = pem and at < last_end
         indent = len(text) - len(text.lstrip())
         if state is not None:
             after = still_on(state, text)
