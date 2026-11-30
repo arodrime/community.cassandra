@@ -158,10 +158,12 @@ def picked(given, groups, env=None, cluster_name=None):
         # skipped and the run end ok
         if groups and not groups.get(given):
             why = "that group has no host" if given in groups else "no group of that name in the inventory"
+            # (CASSANDRA_CLUSTER set too: -e alone would disagree with it unless it names the same group)
+            out = way_out(env=True, what="group") if env else (
+                "%s the cluster's group: -e cassandra_hosts=<group>"
+                % ("Add its hosts to the inventory, or name" if given in groups else "Name"),)
             raise ValueError(_block("cassandra_hosts names no cluster", "cassandra_hosts=%s" % given, why,
-                                    "its groups: %s" % _others(groups),
-                                    "%s the cluster's group: -e cassandra_hosts=<group>"
-                                    % ("Add its hosts to the inventory, or name" if given in groups else "Name")))
+                                    "its groups: %s" % _others(groups), *out))
         if env and env != given:
             _same(given, env, groups, cluster_name)
         return given, BY_GIVEN

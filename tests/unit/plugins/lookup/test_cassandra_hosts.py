@@ -43,8 +43,10 @@ def test_given_unknown_fails():
         cluster_group("prdo", IMPORTED)
     with pytest.raises(ValueError, match="cassandra_hosts names no cluster  nothing was changed\n\ncassandra_hosts=ungrouped\nthat group has no host"):
         cluster_group("ungrouped", IMPORTED)
-    with pytest.raises(ValueError, match="cassandra_hosts names no cluster"):
-        picked("prdo", TWO, "cluster_b", NAMES.get)  # before CASSANDRA_CLUSTER, like a good one
+    # (before CASSANDRA_CLUSTER, like a good one; round 3 B: its way out works while the variable is set)
+    with pytest.raises(ValueError, match="cassandra_hosts names no cluster(.*\n)*  CASSANDRA_CLUSTER=<group> "
+                                         "ansible-playbook ...\nor unset CASSANDRA_CLUSTER, then add"):
+        picked("prdo", TWO, "cluster_b", NAMES.get)
 
 
 @pytest.mark.parametrize("groups", [
