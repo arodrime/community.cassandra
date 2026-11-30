@@ -47,12 +47,16 @@
     _cassandra_preflight_absent_only: >-
       {{ [] if _cassandra_preflight_nodes | select('in', _cassandra_preflight_limited) | list
          else _cassandra_preflight_limited_absent }}
+    # (its @files read: a retry file; as the recap's _cassandra_op_limited)
     _cassandra_preflight_limited: >-
-      {{ query('ansible.builtin.inventory_hostnames', ansible_limit) if ansible_limit | default('') else [] }}
-    # the hosts --limit names that are marked absent, not targets of the run: left out of it
+      {{ query('ansible.builtin.inventory_hostnames', _cassandra_preflight_limit) if _cassandra_preflight_limit else [] }}
+    _cassandra_preflight_limit: "{{ ansible_limit | default('') | community.cassandra.cassandra_limit_patterns }}"
+    # the hosts --limit names that are marked absent, not targets of the run: left out of it (topology, which
+    # removes them, aside)
     _cassandra_preflight_limited_absent: >-
-      {{ _cassandra_preflight_limited | select('in', query('community.cassandra.cassandra_nodes', state='absent'))
-         | reject('in', _cassandra_preflight_nodes) | list }}
+      {{ [] if _cassandra_preflight_adding is defined
+         else _cassandra_preflight_limited | select('in', query('community.cassandra.cassandra_nodes', state='absent'))
+              | reject('in', _cassandra_preflight_nodes) | list }}
   tasks:
     # first: each node its own facts before any run_once task (ansible/ansible#87148)
     - name: Give each node its own facts

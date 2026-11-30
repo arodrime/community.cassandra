@@ -48,3 +48,20 @@ def test_an_absent_host_in_the_limit_is_said_left_out(tmp_path):
     rc, out = run(tmp_path, "a1,a3")
     assert "Checking the cluster (2 nodes; --limit: a1; left out, marked absent: a3)" in out, out
     assert "REFUSED  alpha" not in out, out
+
+
+@pytest.mark.playbook
+def test_topology_removing_an_absent_host_says_no_left_out(tmp_path):
+    # (audit r1 A: topology removes the hosts marked absent: not "left out", never refused for them)
+    (tmp_path / "hosts.yml").write_text(INVENTORY)
+    rc, out = run_playbook(["-i", tmp_path / "hosts.yml", "community.cassandra.topology", "--check", "--limit", "alpha"],
+                           env=ENV)
+    assert "left out, marked absent" not in out and "REFUSED  alpha" not in out, out
+
+
+@pytest.mark.playbook
+def test_a_retry_file_is_read_as_the_limit(tmp_path):
+    # (audit r1 B: --limit @file: its hosts, no "Could not match supplied host pattern" warning)
+    (tmp_path / "retry").write_text("a3\n")
+    rc, out = run(tmp_path, "@%s" % (tmp_path / "retry"))
+    assert "REFUSED  alpha  nothing was changed" in out and "Could not match" not in out, out

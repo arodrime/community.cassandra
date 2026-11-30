@@ -38,7 +38,7 @@
 # off, packages (no repository), set (its source, keys or credentials written or
 # changed now, the other series' removed; under --check also
 # a Debian node without python3-debian yet, where it can't be compared) or ok
-# ... and what changes, by part (apply_config's plan: the repository beside the config): [{item, before, after}]
+# and what changes, by part (apply_config's plan: the repository beside the config): [{item, before, after}]
 - name: Keep what was done with the repository and what changes
   ansible.builtin.set_fact:
     _cassandra_repository_outcome: >-

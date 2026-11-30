@@ -254,12 +254,14 @@
 
 # a node of a rolling operation done and recorded in the progress file: a short pause before the next node's turn,
 # the moment a Ctrl+C (then A) stops the run with every node as it is, said as one of our stops with its way out (a
-# resume goes on from the next node). Its own block: an abort there is no failure of this node. The rig measured the
-# gap without it: the next node's step line came 0.5 s after this node was recorded.
+# resume goes on from the next node). Only where a resume goes on (no cassandra_service_resume_hint: move_node,
+# topology, sync_clocks, add_node say to run them again). Its own block: an abort there is no failure of this node.
+# The rig measured the gap without it: the next node's step line came 0.5 s after this node was recorded.
 - name: Leave a moment to stop safely
   when:
     - inventory_hostname not in cassandra_progress_done | default([])
     - cassandra_progress_file is defined and not ansible_check_mode
+    - cassandra_service_resume_hint is not defined
     - not cassandra_service_node_batch | default(false) | bool
     - _next | length > 0
   vars:

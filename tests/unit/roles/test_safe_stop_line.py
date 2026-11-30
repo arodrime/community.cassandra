@@ -50,6 +50,8 @@ def test_said_for_each_node_but_the_last():
 def test_not_under_check_nor_for_a_batch():
     assert paused("n1", ansible_check_mode=True) is None
     assert paused("n1", cassandra_service_node_batch=True) is None
+    # (audit r1 A: move_node, topology, sync_clocks, add_node say to run them again, no resume)
+    assert paused("n1", cassandra_service_resume_hint="run move_node again") is None
 
 
 def test_the_stop_is_ours_with_the_resume():
