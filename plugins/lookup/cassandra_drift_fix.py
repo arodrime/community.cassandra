@@ -46,6 +46,7 @@ from ansible.plugins.lookup import LookupBase
 from ansible.vars.manager import VariableManager
 
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_drift_fix as fix
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import mask
 
 
 COPY_MOST = 5000  # the files of an inventory dir drift_fix copies at most (its check of the edits)
@@ -75,6 +76,23 @@ def layout_refusals(root):
         return "the inventory dir %s holds %d files, %d MiB: drift_fix copies it to check its edits, %d files or" \
                " %d MiB at most" % (root, len(walked), size >> 20, COPY_MOST, COPY_BYTES >> 20)
     return walked
+
+
+def _first_line(error):
+    """An error's first line, its secrets masked (Ansible's YAML errors quote the line they stop at)."""
+    return mask(str(error).strip().split("\n")[0])
+
+
+def _outward_links_kept(root, mirror):
+    """The copy's relative links to a place out of the dir made absolute: read where the dir's own read them."""
+    for top, dirs, names in os.walk(mirror):
+        for name in names + dirs:
+            path = os.path.join(top, name)
+            if os.path.islink(path) and not os.path.isabs(os.readlink(path)):
+                real = os.path.realpath(os.path.join(root, os.path.relpath(path, mirror)))
+                if not real.startswith(os.path.realpath(root) + os.sep):
+                    os.remove(path)
+                    os.symlink(real, path)
 
 
 def _plugin_config(path):
@@ -139,6 +157,13 @@ class LookupModule(LookupBase):
         return found
 
     def run(self, terms, variables=None, **kwargs):
+        try:
+            return self._run(terms, variables, **kwargs)
+        except Exception as e:  # pylint: disable=broad-except  # (a stop with its screen, never a hidden failure)
+            return [{"files": [], "aligned": [], "left": [], "dir": "", "stop": "read",
+                     "refused": ["drift_fix could not work out the fix: %s" % _first_line(e)]}]
+
+    def _run(self, terms, variables=None, **kwargs):
         cluster = str(kwargs.get("cluster") or "")
         # (query() gives a list term as its items; a list in a list from Python)
         items = list(terms[0]) if len(terms) == 1 and isinstance(terms[0], list) else list(terms)
@@ -172,7 +197,7 @@ class LookupModule(LookupBase):
                      "below": [f for g in below for f in self._files(root, "group_vars", g)],
                      "host": [f for h in hosts for f in self._files(root, "host_vars", h)]}
         except (AnsibleError, IOError, OSError) as e:
-            return [dict(result, stop="read", refused=["Ansible could not read the inventory dir: %s" % e])]
+            return [dict(result, stop="read", refused=["Ansible could not read the inventory dir: %s" % _first_line(e)])]
         # (a setting Ansible would not give every host its one value, set where drift_fix edits nothing: left to a
         # hand edit, the others worked out again; any other value that would change: nothing written)
         while True:
@@ -211,6 +236,7 @@ class LookupModule(LookupBase):
             mirror = os.path.join(copy, "inventory")
             # (a link copied as a link: where it points is read as Ansible reads it; never written, apply refuses)
             shutil.copytree(root, mirror, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+            _outward_links_kept(root, mirror)
             for f in written:
                 path = os.path.join(mirror, f["path"])
                 if f["gone"]:
@@ -225,7 +251,7 @@ class LookupModule(LookupBase):
         except shutil.Error as e:  # (copytree's: [(source, copy, why)] of the files it could not copy)
             return [("", "", "could not copy %s: %s" % (e.args[0][0][0], e.args[0][0][2]))]
         except (AnsibleError, IOError, OSError) as e:
-            return [("", "", "Ansible could not read the inventory with the edits: %s" % e)]
+            return [("", "", "Ansible could not read the inventory with the edits: %s" % _first_line(e))]
         finally:
             shutil.rmtree(copy, ignore_errors=True)
         return sorted(set(fix.changes(whole, after, targets, hosts) + fix.changes(mine, after_mine, targets, hosts)))

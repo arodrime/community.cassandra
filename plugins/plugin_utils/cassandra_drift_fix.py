@@ -367,7 +367,7 @@ def apply(edits, root):
             continue  # (refused above: it cannot be read)
         before = top_keys(text or "")
         if before is None:
-            refused.append("%s: not a YAML mapping drift_fix can edit (vaulted?)" % path)
+            refused.append("%s: not a YAML mapping drift_fix can read" % path)
             continue
         if value is not ABSENT and key in before and same(before[key], value):
             continue  # (the file has that value already: its line kept, a comment on it too)
@@ -382,7 +382,8 @@ def apply(edits, root):
             expected[key] = value
         read = top_keys(new)
         if read is None or set(read) != set(expected) or not all(same(read[k], expected[k]) for k in expected):
-            refused.append("%s: a line edit of %s would change more than it (flow style, anchors...)" % (path, key))
+            refused.append("%s: read back after a line edit of %s, it differs beyond %s: edit it by hand"
+                           % (path, key, key))
             continue
         after[path] = new
     changed = [p for p in order if after[p] != texts[p]]

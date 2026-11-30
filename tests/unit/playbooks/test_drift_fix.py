@@ -86,3 +86,19 @@ def test_a_file_that_cannot_be_written_stops_before_any_write(tmp_path):
     assert "REFUSED  drift_fix  demo  nothing was written" in output
     assert "    host_vars/db3/main.yml: not writable by this user" in output.splitlines(), output
     assert "  WAY OUT  change that file (its rights, its layout) or edit by hand where" in output
+
+
+@pytest.mark.playbook
+def test_a_value_written_at_the_cluster_s_level(tmp_path):
+    # (audit r2 adversarial A1: a fix that writes a value crashed, its key Ansible's own text type in a run)
+    inv = inventory(tmp_path)
+    (inv / "group_vars" / "demo" / "main.yml").write_text("cassandra_cluster_name: Demo\n")
+    for node in ("db1", "db2"):
+        (inv / "host_vars" / node).mkdir()
+        (inv / "host_vars" / node / "main.yml").write_text("cassandra_concurrent_reads: 64\n")
+    (inv / "host_vars" / "db3" / "main.yml").write_text("cassandra_concurrent_reads: 128\n")
+    rc, output = run(tmp_path)
+    assert rc == 0, output
+    assert (inv / "group_vars" / "demo" / "main.yml").read_text() == \
+        "cassandra_cluster_name: Demo\ncassandra_concurrent_reads: 64\n"
+    assert all((inv / "host_vars" / n / "main.yml").read_text() == "" for n in ("db1", "db2", "db3"))

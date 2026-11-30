@@ -40,7 +40,7 @@ from ansible_collections.community.cassandra.plugins.plugin_utils import cassand
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_drift_fix as fix
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK, mask_lines
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK, mask, mask_lines
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_apply_config_coverage import (
     IMPOSSIBLE, NOT_A_SETTING, category)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
@@ -704,17 +704,16 @@ def _fix_table(aligned, items, nodes, width):
 def _fix_files(files, diff, width):
     """The files drift_fix writes: each with how many variables it sets and takes out; diff: each one's unified
     diff (its secrets ****), never cut."""
-    lines = []
+    rows = []
     for f in files:
         before, after = fix.top_keys(f["before"] or "") or {}, fix.top_keys(f["after"]) or {}
         set_ = [k for k in after if k not in before or not fix.same(before[k], after[k])]
         out_ = [k for k in before if k not in after]
-        said = ", ".join(w for w in (out.plural(len(set_), "variable") + " set" if set_ else "",
-                                     out.plural(len(out_), "variable") + " taken out" if out_ else "",
-                                     "a new file" if f.get("new") else "",
-                                     "then removed: only import_cluster's comments left" if f.get("gone") else "")
-                         if w)
-        lines += aligned_rows([(f["path"], said)], "  ", width)
+        rows.append((f["path"], ", ".join(w for w in (
+            out.plural(len(set_), "variable") + " set" if set_ else "",
+            out.plural(len(out_), "variable") + " taken out" if out_ else "", "a new file" if f.get("new") else "",
+            "then removed: only import_cluster's comments left" if f.get("gone") else "") if w)))
+    lines = aligned_rows(rows, "  ", width)
     if diff:
         for f in files:
             # (each whole text masked first: a secret's lines away from its key's masked too)
@@ -748,7 +747,7 @@ def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=Fals
     files, aligned, left = result.get("files") or [], result.get("aligned") or [], result.get("left") or []
     if result.get("refused"):
         lines = _heading("REFUSED  drift_fix", cluster, "nothing was written") + ["  what stops it:"]
-        lines += [part for why in result["refused"][:FIX_SHOWN] for part in fill_text(why, width, "    ", "  ")]
+        lines += [part for why in result["refused"][:FIX_SHOWN] for part in fill_text(mask(why), width, "    ", "  ")]
         if len(result["refused"]) > FIX_SHOWN:
             lines.append("    (%d more)" % (len(result["refused"]) - FIX_SHOWN))
         stop = result.get("stop") or "values"

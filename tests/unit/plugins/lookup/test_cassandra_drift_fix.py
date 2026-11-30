@@ -196,7 +196,7 @@ def test_any_other_change_refuses_the_whole_fix():
 def test_an_edit_that_would_change_more_than_its_variable_is_refused(tmp_path):
     (tmp_path / "a.yml").write_text("x: &a 1\ny: *a\n")
     assert fix.apply([{"path": "a.yml", "key": "x", "remove": True}], str(tmp_path)) == (
-        [], ["a.yml: a line edit of x would change more than it (flow style, anchors...)"])
+        [], ["a.yml: read back after a line edit of x, it differs beyond x: edit it by hand"])
     (tmp_path / "b.yml").write_text("{x: 1, y: 2}\n")
     assert fix.apply([{"path": "b.yml", "key": "x", "remove": True}], str(tmp_path))[1] == [
         "b.yml: x is not a top-level line of it"]
@@ -374,3 +374,24 @@ def test_a_block_left_with_no_variable_goes_as_the_import_writes_it(tmp_path):
     for key in full:
         rest = dict((k, v) for k, v in full.items() if k != key)
         assert fix.edited(head + _vars_yaml(full), key, fix.ABSENT) == head + _vars_yaml(rest), key
+
+
+def test_an_error_quoting_a_secret_is_masked_and_cut_to_its_line(tmp_path):
+    # (audit r2 adversarial A2: another inventory's broken file, quoted by Ansible's error)
+    root = inventory(tmp_path, {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX,
+                                "other.yml": "all:\n  hosts:\n    zz1: {}\n",
+                                "host_vars/zz1.yml": "my_password: zorglub-leak\nfoo: [1\n"})
+    result = run(root, [JMX_SPLIT])
+    assert result["stop"] == "read" and result["files"] == []
+    assert len(result["refused"]) == 1 and "zorglub-leak" not in result["refused"][0], result["refused"]
+
+
+def test_a_relative_link_out_of_the_dir_reads_the_same_in_the_copy(tmp_path):
+    # (audit r2 adversarial B2: dangling in the copy, a false "would change too")
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "n1.yml").write_text("zorglub_own: 7\n")
+    root = inventory(tmp_path, {"group_vars/demo.yml": "%s: true\nzorglub_own: 5\n" % JMX,
+                                "host_vars/n2.yml": "%s: false\n" % JMX})
+    os.symlink("../../shared/n1.yml", str(root / "host_vars" / "n1.yml"))
+    result = run(root, [JMX_SPLIT])
+    assert result["refused"] == [] and [f["path"] for f in result["files"]] == ["host_vars/n2.yml"], result

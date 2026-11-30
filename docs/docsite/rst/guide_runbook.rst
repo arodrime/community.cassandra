@@ -190,7 +190,7 @@ value; its ``WAY OUT`` gives the ``grep`` of each setting, to edit by hand. A fi
 ::
 
    $ git diff
-   $ git commit -am "drift_fix: one value per setting"
+   $ git add -A inventories && git commit -m "drift_fix: one value per setting"
 
 Here the value most nodes had moves up to the cluster's ``group_vars``, and leaves the ``host_vars``::
 
