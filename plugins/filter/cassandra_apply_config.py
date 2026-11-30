@@ -841,8 +841,10 @@ def cassandra_apply_config_recap(nodes, check=False, cluster="", seconds=None, d
         # what would change (cassandra_apply_config_changes: its title first), then how a real run would go
         shown += (["", diff[0]] + ["  " + line if line else "" for line in diff[1:]] if diff else [])
         facts = _happens_facts(nodes)
-        # (nothing happens: no WHAT HAPPENS, each node's line under the verdict)
-        lines = (["", HAPPENS] if facts else []) + ["  " + line for line in out.fit(facts, _view_width(width, 2)) + lines]
+        # (nothing happens: no WHAT HAPPENS, each node's line under the verdict; a blank line, " ", between its two
+        # blocks, as the plan's)
+        facts = out.fit(facts, _view_width(width, 2)) + [" "] if facts else []
+        lines = (["", HAPPENS] if facts else []) + ["  " + line if line.strip() else line for line in facts + lines]
     lines = lines + _recap_warnings(nodes, check, refused, planned, width, more)
     # (an optional restart is no NEXT after a FAILED run: its stop said what to do first)
     after = [] if check or counts.get("failed") else _read_ahead_todo(nodes, restart_command, _width(width))

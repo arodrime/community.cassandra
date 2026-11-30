@@ -333,6 +333,7 @@ def test_the_check_recap_shows_the_settings_then_the_outcomes():
                                             '  at once: node3',
                                             '  one node at a time, the cluster checked before and after each: node2, node4',
                                             '  Cassandra restart: node2, node4',
+                                            ' ',
                                             '  node2, node4  would apply, then restart',
                                             '  node3         would apply, no restart (the running Cassandra keeps what it read'
                                             ' until its next restart)',
@@ -595,7 +596,7 @@ def test_a_service_has_its_own_label_and_check_separates_found_from_would_do():
         check=True, cluster="c", diff=diff)
     head = ["CHECK  apply_config  c  1 would restart, 1 up to date", "  nothing was changed (--check)", ""]
     would = ["", "WHAT HAPPENS", "  one node at a time, the cluster checked before and after each: h-n2",
-             "  Cassandra restart: h-n2",
+             "  Cassandra restart: h-n2", " ",
              "  h-n2  would drain and stop Cassandra, start chronyd, wait up to 2m for clock sync, start Cassandra",
              "  h-n1  up to date"]
     assert recap == head + [diff[0]] + ["  " + line for line in diff[1:]] + would
