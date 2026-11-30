@@ -1396,8 +1396,8 @@
             _why: "{{ ansible_failed_result | default({}) | community.cassandra.cassandra_import_error }}"
 
     # import_dir: the inventory dir (default: see _import_dir; a relative path is from the current dir);
-    # import_report_dir: where report.txt goes (default reports/<cluster group> next to
-    # import_dir: ./reports/<cluster group> for the default).
+    # import_report_dir: where report.txt goes (default reports/<cluster group> in the dir of the ansible.cfg
+    # Ansible used, else next to import_dir: ./reports/<cluster group> for inventories).
     # One inventory dir for every cluster (ansible.cfg inventory = that dir, the playbooks run with
     # -e cassandra_hosts=<cluster group>): the hosts go to <cluster group>.yml there, the variables to
     # group_vars/ and host_vars/, side by side with the other clusters'; a host or group name another cluster
@@ -1411,10 +1411,14 @@
       vars:
         _given_dir: "{{ _import_dir }}"
         _abs_dir: "{{ (_given_dir if _given_dir is abs else _given_dir | realpath) | regex_replace('(?<=.)(/+[.]?)+$', '') }}"
-        # reports/<cluster group> next to the inventory dir as given (through a symlink too; /x/inv/. as /x/inv)
+        # reports/<cluster group> in ansible.cfg's dir, else next to the inventory dir as given (through a symlink
+        # too; /x/inv/. as /x/inv)
         _given_report_dir: >-
-          {{ import_report_dir | default([_given_dir | regex_replace('(?<=.)(/+[.]?)+$', '') | dirname, 'reports',
-                                                  _layout.cluster_group] | path_join, true) | expanduser }}
+          {{ import_report_dir | default(_project_reports or [_given_dir | regex_replace('(?<=.)(/+[.]?)+$', '') | dirname,
+                                                  'reports', _layout.cluster_group] | path_join, true) | expanduser }}
+        # (as the operations' reports, cassandra_reports_dir)
+        _project_reports: >-
+          {{ ansible_config_file | default('') | community.cassandra.cassandra_project_reports_dir(_layout.cluster_group) }}
 
     - name: Check the output dir
       ansible.builtin.stat:

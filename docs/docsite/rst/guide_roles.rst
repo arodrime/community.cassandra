@@ -1083,7 +1083,8 @@ changed (--check)``, ``WOULD CHANGE``, ``WHAT HAPPENS``, the warnings).
 
 Each run writes its report on the controller, next to the import's ``report.txt``:
 ``reports/<cluster group>/apply_config-<YYYY-MM-DD-HHMMSS>.txt`` (``apply_config-check-...`` under ``--check``), where
-``reports`` is next to the inventory's dir (``cassandra_run_report_dir`` gives another dir). It has the collection's
+``reports`` is in the directory of the ``ansible.cfg`` Ansible used, the project's (not ``~/.ansible.cfg`` or
+``/etc/ansible/ansible.cfg``), else next to the inventory's dir (``cassandra_run_report_dir`` gives another dir). It has the collection's
 version and commit, when the run started and ended, a real run's plan (``WILL CHANGE``, ``WHAT HAPPENS``, the checks'
 notes), its recap (what each node got, every warning in full), and when each node's turn started and how it ended;
 a run that stopped at a node has its stop as said on the screen instead of the recap. ``--check`` writes its recap
@@ -1247,8 +1248,8 @@ nodes differ from the inventory, each node with what differs), BETWEEN NODES (in
 the variable and the line of the file it writes, a column per group of nodes when the nodes split into a few groups,
 else a row per value; each group of nodes once, by DC/rack; ten settings at most), the ``grep -Rnw`` that finds where
 the inventory's files set each one and the ``apply_config --check --diff`` to run after an edit, OFF STOCK in a line
-(how many settings), and NEXT (``drift_fix --check`` when it can align a setting, ``health_check``). Every line is in ``reports/<cluster group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (next to the
-inventory's dir, as ``apply_config``'s reports; ``cassandra_run_report_dir`` gives another dir); ``-e
+(how many settings), and NEXT (``drift_fix --check`` when it can align a setting, ``health_check``). Every line is in ``reports/<cluster group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (where
+``apply_config``'s reports are; ``cassandra_run_report_dir`` gives another dir); ``-e
 drift_details=true`` shows BETWEEN NODES and OFF STOCK whole on the screen too. They come in these sections:
 
 - **IN SYNC**: whether the nodes still match the inventory, from ``apply_config``'s own compare (the one a real run
@@ -1613,7 +1614,7 @@ Give it any reachable nodes; it finds the others in the ring. It writes ``<clust
 ``group_vars/`` and ``host_vars/`` to ``import_dir`` (default: the inventory the run reads when it is one
 directory, else ``ansible.cfg``'s when it is one, else ``inventories``; the inventory of every cluster, see
 `Project setup`_), and a ``report.txt`` to ``import_report_dir`` (default ``reports/<cluster group>``
-next to ``import_dir``, out of the inventory) listing, per node, the Cassandra and Java versions, the differences
+in the ``ansible.cfg``'s directory, as the operations' reports, else next to ``import_dir``, out of the inventory) listing, per node, the Cassandra and Java versions, the differences
 between nodes and the hand edits no variable covers (``cassandra_config`` would revert them).
 
 In ``<cluster group>.yml`` every node is named by its hostname, the short one it reports, with ``ansible_host`` set to its

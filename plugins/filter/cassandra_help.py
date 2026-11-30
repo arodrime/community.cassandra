@@ -237,7 +237,7 @@ OPERATIONS = [
                 " first. A DataStax Enterprise or ScyllaDB node is refused: Apache Cassandra only. Its report:"
                 " report.txt (what to do, what is worth a look), report.details.txt (the rest).",
      "options": [("-e import_dir=<dir>", "output dir", "inventory dir or inventories"),
-                 ("-e import_report_dir=<dir>", "report.txt dir", "next to the inventory dir"),
+                 ("-e import_report_dir=<dir>", "report.txt dir", "ansible.cfg's dir/reports"),
                  ("-e import_force=true", "re-import over this cluster's files", "false"),
                  ("-e import_group=<name>", "the cluster's group", "its cluster name"),
                  ("-e import_adopt=true", "adopts an earlier import's files", "false"),

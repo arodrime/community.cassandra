@@ -1,6 +1,7 @@
 ---
 # The report of a run of a changing operation, on the controller, next to the import's report.txt:
-# <cassandra_run_report_dir, default reports/<cluster group> next to the inventory dir>/<operation>-<YYYY-MM-DD-HHMMSS>.txt
+# <cassandra_run_report_dir, default reports/<cluster group> in ansible.cfg's dir, else next to the inventory dir>/
+# <operation>-<YYYY-MM-DD-HHMMSS>.txt
 # (--check: <operation>-check-...), its last cassandra_run_report_keep kept (the oldest removed). Its text:
 # cassandra_run_report (the head: the operation, the cluster, the outcome, the collection's version and commit, when
 # it started and ended; then the sections given, in full). Run once. Under --check too (a file on the controller,
@@ -21,7 +22,8 @@
       {{ ansible_inventory_sources | default([])
          | community.cassandra.cassandra_reports_dir(lookup('community.cassandra.cassandra_hosts'),
                                                         cassandra_run_report_dir | default(''),
-                                                        lookup('ansible.builtin.env', 'PWD')) }}
+                                                        lookup('ansible.builtin.env', 'PWD'),
+                                                        ansible_config_file | default('')) }}
     _path: >-
       {{ _dir ~ '/' ~ _cassandra_run_report_operation
                      | community.cassandra.cassandra_run_report_name(ansible_check_mode, _cassandra_run_report_started) }}

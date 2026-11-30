@@ -41,6 +41,7 @@ def picked(**variables):
     variables["_import_dir"] = render(IMPORT_DIR, **variables)
     variables["_given_dir"] = render(PICK["vars"]["_given_dir"], **variables)
     variables["_abs_dir"] = render(PICK["vars"]["_abs_dir"], **variables)
+    variables["_project_reports"] = render(PICK["vars"]["_project_reports"], **variables)
     variables["_given_report_dir"] = render(PICK["vars"]["_given_report_dir"], **variables)
     return dict((k, render(v, **variables)) for k, v in PICK["ansible.builtin.set_fact"].items())
 
@@ -132,6 +133,21 @@ def test_report_dir(tmp_path, monkeypatch):
     assert picked(import_dir="/")["_report_dir"] == "/reports/prod"
     assert picked(import_dir="inv", import_report_dir="~/r")["_report_dir"] == os.path.expanduser("~/r")
     assert picked(import_dir="inv", import_report_dir="out/r")["_report_dir"] == str(tmp_path.resolve() / "out" / "r")
+
+
+def test_report_dir_in_the_ansible_cfg_s_dir(tmp_path, monkeypatch):
+    """ansible.cfg in the project: reports/<cluster group> there, the inventory in a subdir of inventories or not;
+    the user's or the system's ansible.cfg: next to the inventory dir, as before; import_report_dir wins."""
+    monkeypatch.chdir(tmp_path)
+    sub = tmp_path / "inventories" / "cassandra"
+    sub.mkdir(parents=True)
+    cfg = str(tmp_path / "ansible.cfg")
+    assert picked(ansible_inventory_sources=[str(sub)], ansible_config_file=cfg) == {
+        "_dir": str(sub.resolve()), "_report_dir": str(tmp_path / "reports" / "prod")}
+    for system in ("/etc/ansible/ansible.cfg", os.path.expanduser("~/.ansible.cfg"), ""):
+        assert picked(ansible_inventory_sources=[str(sub)], ansible_config_file=system)["_report_dir"] == str(
+            tmp_path.resolve() / "inventories" / "reports" / "prod"), system
+    assert picked(import_report_dir="out", ansible_config_file=cfg)["_report_dir"] == str(tmp_path.resolve() / "out")
 
 
 def test_absolute_kept(tmp_path, monkeypatch):

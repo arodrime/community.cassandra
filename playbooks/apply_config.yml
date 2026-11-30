@@ -1487,7 +1487,8 @@
           {{ (ansible_inventory_sources | default([])
               | community.cassandra.cassandra_reports_dir(lookup('community.cassandra.cassandra_hosts'),
                                                          cassandra_run_report_dir | default(''),
-                                                         lookup('ansible.builtin.env', 'PWD')))
+                                                         lookup('ansible.builtin.env', 'PWD'),
+                                                         ansible_config_file | default('')))
              ~ '/' ~ _diff_name }}
         _diff_name: >-
           {{ 'apply_config' | community.cassandra.cassandra_run_report_name(ansible_check_mode, _cassandra_apply_config_start)

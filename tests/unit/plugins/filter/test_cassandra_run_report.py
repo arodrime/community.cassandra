@@ -46,6 +46,21 @@ def test_the_reports_go_next_to_the_inventory_dir(tmp_path):
     assert cassandra_reports_dir([str(inventories)], "prod", "out/", str(tmp_path)) == str(tmp_path / "out")
 
 
+def test_the_reports_go_to_the_ansible_cfg_s_dir(tmp_path):
+    """the inventory in a subdir (inventories/cassandra, another tool's beside it): reports/<cluster group> in the
+    dir of the ansible.cfg Ansible used, the project's; the user's or the system's: next to the inventory dir."""
+    sub = tmp_path / "inventories" / "cassandra"
+    sub.mkdir(parents=True)
+    cfg = str(tmp_path / "ansible.cfg")
+    assert cassandra_reports_dir([str(sub)], "prod", config=cfg) == str(tmp_path / "reports" / "prod")
+    assert cassandra_reports_dir(["node1,"], "prod", cwd="/elsewhere", config=cfg) == str(tmp_path / "reports" / "prod")
+    next_to = str(tmp_path / "inventories" / "reports" / "prod")
+    for system in ("/etc/ansible/ansible.cfg", os.path.expanduser("~/.ansible.cfg"), "", "ansible.cfg"):
+        assert cassandra_reports_dir([str(sub)], "prod", config=system) == next_to, system
+    # the one given (cassandra_run_report_dir) first
+    assert cassandra_reports_dir([str(sub)], "prod", "/opt/r", config=cfg) == "/opt/r"
+
+
 def test_the_name_says_the_operation_check_and_second():
     started = epoch("2026-11-19 23:58:41")
     assert cassandra_run_report_name("apply_config", False, started) == "apply_config-2026-11-19-235841.txt"
@@ -149,10 +164,11 @@ def test_the_oldest_reports_past_the_kept_ones():
     assert cassandra_run_report_old(diffs[:3], "apply_config") == []
 
 
-def run_report(tmp_path, check=False, report_dir=None, keep=None):
-    """run_report.yml run for real, on localhost, the inventory in tmp_path/inventories -> (rc, output)."""
-    inventories = tmp_path / "inventories"
-    inventories.mkdir(exist_ok=True)
+def run_report(tmp_path, check=False, report_dir=None, keep=None, inventories=None, config=None):
+    """run_report.yml run for real, on localhost, the inventory in tmp_path/inventories (no ansible.cfg; config: the
+    one given by ANSIBLE_CONFIG) -> (rc, output)."""
+    inventories = inventories or tmp_path / "inventories"
+    inventories.mkdir(parents=True, exist_ok=True)
     (inventories / "prod.yml").write_text("prod:\n  hosts:\n    localhost:\n      ansible_connection: local\n")
     playbook = tmp_path / "play.yml"
     playbook.write_text(yaml.safe_dump([{
@@ -167,7 +183,21 @@ def run_report(tmp_path, check=False, report_dir=None, keep=None):
     args += ["--check"] if check else []
     args += ["-e", "cassandra_run_report_dir=" + report_dir] if report_dir else []
     args += ["-e", "cassandra_run_report_keep=%d" % keep] if keep is not None else []
-    return run_playbook(args, dict(ANSIBLE_INVENTORY_UNPARSED_WARNING="0", PWD=str(tmp_path)), cwd=tmp_path)
+    env = dict(ANSIBLE_INVENTORY_UNPARSED_WARNING="0", PWD=str(tmp_path))
+    if config:
+        env["ANSIBLE_CONFIG"] = str(config)
+    return run_playbook(args, env, () if config else ("ANSIBLE_CONFIG",), cwd=tmp_path)
+
+
+@pytest.mark.playbook
+def test_run_report_in_the_ansible_cfg_s_dir(tmp_path):
+    """ansible.cfg in the project, the inventory in a subdir of inventories: the report in <project>/reports."""
+    config = tmp_path / "ansible.cfg"
+    config.write_text("[defaults]\n")
+    rc, output = run_report(tmp_path, inventories=tmp_path / "inventories" / "cassandra", config=config)
+    assert rc == 0, output
+    assert (tmp_path / "reports" / "prod" / "apply_config-2026-11-19-235841.txt").is_file(), output
+    assert not (tmp_path / "inventories" / "reports").exists()
 
 
 @pytest.mark.playbook

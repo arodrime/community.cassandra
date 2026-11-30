@@ -98,7 +98,8 @@
           {{ ansible_inventory_sources | default([])
              | community.cassandra.cassandra_reports_dir(lookup('community.cassandra.cassandra_hosts'),
                                                             cassandra_run_report_dir | default(''),
-                                                            lookup('ansible.builtin.env', 'PWD')) }}
+                                                            lookup('ansible.builtin.env', 'PWD'),
+                                                            ansible_config_file | default('')) }}
         # the run's start, as its report is named (apply_config: the start of its run report)
         _started: >-
           {{ hostvars['localhost']._cassandra_run_report_started | default(hostvars['localhost']._cassandra_run_start | default('')) }}

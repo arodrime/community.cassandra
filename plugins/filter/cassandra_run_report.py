@@ -3,8 +3,10 @@
 """The report a changing operation writes on the controller (run_report.yml of cassandra_operation), next to the
 import's: reports/<cluster group>/<operation>-<YYYY-MM-DD-HHMMSS>.txt (--check: <operation>-check-...).
 
-cassandra_reports_dir: the dir of the reports: the one given, else reports/<cluster group> next to the
-    inventory dir (as import_cluster writes its report.txt by default).
+cassandra_reports_dir: the dir of the reports: the one given, else reports/<cluster group> in the dir of the
+    ansible.cfg Ansible used, else next to the inventory dir (as import_cluster writes its report.txt by default).
+cassandra_project_reports_dir: reports/<cluster group> in the dir of the ansible.cfg Ansible used (not the user's
+    or the system's).
 cassandra_run_report_name: the file name of a run's report.
 cassandra_run_report: its text: the head (the operation, the cluster, the outcome, the collection's version and
     commit, when it started and ended), then its sections (the plan, what was done, the warnings), in full.
@@ -26,16 +28,31 @@ from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secr
 KEEP = 20  # the reports kept per operation and cluster
 
 
-def cassandra_reports_dir(sources, group, given="", cwd=""):
+def cassandra_project_reports_dir(config, group):
+    """config: the ansible.cfg Ansible used (ansible_config_file); group: the cluster group -> reports/<group> in
+    that ansible.cfg's dir (the project's), "" for none, or for the user's or the system's (~/.ansible.cfg,
+    /etc/ansible/ansible.cfg: no project's).
+    e.g. ("/x/ansible.cfg", "prod") -> "/x/reports/prod"."""
+    config = os.path.normpath(os.path.expanduser(str(config or "")))
+    if not os.path.isabs(config) or config in (os.path.expanduser("~/.ansible.cfg"), "/etc/ansible/ansible.cfg"):
+        return ""
+    return os.path.join(os.path.dirname(config), "reports", str(group))
+
+
+def cassandra_reports_dir(sources, group, given="", cwd="", config=""):
     """sources: the inventory sources (ansible_inventory_sources); group: the cluster group; given: the dir the
-    operator gave (cassandra_report_dir), relative to cwd (the dir the playbook was run from) -> the absolute dir of
-    the reports: given, else reports/<group> next to the first source's dir (the source itself when a dir, else the
-    dir it is in), else in cwd.
-    e.g. (["/x/inventories"], "prod") -> "/x/reports/prod"; (["/x/inventories/prod.yml"], "prod") -> the same."""
+    operator gave (cassandra_report_dir), relative to cwd (the dir the playbook was run from); config: the
+    ansible.cfg Ansible used (ansible_config_file) -> the absolute dir of the reports: given, else reports/<group>
+    in the ansible.cfg's dir (cassandra_project_reports_dir), else next to the first source's dir (the source
+    itself when a dir, else the dir it is in), else in cwd.
+    e.g. (["/x/inventories/cassandra"], "prod", config="/x/ansible.cfg") -> "/x/reports/prod";
+    (["/x/inventories"], "prod") -> "/x/reports/prod"; (["/x/inventories/prod.yml"], "prod") -> the same."""
     cwd = str(cwd or os.getcwd())
     if given:
         path = os.path.expanduser(str(given))
         return os.path.normpath(path if os.path.isabs(path) else os.path.join(cwd, path))
+    if cassandra_project_reports_dir(config, group):
+        return cassandra_project_reports_dir(config, group)
     sources = [str(s) for s in sources or [] if s]
     if not sources:
         return os.path.normpath(os.path.join(cwd, "reports", str(group)))
@@ -132,6 +149,7 @@ def cassandra_run_report_old(files, operation, keep=KEEP):
 class FilterModule(object):
     def filters(self):
         return {"cassandra_reports_dir": cassandra_reports_dir,
+                "cassandra_project_reports_dir": cassandra_project_reports_dir,
                 "cassandra_run_report_name": cassandra_run_report_name,
                 "cassandra_run_report": cassandra_run_report,
                 "cassandra_run_report_times": cassandra_run_report_times,
