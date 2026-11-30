@@ -261,7 +261,7 @@ cluster is named in the question): answer ``yes``.
 ::
 
    $ ansible-playbook community.cassandra.drift
-   $ ansible-playbook community.cassandra.import_cluster --check
+   $ ansible-playbook community.cassandra.import_cluster -e import_force=true --check --diff
 
 drift now says ``in sync`` and BETWEEN NODES has no setting left (or only those you chose to keep), and a new import
 would change nothing in the inventory.

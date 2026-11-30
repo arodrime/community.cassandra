@@ -45,6 +45,7 @@ def write(root, files):
 def inventory(tmp_path, files, hosts=HOSTS):
     root = tmp_path / "inventories"
     write(root, dict({"hosts.yml": hosts}, **files))
+    (root / "group_vars").mkdir(exist_ok=True)
     return root
 
 
@@ -78,9 +79,10 @@ def test_the_value_written_at_the_cluster_s_level_when_no_file_has_it(tmp_path):
                                     for n, v in (("n1", 64), ("n2", 64), ("n3", 128))))
     result = run(root, [item(READS, [("64", ["n1", "n2"]), ("128", ["n3"])])])
     assert result["refused"] == []
-    assert after(result, "group_vars/demo/main.yml") == "%s: 64\n" % READS
+    # (no group_vars/demo/ dir: a group_vars/demo.yml, no new dir)
+    assert after(result, "group_vars/demo.yml") == "%s: 64\n" % READS
     new = [f for f in result["files"] if f["new"]]
-    assert [f["path"] for f in new] == ["group_vars/demo/main.yml"] and new[0]["first"]
+    assert [f["path"] for f in new] == ["group_vars/demo.yml"] and new[0]["first"]
     assert all(after(result, "host_vars/%s.yml" % n) == "" for n in ("n1", "n2", "n3"))
 
 
@@ -174,9 +176,10 @@ def test_an_inventory_of_two_dirs_is_refused(tmp_path):
 
 
 def test_nothing_to_align_reads_no_inventory(tmp_path):
-    assert run(tmp_path, [item(READS, [("1", ["n1"]), ("2", ["n2"])], tie=True)], sources=["n1,"]) == {
+    result = run(tmp_path, [item(READS, [("1", ["n1"]), ("2", ["n2"])], tie=True)], sources=["n1,"])
+    assert dict((k, result[k]) for k in ("files", "aligned", "left", "refused", "stop", "dir", "git")) == {
         "files": [], "aligned": [], "left": [(READS, "a tie: as many nodes on each value")], "refused": [], "stop": "",
-        "dir": ""}
+        "dir": "", "git": None}
 
 
 @pytest.mark.parametrize("a, b, alike", [
@@ -323,7 +326,7 @@ def test_the_terms_as_a_run_gives_them_ansible_s_own_text(tmp_path):
     root = inventory(tmp_path, dict(("host_vars/%s.yml" % n, "%s: %s\n" % (READS, v))
                                     for n, v in (("n1", 64), ("n2", 64), ("n3", 128))))
     result = run(root, wrap_var([item(READS, [("64", ["n1", "n2"]), ("128", ["n3"])])]))
-    assert result["refused"] == [] and after(result, "group_vars/demo/main.yml") == "%s: 64\n" % READS
+    assert result["refused"] == [] and after(result, "group_vars/demo.yml") == "%s: 64\n" % READS
 
 
 def test_a_link_to_an_edited_file_is_refused(tmp_path):
@@ -351,11 +354,19 @@ def test_a_dir_ansible_would_run_or_query_is_refused(tmp_path):
     root = inventory(tmp_path, {"scripts/backup.sh": "#!/bin/sh\necho {}\n"})
     (root / "scripts" / "backup.sh").chmod(0o755)
     result = run(root, [JMX_SPLIT])
-    assert result["stop"] == "layout" and result["refused"] == [
-        "scripts/backup.sh is executable: reading the dir, Ansible would run it (an inventory script)"]
-    root = inventory(tmp_path / "b", {"cloud.yml": "plugin: zorglub.cloud.hosts\n"})
-    assert run(root, [JMX_SPLIT])["refused"] == [
-        "cloud.yml is an inventory plugin's config: reading the dir, Ansible would query its source"]
+    assert result["stop"] == "content" and result["refused"] == [
+        "scripts/backup.sh is executable: reading the dir, Ansible would run it, an inventory script (chmod -x it, or"
+        " move it out of the dir)"]
+    # (audit r3 A1: a dir named group_vars.old is read as inventory, its scripts run)
+    root = inventory(tmp_path / "old", {"group_vars.old/hook.sh": "#!/bin/sh\necho {}\n"})
+    (root / "group_vars.old" / "hook.sh").chmod(0o755)
+    assert run(root, [JMX_SPLIT])["refused"][0].startswith("group_vars.old/hook.sh is executable")
+    # (audit r3 B3: "plugin" quoted is a plugin's config too)
+    for text in ("plugin: zorglub.cloud.hosts\n", '"plugin": zorglub.cloud.hosts\n', "{plugin: zorglub.cloud}\n"):
+        root = inventory(tmp_path / str(len(text)), {"cloud.yml": text})
+        assert run(root, [JMX_SPLIT])["refused"] == [
+            "cloud.yml is an inventory plugin's config: reading the dir, Ansible would query its source (move it out"
+            " of the dir)"], text
     # (.git: neither copied nor counted)
     root = inventory(tmp_path / "c", dict(("group_vars/demo.yml", "%s: true\n" % JMX) for dummy in [0]))
     (root / ".git").mkdir()
@@ -395,3 +406,39 @@ def test_a_relative_link_out_of_the_dir_reads_the_same_in_the_copy(tmp_path):
     os.symlink("../../shared/n1.yml", str(root / "host_vars" / "n1.yml"))
     result = run(root, [JMX_SPLIT])
     assert result["refused"] == [] and [f["path"] for f in result["files"]] == ["host_vars/n2.yml"], result
+
+
+def test_a_host_of_another_inventory_in_the_cluster_s_group_stops_it(tmp_path):
+    # (audit r3 A2: staging.yml puts s1 in group demo: group_vars/demo is s1's too; nothing written, said so)
+    root = inventory(tmp_path, {"group_vars/demo.yml": "%s: 32\n" % READS, "host_vars/n3.yml": "%s: 64\n" % READS,
+                                "staging.yml": "all:\n  children:\n    demo:\n      hosts:\n        s1: {}\n"})
+    for node in ("n1", "n2"):
+        write(root, {"host_vars/%s.yml" % node: "%s: 64\n" % READS})
+    result = run(root, [item(READS, [("64", ["n1", "n2", "n3"]), ("32", [])])])
+    assert result["files"] == [] and result["stop"] == "values"
+    assert result["refused"] == ["s1  %s  would change too" % READS]
+
+
+def test_a_dir_too_large_to_copy_is_refused(tmp_path, monkeypatch):
+    from ansible_collections.community.cassandra.plugins.lookup import cassandra_drift_fix as lookup
+    root = inventory(tmp_path, {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX})
+    monkeypatch.setattr(lookup, "COPY_MOST", 2)
+    result = run(root, [JMX_SPLIT])
+    assert result["stop"] == "content" and result["refused"][0].endswith(
+        ": drift_fix copies it to check its edits, 2 files and 64.0 MiB at most"), result["refused"]
+
+
+def test_an_inventory_the_dir_s_read_leaves_out_stops_it(tmp_path):
+    # (audit r3 A2: other.txt, .staging.yml: inventories Ansible's read of the dir leaves out, their hosts unchecked)
+    for name in ("other.txt", ".staging.yml", "old.bak"):
+        root = inventory(tmp_path / name, {"group_vars/demo.yml": "%s: true\n" % JMX,
+                                           "host_vars/n2.yml": "%s: false\n" % JMX,
+                                           name: "[demo]\nzz ansible_host=192.0.2.99\n"})
+        result = run(root, [JMX_SPLIT])
+        assert result["stop"] == "content" and result["refused"] == [
+            "%s reads as an inventory that Ansible's read of the dir leaves out: drift_fix cannot check its hosts"
+            " (move it out of the dir)" % name], name
+    # (a text that reads as no inventory, a .gitignore, a README: no stop)
+    root = inventory(tmp_path / "ok", {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX,
+                                       ".gitignore": "*.retry\n", "README.md": "# the inventory\n"})
+    assert run(root, [JMX_SPLIT])["refused"] == []

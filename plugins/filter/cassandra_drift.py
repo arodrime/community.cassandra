@@ -730,16 +730,46 @@ FIX_WAY_OUT = {
     "file": "change that file (its rights, its layout) or edit by hand where these find each setting, then run"
             " drift_fix again:",
     "values": "edit by hand where these find each setting, then run drift:",
-    "read": "correct what Ansible says above, then run drift_fix again"}
+    "content": "move that file out of the inventory dir (or give -i a dir of the inventory alone), or edit by"
+               " hand where these find each setting, then run drift:",
+    "read": "correct what Ansible says above, then run drift_fix again",
+    "error": "edit by hand where these find each setting, then run drift; the error above is drift_fix's own:"
+             " report it with its report file"}
 FIX_SHOWN = 10  # the reasons a refusal lists at most
 
 
+def _on_disk(root, path):
+    """A file's text as it is now (None: no file, or not read)."""
+    try:
+        with open(os.path.join(str(root), str(path)), "rb") as f:
+            return f.read().decode("utf-8")
+    except (IOError, OSError, UnicodeDecodeError):
+        return None
+
+
+def cassandra_drift_fix_changed(files, root):
+    """drift_fix's files (the lookup's), its dir -> [the paths whose text is no longer the one it read]."""
+    return [f["path"] for f in files or [] if _on_disk(root, f["path"]) != f["before"]]
+
+
+def cassandra_drift_fix_failed(files, root, cluster=""):
+    """After a write that failed: the lines of its FAILED block, the files written (as the fix has them now) and
+    the others, its WAY OUT."""
+    done = [f["path"] for f in files or [] if _on_disk(root, f["path"]) == (None if f.get("gone") else f["after"])]
+    left = [f["path"] for f in files or [] if f["path"] not in done]
+    return ["FAILED  drift_fix  %s  a file could not be written" % cluster,
+            "  written:" + ("" if done else " none")] + ["    " + p for p in done] + [
+            "  not written:"] + ["    " + p for p in left] + [
+            "  (the write's own error is hidden: the files hold secrets)",
+            "  WAY OUT  check the files not written, then run drift_fix again (it reads", "           the files as"
+            " they are now)"]
+
+
 def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=False, diff=False, inventory=None,
-                               default_inventory=None, hosts="", cwd=None, git=None, width=None):
-    """result: the cassandra_drift_fix lookup's (files, aligned, left, refused, stop); items: BETWEEN NODES'
+                               default_inventory=None, hosts="", cwd=None, width=None):
+    """result: the cassandra_drift_fix lookup's (files, aligned, left, refused, stop, git); items: BETWEEN NODES'
     (cassandra_drift_differ's); nodes: [{name, dc, rack}]; check: --check (nothing written); diff: the files' diffs
-    too (--diff; the report always); inventory..cwd: the commands' (cassandra_command's); git: git status' rc in
-    the inventory dir (None: not run) -> the lines: DRIFT FIX (or REFUSED, NOTHING TO DO), the settings aligned (the
+    too (--diff; the report always); inventory..cwd: the commands' (cassandra_command's) -> the lines: DRIFT FIX (or REFUSED, NOTHING TO DO), the settings aligned (the
     change format), the files, the settings left to a hand edit, NEXT."""
     width = min(SCREEN_WIDTH, int(width or SCREEN_WIDTH))
     commands = _commands(inventory, default_inventory, hosts, cwd)
@@ -756,8 +786,8 @@ def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=Fals
             i for i in items if not fix.left_why(i)]
         return lines + ["    " + _grep([i["key"]], commands) for i in greps[:BETWEEN_SHOWN]]
     if not files:
-        lines = _heading("NOTHING TO DO  drift_fix", cluster, "no setting differs between nodes" if not left else
-                         "no setting it aligns")
+        lines = _heading("NOTHING TO DO  drift_fix", cluster, "no setting differs between nodes" if not items else
+                         "nothing to write" if not left else "no setting it aligns")
     else:
         lines = _heading("DRIFT FIX", cluster, "--check: nothing written" if check else
                          "the inventory written, no node changed") + ["  made by:  %s" % cassandra_build.label(), ""]
@@ -776,10 +806,15 @@ def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=Fals
             lines += [" ", "  " + name] + fill_text(why, width, "    ", "  ") + ["    " + _grep([key], commands)]
     if not files:
         return lines
+    status = (result.get("git") or {}).get("lines") or []
+    if status and not check:  # (observed: git status before the write)
+        lines += ["", "WARNING  git status showed these before the fix (they come with it in git diff):"] + [
+            "  " + line for line in status[:FIX_SHOWN]] + (["  (%d more)" % (len(status) - FIX_SHOWN)]
+                                                          if len(status) > FIX_SHOWN else [])
     lines += ["", "NEXT"]
     if check:
         lines += ["  write it (the same command without --check):", _command(commands, "drift_fix")]
-    elif git == 0:
+    elif (result.get("git") or {}).get("rc") == 0:
         lines += ["  review the edits:", "    git diff"]
     else:  # (observed: git status gave no status there)
         lines += ["  review the edits: the report has them (git status failed in the inventory dir)"]
@@ -793,4 +828,6 @@ class FilterModule(object):
                 "cassandra_drift_sections": cassandra_drift_sections,
                 "cassandra_drift_sync": cassandra_drift_sync, "cassandra_drift_verdict": cassandra_drift_verdict,
                 "cassandra_drift_screen": cassandra_drift_screen, "cassandra_drift_differ": cassandra_drift_differ,
-                "cassandra_drift_fix_screen": cassandra_drift_fix_screen}
+                "cassandra_drift_fix_screen": cassandra_drift_fix_screen,
+                "cassandra_drift_fix_changed": cassandra_drift_fix_changed,
+                "cassandra_drift_fix_failed": cassandra_drift_fix_failed}

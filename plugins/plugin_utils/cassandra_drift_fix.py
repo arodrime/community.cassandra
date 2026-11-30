@@ -148,7 +148,7 @@ def target(item, before):
     return _plain(value), ""
 
 
-def cluster_file(sets, cluster_files, cluster):
+def cluster_file(sets, cluster_files, cluster, new=None):
     """Where the cluster's value goes: the last of the cluster's vars files that sets it (the one Ansible reads
     last), else its main.yml, else its first file, else a new group_vars/<cluster>/main.yml; never a file named for
     secrets or vaulted."""
@@ -156,23 +156,24 @@ def cluster_file(sets, cluster_files, cluster):
     if not mine and any(not p.startswith("group_vars/%s/" % cluster) for p in cluster_files):
         return None  # (a new group_vars/<cluster>/ beside a group_vars/<cluster>.yml: Ansible reads one of them)
     candidates = [p for p in reversed(mine) if p in sets] + [p for p in mine if p.endswith("/main.yml")] + mine
-    return candidates[0] if candidates else "group_vars/%s/main.yml" % cluster
+    return candidates[0] if candidates else new or "group_vars/%s/main.yml" % cluster
 
 
-def plan(items, before, files, cluster):
-    """items: BETWEEN NODES' that left_why aligns; before: {host: Ansible's raw variables}; files: {kind: [(path,
+def plan(items, before, found, cluster, new=None):
+    """items: BETWEEN NODES' that left_why aligns; before: {host: Ansible's raw variables}; found: {kind: [(path,
     {its top-level variables}, vaulted)]} for kind cluster (the cluster group's vars files, in the order Ansible
-    reads them), below (the groups of the cluster's hosts only), host (the cluster's host_vars) -> {edits: [{path,
+    reads them), below (the groups of the cluster's hosts only), host (the cluster's host_vars); new: the file
+    to create when the cluster has none (cluster_file's) -> {edits: [{path,
     key, value, or remove: true}], targets: {key: value or ABSENT}, left: [(name, why)]}."""
     edits, targets, left = [], {}, []
-    every = [f for kind in ("cluster", "below", "host") for f in files.get(kind, [])]
+    every = [f for kind in ("cluster", "below", "host") for f in found.get(kind, [])]
     vaulted = set(p for p, dummy, locked in every if locked)
     for item in items:
         key = item["key"]
         value, why = target(item, before)
         sets = [p for p, data, dummy in every if key in data]
-        where = None if why or value is ABSENT else cluster_file(sets, [p for p, dummy, dummy2 in files.get(
-            "cluster", [])], cluster)
+        where = None if why or value is ABSENT else cluster_file(sets, [p for p, dummy, dummy2 in found.get(
+            "cluster", [])], cluster, new)
         if not why and value is not ABSENT and where is None:
             why = "the cluster's vars files are named for secrets: edit it by hand"
         if not why and (set(sets) | set([where])) & vaulted:
@@ -193,8 +194,8 @@ def changes(before, after, targets, hosts):
     that would not be as asked (a target's on the cluster's hosts, any other value as it was)."""
     found = []
     for host in sorted(set(before) | set(after)):
-        if host not in before or host not in after:
-            found.append((host, "", "no longer the same host in the inventory"))
+        if host not in before or host not in after:  # (a vars file read as an inventory's: its host gone)
+            found.append((host, "", "no longer a host of the inventory"))
             continue
         mine, now = before[host], after[host]
         for key in sorted(set(mine) | set(now)):
@@ -293,6 +294,7 @@ def edited(text, key, value):
         # (in import_cluster's file, a block left with no variable: its title out too, as the import writes it)
         title = start - 1
         if files.written_for(text) is not None and title >= 0 and lines[title].startswith("# ") and \
+                files.written_for(lines[title]) is None and \
                 (start >= len(lines) or not lines[start].strip()) and not _TOP.match(lines[title]):
             del lines[title]
             if title < len(lines) and not lines[title].strip():  # (and one blank line beside it)
@@ -329,10 +331,10 @@ def _refusal(path, full, root):
         return "" if os.access(os.path.dirname(full), os.W_OK | os.X_OK) else "%s: its dir is not writable by this" \
             " user" % path
     parent = os.path.dirname(full)
-    while not os.path.exists(parent):
-        parent = os.path.dirname(parent)
-    return "" if os.access(parent, os.W_OK | os.X_OK) else "%s: %s not writable by this user" % (
-        path, os.path.relpath(parent, root) if parent.startswith(root) else parent)
+    if not os.path.isdir(parent):
+        return "%s: a new file, its dir %s/ is not there: make it (mkdir -p), then run drift_fix again" % (
+            path, os.path.relpath(parent, root))
+    return "" if os.access(parent, os.W_OK | os.X_OK) else "%s: its dir is not writable by this user" % path
 
 
 def apply(edits, root):
