@@ -667,3 +667,11 @@ def test_a_logger_named_after_a_password_class_is_no_secret(tmp_path):
     logger = '  <logger name="org.apache.cassandra.auth.PasswordAuthenticator" level="%s"/>\n'
     screen, diff = screen_and_diff(tmp_path, logback_with(logger % "DEBUG"), logback_with(logger % "INFO"))
     assert 'level="DEBUG"/>' in screen and 'level="INFO"/>' in diff, (screen, diff)
+
+
+def test_a_secret_closed_in_a_comment_masks_its_lines_only():
+    # (round 3 rc4 B1) <password>x</password> in a comment: that line masked, not the rest of the comment
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config import _logback_secret_lines
+    lines = ["<configuration>", "<!-- <password>x</password>", "<appender name='A'>", "<file>/x</file>",
+             "</appender>", "-->", "<root level='INFO'/>"]
+    assert _logback_secret_lines(lines) == {1}

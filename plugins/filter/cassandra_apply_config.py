@@ -462,18 +462,20 @@ def _logback_secret_lines(lines):
     found = set(i for i, line in enumerate(lines) if _logback_secret(line))
     opened, text_from = [], None  # (name, its line); the line of an element of such a name, its text after it
     commented = noted = False  # (in a comment; the element of text_from opened in one)
+    secret = None  # (its name)
     for token in _LOGBACK_TOKEN.finditer(text):
         first, last = bisect.bisect_right(starts, token.start()) - 1, bisect.bisect_right(starts, token.end() - 1) - 1
         closed, name = token.group(1), token.group(2)
         commented = token.group(0) == "<!--" or (commented and token.group(0) != "-->")
         # (its text up to the next tag, a comment or a CDATA section between: never closed, it holds the secret
-        # all the same; opened in a comment, up to the comment's end)
-        if text_from is not None and ((token.group(0) == "-->") if noted else (name or closed) and not commented):
+        # all the same; opened in a comment, up to the comment's end or its own closing tag)
+        ends = (token.group(0) == "-->" or closed == secret) if noted else (name or closed) and not commented
+        if text_from is not None and ends:
             found.update(range(text_from, first + 1))
             text_from = None
         if name:
             if _secret_words(name) and not token.group(0).endswith("/>"):
-                text_from, noted = last, commented
+                text_from, noted, secret = last, commented, name
             if _logback_secret(token.group(0)):
                 found.update(range(first, last + 1))
             if not token.group(0).endswith("/>"):
