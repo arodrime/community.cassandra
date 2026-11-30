@@ -36,7 +36,7 @@ def headers(kept, live, keep_files=(), new=None):
                  "_cassandra_config_new": new, "cassandra_config_storage_dir": "", "cassandra_jvm": {},
                  "cassandra_conf_dir": CONF, "_cassandra_config_header_mark": MARK,
                  "_cassandra_config_live_sha1": dict((f, hashlib.sha1(t.encode()).hexdigest()) for f, t in live.items())}
-    task = find(ROLE, "List the files left as they are that get the role's header")
+    task = find(ROLE, "List the header, audit log, owner, group and mode changes")
     return render(task["ansible.builtin.set_fact"]["_cassandra_config_header"], variables)
 
 

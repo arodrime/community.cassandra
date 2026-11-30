@@ -76,7 +76,7 @@ def perm_changes(live, **inventory):
                       "cassandra_user": "cassandra", "cassandra_group": "cassandra"}, **inventory)
     variables["_cassandra_config_perm_settings"] = dict((k, render(v, variables)) for k, v in settings.items())
     variables["cassandra_config_live_stat"] = {"results": live}
-    listed = find(ROLE, "List the owner, group and mode changes")["ansible.builtin.set_fact"]
+    listed = find(ROLE, "List the header, audit log, owner, group and mode changes")["ansible.builtin.set_fact"]
     return render(listed["_cassandra_config_perm_changes"], variables)
 
 
@@ -154,10 +154,15 @@ def test_a_jvm_the_unit_did_not_start_counts_as_running():
     # e.g. started by hand: starting the unit would start a second one
     assert note(changes=["cassandra.yaml"], running=False, unit="failed", jvm={"pid": "123"})[:2] == (True, "restart")
     assert note(perms=perm_changes(LIVE, **INVENTORY), running=False, unit="inactive", jvm={"pid": "123"})[:2] == (True, "none")
-    look = find(FIND["tasks"], "Look for a Cassandra JVM the unit did not start")
-    assert look["ansible.builtin.include_role"]["tasks_from"] == "jvm_started.yml"
+    # the JVM read once, on every node, running or not (java_plan.yml, its first task, no when), before its uses
     names = [t.get("name") for t in FIND["tasks"]]
-    assert names.index("Look for a Cassandra JVM the unit did not start") < names.index("Note what this node needs")
+    java = find(FIND["tasks"], "Work out the Java of the nodes running another one")
+    assert java["ansible.builtin.include_role"]["tasks_from"] == "java_plan.yml" and "when" not in java
+    read = load("roles", "cassandra_operation", "tasks", "java_plan.yml")[0]
+    assert read["ansible.builtin.include_role"]["tasks_from"] == "jvm_started.yml" and "when" not in read
+    assert names.index("Work out the Java of the nodes running another one") < names.index("Look for a restart still pending") \
+        < names.index("Tell whether its unit started that JVM") < names.index("Note what this node needs")
+    assert [t for t in FIND["tasks"] if (t.get("ansible.builtin.include_role") or {}).get("tasks_from") == "jvm_started.yml"] == []
     unit = find(FIND["tasks"], "Read the state of its unit")
     assert unit["ansible.builtin.systemd_service"] == {"name": "cassandra"} and unit["register"] == "cassandra_apply_config_unit"
     assert names.index("Read the state of its unit") < names.index("Note what this node needs")
@@ -266,7 +271,7 @@ def test_the_action_restarts_starts_or_only_writes():
 
 def test_the_role_reports_them_and_records_what_cassandra_started_with():
     names = [t.get("name") for t in walk(ROLE)]
-    assert names.index("Read the node's config files and directories") < names.index("List the owner, group and mode changes") \
+    assert names.index("Read the node's config files and directories") < names.index("List the header, audit log, owner, group and mode changes") \
         < names.index("Show the owner, group and mode changes") < names.index("Record the changes for the report")
     record = find(ROLE, "Record the changes for the report")["ansible.builtin.set_fact"]["_cassandra_config_items"]
     assert "_cassandra_config_perm_changes" in record
@@ -470,7 +475,7 @@ def test_a_batch_says_its_nodes_once_and_writes_the_progress_file_a_line_at_a_ti
 
 def written(preview, live, links=(), target=None, alternative=""):
     """The files the role's template task writes."""
-    t = find(ROLE, "List the owner, group and mode changes")
+    t = find(ROLE, "List the header, audit log, owner, group and mode changes")
     settings = load("roles", "cassandra_config", "vars", "main.yml")["_cassandra_config_perm_settings"]
     variables = {"cassandra_config_user": "root", "cassandra_config_group": "cassandra", "cassandra_config_mode": "0640",
                  "cassandra_config_public_mode": "0644", "cassandra_config_file_permissions": {}, "cassandra_user": "cassandra",

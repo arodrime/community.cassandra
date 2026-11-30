@@ -124,7 +124,7 @@ def test_dirs_another_account_owns_in_a_data_dir_sampled(tmp_path):
     assert len(sample) == 1 and len(sample[0]) == 4 and not [p for p in sample[0] if "lost+found" in p or "snapshots" in p]
     assert config_read({"step": "dirs", "system": [], "tries": [], "foreign": [str(tmp_path / "data")],
                         "user": str(os.getuid())})["foreign"] == [[]]  # all the account's
-    notes = task("Note the dirs another account owns")["ansible.builtin.set_fact"]["_cassandra_config_dir_notes"]
+    notes = task("List the header, audit log, owner, group and mode changes")["ansible.builtin.set_fact"]["_cassandra_config_dir_notes"]
     found = {"results": [{"item": {"item": ["data dir", "/d1"]}, "stdout_lines": ["/d1/ks1", "/d1/ks1/t1-1", "/d1/ks2", "/d1/ks3"]},
                          {"item": {"item": ["data dir", "/d3"]}, "stdout_lines": ["/d3/a", "/d3/b", "/d3/c"]},
                          {"item": {"item": ["data dir", "/d2"]}, "stdout_lines": []}, {"skipped": True}]}
@@ -142,7 +142,7 @@ def test_dirs_the_account_can_use_through_its_other_groups_are_left():
     tried = [{"item": a, "rc": 0}, {"item": b, "rc": 1}, {"item": c, "rc": 2}]
     assert render(note, _tries=[a, b, c], _read={"tries": [0, 1, 2]}) == tried
     results = [{"item": a, "rc": 0}, {"item": b, "rc": 1}, {"item": c, "failed": True, "msg": "no runuser"}]
-    changes = task("List the owner, group and mode changes of the directories")["ansible.builtin.set_fact"]["_cassandra_config_dir_changes"]
+    changes = task("List the header, audit log, owner, group and mode changes")["ansible.builtin.set_fact"]["_cassandra_config_dir_changes"]
     assert render(changes, cassandra_config_dir_try={"results": results}) == [b, c]
     assert render(changes, cassandra_config_dir_try={"results": []}) == []
 

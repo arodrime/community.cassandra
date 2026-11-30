@@ -29,6 +29,7 @@ TASKS_MAX = 2081  # +34: apply_config gate (cassandra_config plan, checks once, 
 # +4 (rc3b): apply_config writes the files' diffs next to its report
 # +2 (rc3 UI): a staged file changed, its own stop (staged.yml, 2); cassandra_config's question, the shared one
 # (+1, its assert after it gone: -1)
+# +11 (rc4): drift_fix; -11: the JVM read once in the compare, independent set_facts merged
 
 
 def tasks(items):

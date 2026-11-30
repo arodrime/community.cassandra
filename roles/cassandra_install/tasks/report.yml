@@ -10,10 +10,7 @@
                 and (ansible_facts['os_family'] == 'Debian' or cassandra_jemalloc_query.stdout | default('') != '') else [])
           + (['python3.11'] if _cassandra_cqlsh_python == '/usr/bin/python3.11' else []))
          | reject('in', _cassandra_install_before) | list) }}
-
-# packages: the version is the one of the files, not a repository's
-- name: Packages installed from files
-  ansible.builtin.set_fact:
+    # packages: the version is the one of the files, not a repository's
     _cassandra_install_files_pkgs: "{{ _cassandra_packages if cassandra_install_method == 'packages' else [] }}"
 
 - name: Refresh installed packages

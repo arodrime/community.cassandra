@@ -49,12 +49,14 @@
       {{ cassandra_config_keep_stat.results | selectattr('stat.exists', 'defined') | selectattr('stat.exists')
          | map(attribute='item') | list if _cassandra_config_initialized | bool else [] }}
 
-# A file left as it is (same settings) without the role's header line ("Managed by Ansible ...: change the role
-# variables, not this file"): the header added, nothing else (header.yml), no restart for it: a comment, the file with
-# it has the same settings (cassandra_config_header checks it). Not a file kept by hand (cassandra_config_keep_files):
-# left exactly as it is
-- name: List the files left as they are that get the role's header
+# What else the files get besides their settings, each worked out on its own (one set_fact: a task costs every
+# node a build of its variables)
+- name: List the header, audit log, owner, group and mode changes
   ansible.builtin.set_fact:
+    # A file left as it is (same settings) without the role's header line ("Managed by Ansible ...: change the
+    # role variables, not this file"): the header added, nothing else (header.yml), no restart for it: a comment,
+    # the file with it has the same settings (cassandra_config_header checks it). Not a file kept by hand
+    # (cassandra_config_keep_files): left exactly as it is
     _cassandra_config_header: >-
       {%- set out = [] -%}
       {%- set compared = _cassandra_config_compared | default({}) -%}
@@ -67,22 +69,16 @@
       {%-   endif -%}
       {%- endfor -%}
       {{ out }}
-
-# cassandra_log_audit_file left to its default (on with FileAuditLogger) while the node's logback.xml has the AUDIT
-# appender commented out (an inventory imported by a 2.1.0 release candidate): the audit events would leave
-# system.log for audit/audit.log; said once for the nodes of the run
-- name: Find whether the audit events would move to audit.log
-  ansible.builtin.set_fact:
+    # cassandra_log_audit_file left to its default (on with FileAuditLogger) while the node's logback.xml has the
+    # AUDIT appender commented out (an inventory imported by a 2.1.0 release candidate): the audit events would
+    # leave system.log for audit/audit.log; said once for the nodes of the run
     _cassandra_config_audit_moves: >-
       {{ 'logback.xml' in _cassandra_config_changes and cassandra_log_audit_file | bool
          and 'cassandra_log_audit_file' not in hostvars[inventory_hostname]
          and (_cassandra_config_compared | default({})).get('logback.xml') is not none
          and (_cassandra_config_compared | default({})).get('logback.xml') | default('', true) | b64decode
              is not search('(?m)^\s*<appender\s(?:[^>]*\s)?name\s*=\s*["\x27]AUDIT["\x27]') }}
-
-# Cassandra cannot start on a file its account cannot read: changed even when the content is not
-- name: List the owner, group and mode changes
-  ansible.builtin.set_fact:
+    # Cassandra cannot start on a file its account cannot read: changed even when the content is not
     _cassandra_config_perm_changes: >-
       {{ cassandra_config_live_stat.results | community.cassandra.cassandra_permission_changes(_cassandra_config_perm_settings) }}
     # the files the template task writes: all of them (but the ones kept), as before the role compared
@@ -102,16 +98,10 @@
       {%-   endif -%}
       {%- endfor -%}
       {{ out }}
-
-- name: List the owner, group and mode changes of the directories
-  ansible.builtin.set_fact:
     _cassandra_config_dir_changes: >-
       {%- set out = [] -%}
       {%- for r in cassandra_config_dir_try.results | default([]) if r.rc | default(1) != 0 -%}{%- set _ = out.append(r.item) -%}{%- endfor -%}
       {{ out }}
-
-- name: Note the dirs another account owns
-  ansible.builtin.set_fact:
     _cassandra_config_dir_notes: >-
       {%- set out = [] -%}
       {%- for r in cassandra_config_dir_foreign.results | default([]) if r.stdout_lines | default([]) -%}

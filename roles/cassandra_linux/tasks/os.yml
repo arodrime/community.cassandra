@@ -61,9 +61,7 @@
       {{ dict([('enabled', cassandra_linux_thp_enabled), ('defrag', cassandra_linux_thp_defrag)]
               | rejectattr(1, 'in', ['kernel', 'keep'])) }}
     _cassandra_linux_thp_unset: "{{ cassandra_linux_thp_enabled == 'kernel' and cassandra_linux_thp_defrag == 'kernel' }}"
-
-- name: Detect a container
-  ansible.builtin.set_fact:
+    # a container
     _cassandra_linux_container: >-
       {{ 'container' in ansible_facts['virtualization_tech_guest'] | default([])
          or ansible_facts['virtualization_type'] | default('') in cassandra_linux_container_types }}

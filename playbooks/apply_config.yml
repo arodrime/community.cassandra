@@ -71,11 +71,6 @@
         cassandra_output_gap: true  # a block of its own
         cassandra_output_step: true  # a step: its tasks counted, its time said
 
-    - name: Note when the run started
-      ansible.builtin.set_fact:
-        _cassandra_apply_config_start: "{{ now().timestamp() | int }}"
-      run_once: true
-
     # -e apply_only=<parts>: only these parts compared and applied (config and unit always: the restart decision reads
     # them); -e apply_full=true: the whole cassandra_config compare on every node, as before its plan was split from
     # the rest (a fallback while the roles are split into a plan and the rest: meant to go once they all are, and
@@ -83,6 +78,7 @@
     # checked to end with the facts it said
     - name: Note the parts of the run
       ansible.builtin.set_fact:
+        _cassandra_apply_config_start: "{{ now().timestamp() | int }}"  # when the run started
         # (drift's compare: every part, whatever -e apply_only says)
         _cassandra_apply_parts: >-
           {{ ('' if _cassandra_apply_config_compare_only | default(false) | bool else apply_only | default(''))
@@ -642,15 +638,9 @@
              else cassandra_config_unknown_files }}
       when: _unknown | length > 0
 
-    # its unit not running: a JVM started another way still runs the config it read
-    - name: Look for a Cassandra JVM the unit did not start
-      ansible.builtin.include_role:
-        name: community.cassandra.cassandra_config
-        tasks_from: jvm_started.yml
-      when: not _cassandra_preflight_running | default(true) | bool
-
-    # outside the control group of its unit (started by hand, or by a script of its own), not the unit's own JVM
-    # whatever the unit's state says (an init script's unit shows "active (exited)")
+    # its unit not running: a JVM started another way (cassandra_jvm, read on every node by java_plan.yml above)
+    # still runs the config it read; outside the control group of its unit (started by hand, or by a script of its
+    # own), not the unit's own JVM whatever the unit's state says (an init script's unit shows "active (exited)")
     - name: Tell whether its unit started that JVM
       ansible.builtin.shell: |
         {{ lookup('ansible.builtin.file', playbook_dir ~ '/files/jvm_proof.sh') }}

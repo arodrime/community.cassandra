@@ -79,12 +79,7 @@
   vars:
     _read: "{{ cassandra_pending_read.stdout | from_json }}"
 
-# (the record is trusted for that JVM only)
-- name: Read when the running Cassandra started
-  ansible.builtin.include_role:
-    name: community.cassandra.cassandra_config
-    tasks_from: jvm_started.yml
-
+# (the record is trusted for that JVM only: cassandra_jvm, read on every node by java_plan.yml just before)
 - name: Note whether a restart is pending
   ansible.builtin.set_fact:
     cassandra_config_restart_pending: "{{ _changed | length > 0 }}"

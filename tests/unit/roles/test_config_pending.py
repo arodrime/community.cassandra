@@ -142,10 +142,11 @@ def test_a_record_of_another_jvm_is_not_trusted(recorded):
     assert pending({YAML: "y1", ENV: "e1"}, files, recorded=recorded) == ([], ["cassandra-env.sh"])
     assert pending({YAML: "y1", ENV: "e1"}, files) == (["cassandra-env.sh", "cassandra.yaml"], [])  # the same JVM
     assert pending({YAML: "y1", ENV: "e1"}, files, recorded=("42", 101.9)) == (["cassandra-env.sh", "cassandra.yaml"], [])
-    # the JVM is always read: the record is trusted for it only
-    read = task("config_pending.yml", "Read when the running Cassandra started")
+    # the JVM is always read (java_plan.yml, on every node before config_pending.yml): the record is trusted for it only
+    read = tasks("java_plan.yml")[0]
     assert read["ansible.builtin.include_role"] == {"name": "community.cassandra.cassandra_config", "tasks_from": "jvm_started.yml"}
     assert "when" not in read
+    assert not [t for t in tasks("config_pending.yml") if "jvm_started.yml" in str(t)]
 
 
 AT_START = "/etc/cassandra/conf/jmx_prometheus.at_start"

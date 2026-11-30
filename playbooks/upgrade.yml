@@ -309,13 +309,10 @@
         cassandra_upgrade_from: "{{ _running }}"
         cassandra_upgrade_from_series: "{{ _running.split('.')[:2] | join('') ~ 'x' }}"
         cassandra_upgrade_done: "{{ _running == cassandra_package_version }}"
+        # the nodes of the run: the canary and rolling plays run on some of them, the mixed-versions flag reads them all
+        cassandra_upgrade_run_nodes: "{{ ansible_play_hosts_all }}"
       vars:
         _running: "{{ cassandra_upgrade_running.stdout | regex_search('ReleaseVersion: (\\S+)', '\\1') | first }}"
-
-    # the canary and rolling plays run on some of them: the mixed-versions flag reads them all
-    - name: Note the nodes of the run
-      ansible.builtin.set_fact:
-        cassandra_upgrade_run_nodes: "{{ ansible_play_hosts_all }}"
 
     # and the versions of the cluster's nodes outside the run (another datacenter, --limit), as the ring gave
     # them to preflight (describecluster's Database versions: <version>: [<address>:<port>, ...], each node by its

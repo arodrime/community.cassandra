@@ -227,7 +227,7 @@ def test_the_role_refuses_the_variables_no_longer_read():
 
 
 CHANGES = load_tasks(os.path.join(ROLE, "tasks", "changes.yml"))
-MOVES = find_task(CHANGES, "Find whether the audit events would move to audit.log")
+MOVES = find_task(CHANGES, "List the header, audit log, owner, group and mode changes")
 
 
 @pytest.mark.parametrize("live_audit, in_inventory, audit_file, said", [

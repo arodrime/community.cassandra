@@ -167,8 +167,9 @@ def test_the_schema_may_disagree_while_the_versions_are_mixed():
     assert [render(allowed, cassandra_upgrade_phase=phase) for phase in ["preflight", "prepare", "canary", "rolling", "sstables", "cleanup"]] == [
         False, False, False, True, True, True]
     # every node of the run, noted by the checks play: the canary play's hosts are the canary alone
-    noted = task("Upgrade checks", "Note the nodes of the run")["ansible.builtin.set_fact"]
-    assert noted == {"cassandra_upgrade_run_nodes": "{{ ansible_play_hosts_all }}"}
+    noted = task("Upgrade checks", "Note the versions")
+    assert noted["ansible.builtin.set_fact"]["cassandra_upgrade_run_nodes"] == "{{ ansible_play_hosts_all }}"
+    assert "when" not in noted and "run_once" not in noted
     assert names("Upgrade checks").index("Note the versions") < names("Upgrade checks").index(
         "Note the versions of the nodes outside the run")
     mixed = play("Upgrade, one node at a time")["vars"]["cassandra_allow_mixed_versions"]
