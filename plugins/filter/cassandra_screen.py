@@ -147,8 +147,9 @@ def _warnings(spec, session, notes, check):
     return lines
 
 
-# resume: true (a rolling run, its progress file): the way out of a stop the pause after each node did not see
-RESUME = ("Interrupted outside the pause (Ctrl+C, lost connection):",
+# resume: true (a rolling run, its progress file): the way out of a stop outside the pause after each node, once
+# a node started (before, no progress file of this run: a resume would take an earlier one)
+RESUME = ("Interrupted after a node started (Ctrl+C, lost connection):",
           "  same command + -e cassandra_rolling_resume=true")
 
 

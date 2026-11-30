@@ -313,7 +313,7 @@ def test_a_rolling_run_s_header_says_how_to_resume(playbook):
     lines = cassandra_screen({"operation": playbook, "summary": "n1..n3 of c", "intro": ["Drains each node."],
                               "resume": True}).split("\n")
     at = lines.index("  Drains each node.") + 1
-    assert lines[at:at + 2] == ["  Interrupted outside the pause (Ctrl+C, lost connection):",
+    assert lines[at:at + 2] == ["  Interrupted after a node started (Ctrl+C, lost connection):",
                                 "    same command + -e cassandra_rolling_resume=true"]
     assert max(len(line) for line in lines) <= 79
     for spec, check in ((dict(SPEC), False), (dict(SPEC, resume="False"), False), (dict(SPEC, resume=True), True)):
