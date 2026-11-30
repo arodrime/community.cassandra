@@ -291,6 +291,18 @@ def test_what_your_template_is_made_of_unknown_here_is_not_compared(content):
     assert layout["group_vars"]["orders"]["cassandra_medusa_prefix"] == "cassandra_Orders"
 
 
+def test_a_variable_of_yours_alone_keeps_its_type():
+    """"{{ my_cis }}" gives my_cis' value itself, as Ansible does: a text "2" is not the node's number 2."""
+    nodes = [node("n1", cassandra_extra_settings={"column_index_cache_size": 2})]
+    theirs = [{"path": "group_vars/all/local.yml", "content":
+               'my_cis: "2"\ncassandra_extra_settings:\n  column_index_cache_size: "{{ my_cis }}"\n'}]
+    layout = cassandra_inventory_layout_over(nodes, "Orders", theirs)
+    assert layout["from_yours"] == {} and layout["group_vars"]["orders"]["cassandra_extra_settings"] == {
+        "column_index_cache_size": 2}
+    theirs[0]["content"] = theirs[0]["content"].replace('my_cis: "2"', "my_cis: 2")
+    assert "cassandra_extra_settings" in cassandra_inventory_layout_over(nodes, "Orders", theirs)["from_yours"]["n1"]
+
+
 def test_a_vault_name_of_yours_is_never_taken():
     """Your own vault_cassandra_cql_password (the Ansible docs' convention) could win over the import's (a file
     sorted after secrets.yml, a host's): the import names its own another way."""

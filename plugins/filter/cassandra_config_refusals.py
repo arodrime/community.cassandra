@@ -271,10 +271,10 @@ RACKDC_VALUE_WRONG = r"(^[ \t\f]|[\r\n]|\\$)"  # (a blank first, a line break, a
 
 def cassandra_config_jmx_user_refusals(users, java=11):
     """cassandra_jmx_users, the node's Java major -> each user the JVM would not take, "<name>: why": no name, rights
-    it refuses (it then opens no remote JMX), and from Java 11 on a name or a password it cannot read back (it
-    splits each line of jmxremote.password at blanks, Java 11 and 17 alike, seen on a rig: a blank in it, or an
-    empty one; a \\ " ' $ # are read as they are). Java 8 reads the file another way: not checked there. No
-    password: rights only."""
+    it refuses (it then opens no remote JMX), a name with a blank, = or :, and from Java 11 on a password it cannot
+    read back (it splits each line of jmxremote.password at blanks, Java 11 and 17 alike, seen on a rig: a blank in
+    it, or an empty one; a \\ " ' $ # are read as they are). Java 8 reads the file another way (\\ an escape):
+    its passwords not checked. No password: rights only."""
     out = []
     split_at_blanks = do_int(java, 11) >= 11
     for user in users or []:
@@ -282,8 +282,8 @@ def cassandra_config_jmx_user_refusals(users, java=11):
         name = "" if user.get("name") is None else to_text(user["name"])
         access = to_text(user.get("access", "readwrite"))
         password = user.get("password")
-        if not name or split_at_blanks and not re.match(r"\S+\Z", name):
-            out.append("%s: no name, or one with a blank" % (name or "an item"))
+        if not re.match(r"[^\s=:]+\Z", name):  # (a blank, = or : ends a name, whatever the Java)
+            out.append("%s: no name, or one with a blank, = or :" % (name or "an item"))
         elif re.search(r"[\r\n]", access) or not JMX_RIGHTS.match(access):
             out.append("%s: rights the JVM refuses (readonly, or readwrite with only create <classes> and unregister"
                        " after it, on one line, e.g. readwrite unregister)" % name)

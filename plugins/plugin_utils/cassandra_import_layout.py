@@ -1123,6 +1123,9 @@ def _has_vaulted(value):
     return isinstance(value, Vaulted)
 
 
+_ONE_VARIABLE = re.compile(r"^\{\{\s*([A-Za-z_]\w*)\s*\}\}$")
+
+
 def _for_node(value, name, variables=None):
     """A value of the user's as it is for the node name (variables: _context's), MISSING when the import cannot
     tell: the import's own address and host name templates as they are (a node's value equal to its fact is read
@@ -1138,6 +1141,9 @@ def _for_node(value, name, variables=None):
         return MISSING
     if not templated(value) or value in (IPV4, HOSTNAME):
         return value
+    alone = _ONE_VARIABLE.match(value)  # ("{{ x }}": x's value itself, of its type, as Ansible gives it)
+    if alone and alone.group(1) in (variables or {}):
+        return variables[alone.group(1)]
     text = _render(value, dict(variables or {}, inventory_hostname=name,
                                inventory_hostname_short=name.split(".")[0]))
     if text is MISSING or TEMPLATE_MARK.search(text):  # (a value that is a template itself: not told)

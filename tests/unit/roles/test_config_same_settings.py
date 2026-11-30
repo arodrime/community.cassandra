@@ -268,7 +268,7 @@ BLANK = " (the JVM splits each line at blanks: the user could not log in)"
       {"name": "f", "access": "readwrite x\rmon readwrite"}, {"name": "g", "access": "readwrite \\"},
       {"name": "h", "access": "readwrite create"}],
      ["a: rights the JVM refuses" + RIGHTS, "b: rights the JVM refuses" + RIGHTS, "c: rights the JVM refuses" + RIGHTS, "an item: no name, or"
-      " one with a blank", "e: rights the JVM refuses" + RIGHTS, "f: rights the JVM refuses" + RIGHTS, "g: rights the JVM refuses" + RIGHTS,
+      " one with a blank, = or :", "e: rights the JVM refuses" + RIGHTS, "f: rights the JVM refuses" + RIGHTS, "g: rights the JVM refuses" + RIGHTS,
       "h: rights the JVM refuses" + RIGHTS]),
     ([{"name": "a", "access": "readwrite unregister create a.*, b.C"}, {"name": "b", "access": "readwrite\tunregister"}], []),
     # the JVM splits each line of jmxremote.password at blanks (Java 11 and 17, seen on a rig): a blank in a name or
@@ -278,7 +278,7 @@ BLANK = " (the JVM splits each line at blanks: the user could not log in)"
       {"name": "h", "password": None}],
      ["a: a password empty or with a blank" + BLANK,
       "b: a password empty or with a blank" + BLANK,
-      "c: a password empty or with a blank" + BLANK, "d e: no name, or one with a blank"]),
+      "c: a password empty or with a blank" + BLANK, "d e: no name, or one with a blank, = or :"]),
 ])
 @pytest.mark.parametrize("java", [11, 17])
 def test_jmx_users_the_jvm_refuses_are_refused(users, bad, java):
@@ -289,9 +289,11 @@ def test_jmx_users_the_jvm_refuses_are_refused(users, bad, java):
 def test_jmx_users_on_java_8_only_rights_and_names():
     # Java 8 reads jmxremote.password another way (not seen on a rig): blanks not checked there
     check = task("Check the JMX users' rights and passwords", "access_plan.yml")
-    users = [{"name": "a", "password": "p w"}, {"name": None}, {"name": "c", "access": "ReadOnly"}]
+    users = [{"name": "a", "password": "p w"}, {"name": None}, {"name": "c", "access": "ReadOnly"},
+             {"name": "d e", "password": "x"}, {"name": "f=g"}]
     assert render(check["vars"]["_bad"], cassandra_jmx_users=users, _cassandra_config_java_major=8) == [
-        "an item: no name, or one with a blank", "c: rights the JVM refuses" + RIGHTS]
+        "an item: no name, or one with a blank, = or :", "c: rights the JVM refuses" + RIGHTS,
+        "d e: no name, or one with a blank, = or :", "f=g: no name, or one with a blank, = or :"]
 
 
 @pytest.mark.parametrize("access", [
