@@ -62,7 +62,7 @@ def _setting_rows(name, text, width, room):
         lines = aligned_rows([(name, text)], "  ", width)
     # (a command on a line of its own: cut between its arguments, " \" then 2 columns in, as every command)
     return [part for line in lines for part in (out.fit([line.replace(out.NBSP, " ")], min(width, SCREEN_WIDTH))
-            if width and len(line) > width and line.lstrip().startswith(("ansible", out.ENV_CLUSTER + "=")) else [line])]
+            if width and len(line) > width and line.lstrip().startswith("ansible") else [line])]
 
 
 def _plain(value):

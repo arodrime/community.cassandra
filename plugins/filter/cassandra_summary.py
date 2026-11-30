@@ -324,7 +324,7 @@ def _once(lines):
 AGAIN = {"restart": ("restarts", "restart"), "reboot": ("reboots", "reboot")}
 # the width of a stop block: 79 columns (an 80-column terminal), whatever prints it (a terminal, a pipe, a log file)
 STOP_WIDTH = 79
-_COMMAND_LINE = re.compile(r"^(\s*)%s(ansible-playbook|ansible) " % out.COMMAND_START)
+_COMMAND_LINE = re.compile(r"^(\s*)(ansible-playbook|ansible) ")
 _THEN = re.compile(r"^(?P<first>.+?),? then (?P<again>resume|check again):?$")
 
 

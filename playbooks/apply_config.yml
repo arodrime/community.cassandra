@@ -34,7 +34,9 @@
       extra: "{{ ['-e cassandra_rolling_resume=true'] if cassandra_rolling_resume | default(false) | bool else [] }}"
       inventory: "{{ ansible_inventory_sources | default([]) }}"
       default_inventory: "{{ lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') }}"
-      hosts: "{{ cassandra_hosts | default('') }}"
+      hosts: >-
+        {{ cassandra_hosts | default('') or (lookup('community.cassandra.cassandra_hosts')
+                                             if lookup('ansible.builtin.env', 'CASSANDRA_CLUSTER') else '') }}
       limit: "{{ ansible_limit | default('') }}"
       cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
 
@@ -103,7 +105,9 @@
         _args:
           inventory: "{{ ansible_inventory_sources | default([]) }}"
           default_inventory: "{{ lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') }}"
-          hosts: "{{ cassandra_hosts | default('') }}"
+          hosts: >-
+            {{ cassandra_hosts | default('') or (lookup('community.cassandra.cassandra_hosts')
+                                                 if lookup('ansible.builtin.env', 'CASSANDRA_CLUSTER') else '') }}
           limit: "{{ ansible_limit | default('') }}"
           cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
       run_once: true
@@ -253,10 +257,9 @@
           cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
         _status: "{{ (cassandra_preflight_status | default({})).cluster_status | default({}, true) }}"
         _absent: "{{ query('community.cassandra.cassandra_nodes', state='absent') }}"
-        # (unread: the cluster's hosts --limit leaves out, their ring address not read)
         _ring: >-
           {{ _ring_read.nodes | community.cassandra.cassandra_apply_config_ring(_ring_read.absent, _ring_read.known,
-               _status, query('community.cassandra.cassandra_nodes') | reject('in', ansible_play_hosts_all) | length) }}
+                                                                                _status) }}
         _ring_read: >-
           {%- set nodes, absent, known = [], [], [] -%}
           {%- for h in ansible_play_hosts -%}
@@ -269,7 +272,7 @@
           {%-   set addresses = [p.ring_address | default(''), p.address | default(''), v.cassandra_listen_address | default(''),
                                  (v.cassandra_extra_settings | default({})).broadcast_address | default(''),
                                  v.ansible_host | default(''), h] | select | list -%}
-          {%-   set _ = known.extend(addresses) -%}
+          {%-   set _ = known.append(addresses) -%}
           {%-   if h in _absent -%}{%- set _ = absent.append({'name': h, 'addresses': addresses}) -%}{%- endif -%}
           {%- endfor -%}
           {{ {'nodes': nodes, 'absent': absent, 'known': known} }}
