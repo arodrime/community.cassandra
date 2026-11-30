@@ -831,3 +831,13 @@ def test_drift_fix_says_what_git_status_showed(monkeypatch):
     result["git"] = {"rc": 128, "lines": []}
     dummy, lines = fix_screen(result)
     assert "  review the edits: the report has them (git status failed in the inventory dir)" in lines
+
+
+def test_drift_fix_diff_masks_a_key_s_value_and_a_pem_block():
+    # (audit r4 A1: cassandra_axonops_key and a PEM key, no secret word in their names)
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import _masked_vars
+    text = ("cassandra_axonops_key: zorglub-AXKEY\ncassandra_ssl_server_key: |\n  -----BEGIN PRIVATE KEY-----\n"
+            "  zorglubPEM\n  -----END PRIVATE KEY-----\nother: |\n  -----BEGIN RSA PRIVATE KEY-----\n  zorglubRSA\n"
+            "  -----END RSA PRIVATE KEY-----\nkept: 1\n")
+    lines = _masked_vars(text)
+    assert "zorglub" not in "\n".join(lines) and lines[0] == "cassandra_axonops_key: ****" and lines[-1] == "kept: 1"

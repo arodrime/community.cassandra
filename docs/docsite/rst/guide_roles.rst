@@ -1300,7 +1300,8 @@ secret, a template (``{{ }}``), a vaulted file, a key of a dict, a version, a da
 keystore, the JMX users and the sizes of a machine: each with the ``grep`` that finds it. The screen shows the
 settings aligned in the change format, the files written (``--diff``: their lines; the report always has them), the
 settings left, and NEXT. The inventory must be one dir (a hosts file and its ``group_vars``/``host_vars``, or a dir
-of them); a file edited between the read and the write is not written over. The runbook,
+of them) holding no other inventory (it would read the same ``group_vars``/``host_vars`` unchecked: move it out of
+the dir); a file edited between the read and the write is not written over. The runbook,
 :ref:`ansible_collections.community.cassandra.docsite.guide_runbook`,
 gives the whole workflow, with its screens.
 

@@ -5,7 +5,8 @@ minor_changes:
     out of its ``host_vars`` and of the groups of its nodes only; comments and other lines kept), never a node.
     Ansible itself checks the edits first: it reads the inventory again from a temporary copy with the edits made
     (its own parsers, vars plugins and the run's vault secrets), and nothing is written unless the only values that
-    change are the aligned settings, on the cluster's hosts. A tie, a secret, a template, a vaulted file, a value
+    change are the aligned settings, on the cluster's hosts. An inventory dir that holds another inventory (it
+    would read the same vars files unchecked), or a file Ansible would run again, is refused. A tie, a secret, a template, a vaulted file, a value
     set where it edits nothing (a hosts file), a version, a data move, a cluster-wide switch and the sizes of a
     machine are left to a hand edit, each with its ``grep``. ``--check`` shows the edits, ``--diff`` and the report
     their lines; then ``git diff`` and ``apply_config --check --diff``.

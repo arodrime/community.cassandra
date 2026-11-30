@@ -5,7 +5,7 @@ shows, in the inventory's vars files only (never a node).
 
 The edits are simple: the value in the cluster's group_vars (none when most nodes are on the default), the variable
 taken out of the cluster's host_vars and of the groups whose hosts are all the cluster's. Where Ansible reads a value
-is never modelled: Ansible itself is the judge. The inventory dir (each inventory in it) is read again from a copy
+is never modelled: Ansible itself is the judge. The run's inventory is read again from a copy of its dir
 with the edits made, and nothing is written unless the only values that change are the aligned settings on the
 cluster's hosts, each to its one value. "Most" is the value the most nodes have (no tie), not always more than half.
 
