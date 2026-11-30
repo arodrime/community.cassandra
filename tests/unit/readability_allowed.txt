@@ -129,7 +129,7 @@
 375	playbooks/start_rack.yml :: Start the rack / Refuse to start a node whose Cassandra package is left half done :: vars._cassandra_package_unfinished_hosts (jinja)
 586	playbooks/status.yml :: Cluster status / Keep the first answer :: ansible.builtin.set_fact.cassandra_status_views (jinja)
 343	playbooks/status.yml :: Cluster status / Remember the addresses of this node :: ansible.builtin.set_fact.cassandra_status_addresses (jinja)
-425	playbooks/status.yml :: Cluster status / Show the ring :: ansible.builtin.debug.msg (jinja)
+431	playbooks/status.yml :: Cluster status / Show the ring :: ansible.builtin.debug.msg (jinja)
 385	playbooks/status.yml :: Cluster status / Show the ring :: vars._addresses (jinja)
 514	playbooks/stop_rack.yml :: Check that the rack can go down / The ring has the rack as the inventory says it :: ansible.builtin.assert.fail_msg (jinja)
 468	playbooks/stop_rack.yml :: Check that the rack can go down :: vars._rack_node_addresses (jinja)
