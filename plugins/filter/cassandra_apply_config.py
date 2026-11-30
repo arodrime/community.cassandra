@@ -971,7 +971,7 @@ SAME_JVM_ARGUMENTS = "the same JVM arguments"
 # (with an option the next start adds, said under the node: no contradiction with it)
 SAME_JVM_ARGUMENTS_BUT = "the same JVM arguments, but for the next restart's option below"
 NOT_READ_BY_JAVA = "%s not read by Java %s"
-LOGBACK_SCANS = "logback.xml read again by logback (scan)"
+LOGBACK_SCANS = "logback rereads logback.xml: its scan"
 # the node's lines in the JMX branch of cassandra-env.sh its JVM does not run (dormant: no effect), which the role's
 # file, as stock, does not have
 DORMANT_BRANCH = "cassandra-env.sh as stock: %s of the %s JMX branch it does not run dropped, LOCAL_JMX=%s"

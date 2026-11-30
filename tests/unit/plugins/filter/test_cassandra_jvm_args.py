@@ -1858,7 +1858,7 @@ def test_the_owners_case_is_proven_no_restart(tmp_path):
     assert sorted(changed) == ["cassandra-env.sh", "jvm-server.options", "jvm11-server.options", "jvm17-server.options",
                                "logback.xml"]
     assert no_effect(changed, files, rendered, cmdline) == [
-        "the same JVM arguments", "jvm11-server.options not read by Java 17", "logback.xml read again by logback (scan)"]
+        "the same JVM arguments", "jvm11-server.options not read by Java 17", "logback rereads logback.xml: its scan"]
 
 
 def test_a_real_heap_change_restarts(tmp_path):

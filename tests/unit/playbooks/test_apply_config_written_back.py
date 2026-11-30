@@ -360,7 +360,7 @@ def test_files_proven_to_change_nothing_are_written_with_no_restart(tmp_path):
     then, why, plan = proven(tmp_path)
     assert then == "none"
     assert why == ["the same JVM arguments", "jvm11-server.options not read by Java 17",
-                   "logback.xml read again by logback (scan)"]
+                   "logback rereads logback.xml: its scan"]
     # checked again before the write and recorded after it (action_apply_config.yml): the files and their checksums
     assert sorted(plan["files"]) == ["cassandra-env.sh", "jvm-server.options", "jvm11-server.options",
                                      "jvm17-server.options", "logback.xml"]
