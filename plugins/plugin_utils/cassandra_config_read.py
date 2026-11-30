@@ -443,11 +443,11 @@ def diff(live, new_text):
     return diff_lines(live, a, new_text.splitlines(True))
 
 
-def diff_lines(live, a, b):
+def diff_lines(live, a, b, mask=None):
     """diff's, of the lines a of the file live and the new lines b (the Prometheus exporter's config, compared on
-    the controller, too)."""
+    the controller, too; mask: the controller's rule, for an inventory file)."""
     # unified_diff's hunks of the files, their lines shown masked as in the whole file (a secret's value spans lines)
-    shown_a, shown_b = masked(a), masked(b)
+    shown_a, shown_b = (mask or masked)(a), (mask or masked)(b)
     d = []
     for group in difflib.SequenceMatcher(None, a, b).get_grouped_opcodes(3):
         if not d:

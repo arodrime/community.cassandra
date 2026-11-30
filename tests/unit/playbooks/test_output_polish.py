@@ -110,7 +110,7 @@ def test_a_setting_that_differs_stops_with_a_sentence():
 
 
 # the modules that write a file, and what names the inventory dir in their dest (import_cluster, drift_fix: _dir)
-WRITERS = ("copy", "template", "lineinfile", "blockinfile", "replace")
+WRITERS = ("copy", "template", "lineinfile", "blockinfile", "replace", "assemble", "ini_file")
 INVENTORY_DEST = re.compile(r"\b(_dir|inventory_dir)\b")
 
 
@@ -118,15 +118,22 @@ def test_no_inventory_write_shows_ansible_s_diff():
     """Ansible's --diff of a file shows it unmasked (an operator's -D...password=x on its - line): every task that
     writes in the inventory dir has diff: false (the playbook shows it masked) or no_log: true (hides the diff)."""
     found = []
-    for path in ["playbooks/" + f for f in os.listdir(os.path.join(TOP, "playbooks")) if f.endswith(".yml")] + [
-            os.path.relpath(os.path.join(d, f), TOP) for d, dummy, files in os.walk(os.path.join(TOP, "roles"))
-            if os.sep + "tasks" in d for f in files if f.endswith(".yml")]:
-        tree = load(path)
-        for t in tasks(sum([p.get("tasks") or [] for p in tree], []) if path.startswith("playbooks/") else tree):
-            args = next((v for k, v in t.items() if k.split(".")[-1] in WRITERS and isinstance(v, dict)), None)
-            if args and INVENTORY_DEST.search(str(args.get("dest") or args.get("path") or "")):
-                found.append(t["name"])
-                assert t.get("diff") is False or t.get("no_log") is True, "%s: %s" % (path, t["name"])
+    for d, dummy, names in os.walk(TOP):
+        rel = os.path.relpath(d, TOP).split(os.sep)
+        if rel[0] not in ("playbooks", "roles") or rel[0] == "roles" and "molecule" in rel:
+            continue
+        for name in [n for n in names if n.endswith(".yml")]:
+            tree = load(*rel + [name])
+            if not isinstance(tree, list):  # (defaults, vars, meta)
+                continue
+            plays = [p for p in tree if isinstance(p, dict) and "hosts" in p]
+            for t in tasks(sum([p.get(k) or [] for p in plays for k in ("pre_tasks", "tasks", "post_tasks",
+                                                                         "handlers")], []) if plays else tree):
+                args = next((v for k, v in t.items() if k.split(".")[-1] in WRITERS and isinstance(v, dict)),
+                            None) if isinstance(t, dict) else None
+                if args and INVENTORY_DEST.search(str(args.get("dest") or args.get("path") or "")):
+                    found.append(t["name"])
+                    assert t.get("diff") is False or t.get("no_log") is True, "%s: %s" % (name, t["name"])
     assert {"Write the hosts file", "Write group_vars and host_vars", "Write the values in the cluster's files",
             "Keep a backup of the files it removes that do not say they are its"} <= set(found)
 
@@ -142,7 +149,8 @@ def test_the_import_shows_its_diff_masked():
     v = dict(_dir="/inv", ansible_check_mode=True, _hosts_file="prod.yml", _hosts_text=head + "all: {}\n",
              _layout={"cluster_group": "prod"},
              import_cluster_existing_text={"prod.yml": head + "all: {}\n", "group_vars/prod/secrets.yml": "x: 1\n",
-                                           main: head + "jvm:\n  - -Dcom.example.store.password=S3cret-Old\n"},
+                                           main: head + "jvm:\n  - -Dcom.example.store.password=S3cret-Old\n"
+                                           "cassandra_axonops_key: S3cret-Ax\nmedusa_api_token: S3cret-Tk\n"},
              import_cluster_existing_modes={"prod.yml": "0664", main: "0644", "group_vars/prod/secrets.yml": "0600"},
              _files=[{"path": main, "secret": False, "content": "jvm:\n  - -Dcom.example.store.password={{ x }}\n"},
                      {"path": "group_vars/prod/secrets.yml", "secret": True, "content": "x: S3cret-New\n"},
@@ -150,8 +158,9 @@ def test_the_import_shows_its_diff_masked():
     assert render(msg, ansible_diff_mode=False, **v) == ["Comparing the inventory with /inv..."]
     shown = render(msg, ansible_diff_mode=True, **v)
     assert shown == ["Comparing the inventory with /inv...",
-                     "--- %s (live)" % main, "+++ (new)", "@@ -1,3 +1,3 @@", " " + head.rstrip("\n"), " jvm:",
-                     "-  - -Dcom.example.store.password=****", "+  - -Dcom.example.store.password=****",
+                     "--- %s (live)" % main, "+++ (new)", "@@ -1,5 +1,3 @@", " " + head.rstrip("\n"), " jvm:",
+                     "-  - -Dcom.example.store.password=****", "-cassandra_axonops_key: ****",
+                     "-medusa_api_token: ****", "+  - -Dcom.example.store.password=****",
                      "prod.yml: mode 0664 -> 0644"]
     assert "S3cret" not in str(shown) and "host_vars" not in str(shown)
 

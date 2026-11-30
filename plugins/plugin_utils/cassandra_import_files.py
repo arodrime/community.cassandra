@@ -788,11 +788,17 @@ def cassandra_inventory_generated(content, cluster, path=""):
     return _as_is(GENERATED % cluster + "\n" + content)
 
 
+def _masked(lines):
+    """The lines of an inventory file (their line ends kept), masked by the controller's rule (drift's too)."""
+    return [shown + line[len(line.rstrip("\r\n")):] for shown, line in zip(
+        cassandra_secrets.mask_lines(line.rstrip("\r\n") for line in lines), lines)]
+
+
 def cassandra_inventory_diff(files, before, modes, cluster, hosts=None):
     """files (cassandra_inventory_files'), before: {path: text} and modes: {path: mode} of the files there, cluster
-    (its group), hosts: {path: text} of the hosts file -> --diff of the ones there that change, as apply_config's: the
-    secrets masked (Ansible's own diff would show them), a mode that changes said. A new file and a secrets.yml
-    (its keys are not all secret names) are not shown."""
+    (its group), hosts: {path: text} of the hosts file -> --diff of the ones there that change, in apply_config's
+    format, the secrets masked as drift masks them (Ansible's own diff would show them), a mode that changes said.
+    A new file and a secrets.yml (its keys are not all secret names) are not shown."""
     lines = []
     written = [(f["path"], cassandra_inventory_generated(f["content"], cluster, f["path"]))
                for f in files if not f["secret"]] + sorted((hosts or {}).items())
@@ -802,7 +808,8 @@ def cassandra_inventory_diff(files, before, modes, cluster, hosts=None):
         if path not in before:
             lines.append("%s: not read (over 1 MB), its diff not shown" % path)
         elif before[path] != text:
-            lines += config_read.diff_lines(path, before[path].splitlines(True), text.splitlines(True))[1].splitlines()
+            lines += config_read.diff_lines(path, before[path].splitlines(True), text.splitlines(True),
+                                            _masked)[1].splitlines()
         if modes[path] != "0644":
             lines.append("%s: mode %s -> 0644" % (path, modes[path]))
     return lines
