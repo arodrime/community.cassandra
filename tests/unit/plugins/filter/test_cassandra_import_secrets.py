@@ -123,6 +123,18 @@ def test_the_files_give_every_node_its_values():
             assert got[key] == value, (n["name"], key)
 
 
+def test_a_value_of_another_type_is_another_value():
+    """8.0 is not 8: n3's dict whole in its main.yml, not left to the cluster's."""
+    settings = {"phi_convict_threshold": 8, "server_encryption_options": {"keystore_password": "P"}}
+    other = {"phi_convict_threshold": 8.0, "server_encryption_options": {"keystore_password": "Q"}}
+    nodes = [node("n1", cassandra_extra_settings=settings), node("n2", cassandra_extra_settings=settings),
+             node("n3", cassandra_extra_settings=other)]
+    layout = cassandra_inventory_layout(nodes, "Orders")
+    files = cassandra_inventory_files(layout)
+    assert "phi_convict_threshold: 8.0" in files_of(layout)["host_vars/n3/main.yml"]["content"]
+    assert rendered(files, layout["hosts"], "n3")["cassandra_extra_settings"] == other
+
+
 def test_writing_again_gives_the_same_bytes():
     nodes = [node("n1", **SECRETS), node("n2", rack="r2", **SECRETS)]
     first = cassandra_inventory_files(cassandra_inventory_layout(nodes, "Orders"))

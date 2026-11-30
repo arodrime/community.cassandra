@@ -111,7 +111,7 @@ IMPORT big_cluster  88 nodes
       then 37 nodes change, no restart; check first: ansible-playbook community.cassandra.apply_config --check --diff
 
     cassandra_jmx_password (the password nodetool logs in with)
-      set in group_vars/big_cluster/main.yml, host_vars/<node>/main.yml.
+      set in group_vars/big_cluster/, host_vars/<node>/.
       to give every node (in secrets.yml): already in group_vars/big_cluster/main.yml: remove cassandra_jmx_password from host_vars of 52 nodes (db071, db072,
         db073, db074, db075, db076, db081, db082, db083, db084, db085, db086, db091, db092, db093, db094, db095, db096, db101, db102, db103, db111, db112,
         db113, db114, db115, db116, db117, db118, db119, db121, db122, db123, db124, db125, db126, db127, db128, db129, db130, db201, db202, db203, db204,
@@ -132,7 +132,7 @@ IMPORT big_cluster  88 nodes
       then 36 nodes change, restart unknown (apply_config does not write it); no check (apply_config does not show it)
 
     cassandra_medusa_extra_settings.storage.secret_access_key
-      set in group_vars/big_cluster/main.yml, host_vars/<node>/main.yml.
+      set in group_vars/big_cluster/, host_vars/<node>/.
       to give every node (in secrets.yml): storage.secret_access_key: (in secrets.yml) (its value in group_vars/big_cluster/) in cassandra_medusa_extra_settings
         in host_vars of 52 nodes (db071, db072, db073, db074, db075, db076, db081, db082, db083, db084, db085, db086, db091, db092, db093, db094, db095, db096,
         db101, db102, db103, db111, db112, db113, db114, db115, db116, db117, db118, db119, db121, db122, db123, db124, db125, db126, db127, db128, db129,

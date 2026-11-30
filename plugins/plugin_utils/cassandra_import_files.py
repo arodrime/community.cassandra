@@ -704,18 +704,30 @@ def _chains(hosts):
     return out
 
 
+# (no value: a vault_ name no group above holds)
+MISSING_VALUE = object()
+
+
+def _same(a, b):
+    """The same value, type and all (8 is not 8.0, 1 not True)."""
+    return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+
+
 def _only_other_secrets(public, secrets, owners, above, yours):
-    """A variable whose main.yml text (its references) is the one of the nearest group above that writes it
-    (above: (main.yml's, secrets.yml's) of each group, top down; None: none written), left to it: only its secrets
-    whose values differ stay, in this secrets.yml (the references resolve to them here), so the files show the
-    difference alone. Not for a variable your files set too (one of theirs between the two would win). In place."""
+    """A host's (or group's) variable with secrets in it whose main.yml text is the one the groups above give it:
+    not written again in its main.yml; only its secret values that differ stay, in its secrets.yml, where the
+    references resolve for it. e.g. a node whose JMX users differ by one password: host_vars/<node>/secrets.yml
+    holds that password alone.
+    above: (main.yml's, secrets.yml's) of each group above, top down (None: none written). Not for a variable your
+    files set too (one of theirs in between would win). In place."""
     for key in [k for k in public if k not in yours and k in owners.values()]:
         nearest = next((files for files in reversed(above) if files and key in files[0]), None)
-        if nearest is None or nearest[0][key] != public[key]:
+        if nearest is None or not _same(nearest[0][key], public[key]):
             continue
         del public[key]
         for name in [n for n, owner in owners.items() if owner == key]:
-            if nearest[1].get(name) == secrets[name]:
+            given = next((files[1][name] for files in reversed(above) if files and name in files[1]), MISSING_VALUE)
+            if _same(given, secrets[name]):
                 del secrets[name]
 
 
@@ -730,8 +742,9 @@ def cassandra_inventory_files(layout):
     trusted = frozenset(layout.get("trusted") or ())
     yours = frozenset(layout.get("user_keys") or ())
     chains = _chains(layout.get("hosts") or {})
-    written = {}  # {(kind, name): (main.yml's, secrets.yml's)}
+    written = {}  # {(kind, name): (main.yml's, secrets.yml's)}, as written
     files = []
+    # (the groups first, top down, then the hosts: each sees the files of the groups above it as written)
     for kind in ("group_vars", "host_vars"):
         for name, variables in sorted(layout[kind].items(), key=lambda i: (len(chains.get((kind, i[0]), [])), i[0])):
             public, secrets, owners = _split_secrets(_written_values(variables, layout.get("templates"), trusted),
