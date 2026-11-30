@@ -379,7 +379,7 @@ def test_a_new_file_s_missing_dir_and_a_link_to_a_dir_are_refused(tmp_path):
 
 
 ANOTHER = "%s may be another inventory reading the same group_vars and host_vars: drift_fix checks the run's alone" \
-          " (move it out of the dir)"
+          " (move it out of the dir, or edit by hand)"
 
 
 def test_another_inventory_in_the_dir_stops_it(tmp_path):
@@ -392,20 +392,23 @@ def test_another_inventory_in_the_dir_stops_it(tmp_path):
                                                              "host_vars/n2.yml": "%s: false\n" % JMX, name: text})
         result = run(root, [JMX_SPLIT])
         assert result["stop"] == "content" and result["refused"] == [ANOTHER % name] and not result["files"], name
-    # (a text that reads as no inventory: a .gitignore, a README, a vault password file)
+    # (audit r5 B2: a text that reads as no inventory: a .gitignore, a README, a vault password file, ansible.cfg,
+    # requirements.yml, a linter's config)
     root = inventory(tmp_path / "ok", {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX,
-                                       ".gitignore": "*.retry\n", "README.md": "# the inventory\n",
-                                       "vault_password": "zorglub vault-pw:42\n"})
+                                       ".gitignore": "*.retry\n", "README.md": "# Inventory\n\nCluster: demo\n",
+                                       "vault_password": "zorglub vault-pw:42\n", "ansible.cfg": "[defaults]\nx = 1\n",
+                                       "requirements.yml": "collections:\n  - name: zorglub.x\n",
+                                       ".yamllint": "extends: default\n"})
     assert run(root, [JMX_SPLIT])["refused"] == []
 
 
 def test_a_file_the_run_reads_and_ansible_would_run_or_query_again_stops_it(tmp_path):
-    # (audit r2 A3, r3 A1, r4 A3: -i the dir: Ansible's read runs its scripts, queries its plugins' sources; a
-    # script out of the run's read is never run: no stop)
+    # (audit r2 A3, r3 A1, r4 A3: -i the dir: Ansible's read runs its scripts, queries its plugins' sources)
     root = inventory(tmp_path / "a", {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX,
                                       "scripts/backup.sh": "#!/bin/sh\necho {}\n"})
     (root / "scripts" / "backup.sh").chmod(0o755)
-    assert run(root, [JMX_SPLIT])["refused"] == []
+    # (audit r5 A1: a script next to the hosts file may be another inventory: its hosts unchecked)
+    assert run(root, [JMX_SPLIT])["refused"] == [ANOTHER % "scripts/backup.sh"]
     result = run(root, [JMX_SPLIT], sources=[str(root)])
     assert result["stop"] == "content" and result["refused"] == [
         "scripts/backup.sh is executable: checking the edits, Ansible would run it again (an inventory script: chmod"

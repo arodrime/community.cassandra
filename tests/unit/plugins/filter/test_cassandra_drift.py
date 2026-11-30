@@ -843,3 +843,6 @@ def test_drift_fix_diff_masks_a_key_s_value_and_a_pem_block():
             "  -----END RSA PRIVATE KEY-----\nkept: 1\n")
     lines = _masked_vars(text)
     assert "zorglub" not in "\n".join(lines) and lines[0] == "cassandra_axonops_key: ****" and lines[-1] == "kept: 1"
+    # (audit r5 C1: a PEM on one line: that line alone)
+    lines = _masked_vars('cert: "-----BEGIN PRIVATE KEY-----zorglub-----END PRIVATE KEY-----"\nkept: 1\n')
+    assert lines == ["****", "kept: 1"], lines

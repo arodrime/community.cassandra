@@ -17,6 +17,7 @@ description:
     inventory as it is. The edits are refused unless the only values that change are the aligned settings, on the
     cluster's hosts. A dir that holds another inventory (which would read the same vars files unchecked), or a
     file Ansible would run or whose source it would query again, is refused.
+  - Not checked, another inventory out of the dir whose group_vars or host_vars is a link into it.
 options:
   _terms:
     description: drift's BETWEEN NODES items, when O(nodes) is not given.
@@ -79,10 +80,17 @@ def _left_out(rel):
 
 
 def _reads_as_inventory(path):
-    """Whether a file may be an inventory: an INI section line, a YAML mapping, a vaulted file (not read)."""
+    """Whether a file may be an inventory: an executable (a script), a vaulted file (not read), an INI section line
+    (ansible.cfg's own apart), a YAML mapping of groups (each value a mapping, or empty)."""
+    if os.access(path, os.X_OK):
+        return True
     text = _text(path)
+    if text.lstrip().startswith(fix.VAULT):
+        return True
+    if _INI_SECTION.search(text):
+        return os.path.basename(path) != "ansible.cfg"
     data = fix.top_keys(text)
-    return text.lstrip().startswith(fix.VAULT) or bool(_INI_SECTION.search(text)) or isinstance(data, dict) and bool(data)
+    return isinstance(data, dict) and bool(data) and all(isinstance(v, dict) or v is None for v in data.values())
 
 
 def _walk(root):
@@ -125,7 +133,7 @@ def layout_refusals(root, sources=()):
                                   " would query its source again (edit by hand)" % rel
         elif _reads_as_inventory(path):
             return "content", "%s may be another inventory reading the same group_vars and host_vars: drift_fix" \
-                              " checks the run's alone (move it out of the dir)" % rel
+                              " checks the run's alone (move it out of the dir, or edit by hand)" % rel
     size = sum(os.lstat(p).st_size for p in walked)
     if len(walked) > COPY_MOST or size > COPY_BYTES:
         return "size", "the inventory dir %s holds %d files: drift_fix copies it to check its edits, %d files and" \
@@ -290,7 +298,7 @@ class LookupModule(LookupBase):
             # (any other value, or a host out of the cluster: nothing written)
             if any(key not in planned["targets"] or h not in hosts for h, key, dummy in problems):
                 return dict(result, left=left + planned["left"], aligned=aligned,
-                            stop="read" if any(not h and not k for h, k, dummy in problems) else "values",
+                            stop="error" if any(not h and not k for h, k, dummy in problems) else "values",
                             refused=["  ".join(w for w in p if w) for p in problems])
             missed = sorted(set(key for dummy, key, dummy2 in problems))
             if not missed:

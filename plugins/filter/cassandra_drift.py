@@ -720,7 +720,8 @@ def _masked_vars(text):
         block = None
         found = _PEM.search(line)
         if pem or found:
-            pem = not (found and found.group(1) == "END") and (pem or bool(found))
+            ends = [m.group(1) for m in _PEM.finditer(line)]
+            pem = (pem or "BEGIN" in ends) and (not ends or ends[-1] != "END")
             lines.append(" " * depth + MASK)
             continue
         key = _KEY_LINE.match(line)
