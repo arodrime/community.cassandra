@@ -237,7 +237,7 @@ def test_env_unknown():
 
 def test_env_cluster_name_of_several_groups():
     names = dict(NAMES, b1="Cluster A")  # two clusters with the same name
-    with pytest.raises(ValueError, match=r"not one group's\ngroups: cluster_a, cluster_b\nName the group instead, in the command:\n"):
+    with pytest.raises(ValueError, match=r"not one group's\ngroups: cluster_a, cluster_b\nName the group to run on, in front of the command:\n"):
         cluster_group(None, TWO, "Cluster A", names.get)
     # its hosts in no group of their own
     with pytest.raises(ValueError, match=r"not one group's\ngroups: cluster_b\n"):
@@ -314,6 +314,9 @@ TWO_CLUSTERS = {"all": ["o1", "b1"], "ungrouped": [], "orders": ["o1"], "orders_
 WAY_OUT = ("Name the cluster to run on, in the command:\n  -e cassandra_hosts=<cluster>\n"
            "or in front of it:\n  CASSANDRA_CLUSTER=<cluster> ansible-playbook ...")
 HEAD = "  nothing was changed\n\n"
+# (audit r1 A: the variable named a cluster the inventory lacks: the forms that work while it is set)
+ENV_WAY_OUT = ("Name the cluster to run on, in front of the command:\n  CASSANDRA_CLUSTER=<cluster> ansible-playbook ...\n"
+               "or unset CASSANDRA_CLUSTER, then add -e cassandra_hosts=<cluster>")
 
 
 @pytest.mark.parametrize("variables,env,refusal", [
@@ -330,12 +333,12 @@ HEAD = "  nothing was changed\n\n"
      "Name the cluster's group: -e cassandra_hosts=<group>"),
     ({}, "ordres",
      "REFUSED  CASSANDRA_CLUSTER names no cluster" + HEAD + "CASSANDRA_CLUSTER=ordres\nno group of that name with hosts\n"
-     "no host with that cassandra_cluster_name\nthis inventory has 2 clusters: billing, orders\n" + WAY_OUT),
+     "no host with that cassandra_cluster_name\nthis inventory has 2 clusters: billing, orders\n" + ENV_WAY_OUT),
     ({"hostvars": {"o1": {"cassandra_cluster_name": "Shop"}, "b1": {"cassandra_cluster_name": "Shop"}}}, "Shop",
      "REFUSED  CASSANDRA_CLUSTER names no one group" + HEAD
      + "CASSANDRA_CLUSTER=Shop\nthe hosts with that cassandra_cluster_name are not one group's\ngroups: billing, orders\n"
-     "Name the group instead, in the command:\n  -e cassandra_hosts=<group>\n"
-     "or in front of it:\n  CASSANDRA_CLUSTER=<group> ansible-playbook ..."),
+     "Name the group to run on, in front of the command:\n  CASSANDRA_CLUSTER=<group> ansible-playbook ...\n"
+     "or unset CASSANDRA_CLUSTER, then add -e cassandra_hosts=<group>"),
 ])
 def test_refusal_returned_not_raised(monkeypatch, variables, env, refusal):
     """refusal=true: the block the lookup fails with, as its value (the localhost check stops on it)."""
@@ -436,7 +439,7 @@ class _Loader(object):
     ({}, "prod", False, None),  # a playbook's vars (import_playbook ... vars:): the plays' hosts see them
     ({}, "prod", True, "cassandra_hosts is set in the inventory (group_vars or host_vars): prod\n"
                        "the plays' hosts do not see it\nGive it on the command line: -e cassandra_hosts=prod\n"
-                       "or in your shell: CASSANDRA_CLUSTER=prod"),
+                       "or in front of the command: CASSANDRA_CLUSTER=prod ansible-playbook ..."),
     ({"cassandra_hosts": ""}, "", False, "Give the cluster's group, -e cassandra_hosts=<group>, or leave -e cassandra_hosts out"),
 ])
 def test_cassandra_hosts_not_from_the_inventory(monkeypatch, extra, given, inventory, refused):

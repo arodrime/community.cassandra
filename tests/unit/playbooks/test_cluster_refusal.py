@@ -88,7 +88,10 @@ def test_unknown_cassandra_cluster(tmp_path):
     assert lines == HEAD + ["REFUSED  CASSANDRA_CLUSTER names no cluster  nothing was changed"] + GAP + [
         "CASSANDRA_CLUSTER=ordrs",
         "no group of that name with hosts", "no host with that cassandra_cluster_name",
-        "this inventory has 2 clusters: billing, orders"] + WAY_OUT
+        "this inventory has 2 clusters: billing, orders",
+        # (audit r1 A: forms that work while the variable is set)
+        "Name the cluster to run on, in front of the command:", "  CASSANDRA_CLUSTER=<cluster> ansible-playbook ...",
+        "or unset CASSANDRA_CLUSTER, then add -e cassandra_hosts=<cluster>"]
 
 
 def test_only_the_verdict_line_is_red(tmp_path):
