@@ -6,8 +6,8 @@ Taking over a cluster: the runbook
 Seven steps take a running cluster into an inventory, give its nodes one value of each setting that differs, and
 end with the nodes and the inventory in sync. Each step is a command or two. The screens below are real ones, from a
 3-node test cluster (``demo_cluster``: ``dr-n1``, ``dr-n2``, ``dr-n3``), cut where it says ``(...)``.
-A long value is shown by a name (``log_pattern_1``); the names are each screen's own, the full value is
-under the table.
+A value too long for its column is shown whole under its row, its row named (``now (group 2): <value>``), or
+in the line of the file under it.
 
 Before you start, in the directory you run the playbooks from:
 
@@ -85,23 +85,19 @@ drift changes nothing. It compares the nodes with the inventory, then the nodes 
 
    BETWEEN NODES  demo_cluster  2 settings differ in the inventory
 
-     variable / line in the file     group 1        group 2
+     variable / line in the file     group 1  group 2
 
-     cassandra_log_jmx_configurator  true           false (default)
+     cassandra_log_jmx_configurator  true     false (default)
        <jmxConfigurator />
 
-     cassandra_log_pattern           log_pattern_1  log_pattern_2 (default)
+     cassandra_log_pattern           (below)  (below) (default)
+       group 1: %-5level [%thread] %date{ISO8601} %F:%L - %msg%n
+       group 2: %-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC} %F:%L -
+                %msg%n
        <pattern>{{ cassandra_log_pattern }}</pattern>
 
      group 1 (2)   dc1/rack1   dr-n1  dr-n3
      group 2 (1)   dc1/rack1   dr-n2
-
-     log_pattern_1
-         %-5level [%thread] %date{ISO8601} %F:%L - %msg%n
-
-     log_pattern_2
-         %-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC} %F:%L -
-         %msg%n
 
      where it is set:
        grep -Rnw cassandra_log_jmx_configurator inventories
@@ -122,8 +118,8 @@ drift changes nothing. It compares the nodes with the inventory, then the nodes 
 - NOT IN SYNC right after an import is expected: the first ``apply_config`` adds the role's header line to each file
   (a comment, no setting changes, ``no restart``). Step 6 does it.
 - BETWEEN NODES: one row per setting, one column per group of nodes; the groups are listed under the table, by DC
-  and rack. A long value is shown by a name (``log_pattern_1``) and in full below. ``(default)``: the collection's
-  default.
+  and rack. A value too long for its column is ``(below)``: in full under its row, after its group.
+  ``(default)``: the collection's default.
 - NEXT names ``drift_fix`` when a setting that differs is one it may align.
 
 **Not every difference is a mistake.** A heap sized for a bigger machine, a node being upgraded: leave them as they
@@ -144,13 +140,15 @@ drift_fix edits the inventory's files, never a node. Run it with ``--check`` fir
 
    WOULD ALIGN  2 settings on the value most nodes have
 
-     variable / line in the file   now                      inventory      nodes
+     variable / line in the file     now                inventory  nodes
 
-     cassandra_log_jmx_configurator
-                                   false (default)          true           group 2
+     cassandra_log_jmx_configurator  false (default)    true       group 2
        <jmxConfigurator />
 
-     cassandra_log_pattern         log_pattern_2 (default)  log_pattern_1  group 2
+     cassandra_log_pattern           (below) (default)  (below)    group 2
+       now (group 2): %-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC}
+                      %F:%L - %msg%n
+       inventory (group 2): %-5level [%thread] %date{ISO8601} %F:%L - %msg%n
        <pattern>{{ cassandra_log_pattern }}</pattern>
 
      group 1 (2)   dc1/rack1   dr-n1  dr-n3
@@ -174,7 +172,7 @@ drift_fix edits the inventory's files, never a node. Run it with ``--check`` fir
        ansible-playbook community.cassandra.apply_config --check --diff
 
 **Read:** ``now`` is what these nodes have in the inventory today, ``inventory`` what they will have once it is
-written, ``nodes`` the nodes that change (here ``group 2``: ``dr-n2``; group and value names as drift's). Then run
+written, ``nodes`` the nodes that change (here ``group 2``: ``dr-n2``; group numbers as drift's). Then run
 it without ``--check``: the screen says ``ALIGNED`` and ``WRITTEN``.
 
 Before it writes anything, Ansible itself checks the edits: drift_fix reads the inventory again from a copy with the
@@ -239,14 +237,15 @@ new, remove it) then edit by hand.
    WOULD CHANGE  demo_cluster  7 items  3 nodes
      (...)
      logback.xml
-       header "# Managed by Ansible"   absent         added          group 1
+       header "# Managed by Ansible"   absent   added      group 1
 
-       cassandra_log_jmx_configurator  false          true           group 2
+       cassandra_log_jmx_configurator  false    true       group 2
          + <jmxConfigurator />
 
-       cassandra_log_pattern           log_pattern_1  log_pattern_2  group 2
-         - <pattern>log_pattern_1</pattern>
-         + <pattern>log_pattern_2</pattern>
+       cassandra_log_pattern           (below)  (below)    group 2
+         - <pattern>%-5level [%thread] %date{ISO8601} %F:%L - %msg%n</pattern>
+         + <pattern>%-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC}
+           %F:%L - %msg%n</pattern>
      (...)
 
    WHAT HAPPENS
@@ -259,7 +258,7 @@ new, remove it) then edit by hand.
 
 **Read:** WHAT HAPPENS: which nodes change, at once or one at a time, and whether a node restarts. ``--diff`` adds
 each file's lines; the full diff is always in the report. Then the real run asks before it changes anything (the
-line above the question names the cluster): answer ``yes``. The table's group numbers and value names are this
+line above the question names the cluster): answer ``yes``. The table's group numbers are this
 screen's own (here ``group 2`` is ``dr-n2``): read the groups under the table.
 
 **If it stops:** its ``WAY OUT`` says what to do; nothing was changed on the node it names.

@@ -6,14 +6,17 @@ IN SYNC
 
 BETWEEN NODES  uat  3 settings differ in the inventory
  
-  variable / line in the file     group 1        group 2
+  variable / line in the file     group 1  group 2
  
-  cassandra_log_audit_compress    false          true (default)
+  cassandra_log_audit_compress    false    true (default)
  
-  cassandra_log_jmx_configurator  true           false (default)
+  cassandra_log_jmx_configurator  true     false (default)
     <jmxConfigurator />
  
-  cassandra_log_pattern           log_pattern_1  log_pattern_2 (default)
+  cassandra_log_pattern           (below)  (below) (default)
+    group 1: %-5level [%thread] %date{ISO8601} %F:%L - %msg%n zorglub
+    group 2: %-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC} %F:%L -
+             %msg%n
     <pattern>{{ cassandra_log_pattern }}</pattern>
  
   group 1 (17)   dc1/r1   db01  db02  db03  db04
@@ -23,13 +26,6 @@ BETWEEN NODES  uat  3 settings differ in the inventory
                  dc1/r3   db17
   group 2  (7)   dc1/r3   db18  db19  db20  db21
                           db22  db23  db24
- 
-  log_pattern_1
-      %-5level [%thread] %date{ISO8601} %F:%L - %msg%n zorglub
- 
-  log_pattern_2
-      %-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC} %F:%L -
-      %msg%n
  
   where it is set:
     grep -Rnw cassandra_log_audit_compress inventories/prod.yml

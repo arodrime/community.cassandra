@@ -68,13 +68,13 @@ class Node(object):
 def rows(nodes):
     """What changes, as cassandra_apply_config_changes' table says it: [(section, variable or key, now, inventory,
     the nodes)], a long value whole, the nodes by name ("all": every node)."""
-    table, groups, named, dummy, dummy2 = _view(nodes)
+    table, groups, dummy, dummy2 = _view(nodes)
     found, section = [], None
     for row in table:
         if not row.cells:
             section = row.name
             continue
-        values = [dict(named.values).get(cell, cell) for cell in row.cells]
+        values = list(row.cells)
         # (a row of lines no certain variable writes: by its lines, each with its mark)
         name = row.name if row.name != "(no variable)" else " ".join(line[0] + line[1] for line in row.lines)
         found.append((section, name) + tuple(values) + (
@@ -668,10 +668,10 @@ def test_a_line_no_variable_writes_said_as_it_is(tmp_path):
     assert all(len(line) <= 64 for line in lines), lines
 
 
-def test_the_table_fits_79_columns_its_long_lines_by_name(tmp_path, monkeypatch):
+def test_the_table_fits_79_columns_no_value_by_a_name(tmp_path, monkeypatch):
     # (owner, rc1, 24 nodes) logback.xml's <fileNamePattern> lines made the table 112 columns wide on a wide terminal:
-    # at the terminal's width, 79 columns at most; a line of the file longer than that by a name, whole below (a
-    # word of it longer than a line: whole too, past the width)
+    # at the terminal's width, 79 columns at most; no name for a value (owner, rc4); a line of the file wrapped, a
+    # word longer than a line whole, past the width
     from ansible_collections.community.cassandra.plugins.filter import cassandra_apply_config
     pattern = "      <fileNamePattern>%s/system.log.%%d{yyyy-MM-dd}.%%i.zip</fileNamePattern>\n"
     logback = ('<configuration>\n  <appender name="SYSTEMLOG">\n' + pattern + "      <maxFileSize>%s</maxFileSize>\n"
@@ -682,15 +682,17 @@ def test_the_table_fits_79_columns_its_long_lines_by_name(tmp_path, monkeypatch)
              for i in range(1, 25)]
     monkeypatch.setattr(cassandra_apply_config, "terminal_width", lambda: 200)
     lines = cassandra_apply_config_changes(nodes, width="terminal", margin=2)
-    assert max(len(line) for line in lines if " " in line.strip()) <= 77, lines  # (the plan's 2 columns in: 79)
-    assert next(line for line in lines if line.startswith("  cassandra_log_system_dir ")).split() == [
-        "cassandra_log_system_dir", "log_system_dir_1", "/var/log/cassandra", "all"]
-    assert lines[lines.index("log_system_dir_1") + 1] == "    ${cassandra.logdir}"
-    at = lines.index("  cassandra_log_system_max_file_size")
-    assert lines[at + 1].split() == ["50MB", "100MB", "group", "1"], lines
+    assert max(len(line) for line in lines if " " in line.strip()[2:]) <= 77, lines  # (the plan's 2 columns in: 79)
+    at = next(i for i, line in enumerate(lines) if line.startswith("  cassandra_log_system_dir "))
+    # (a value too long for its column: in the line of the file that carries it, under its row)
+    assert lines[at].split() == ["cassandra_log_system_dir", "(below)", "/var/log/cassandra", "all"]
+    assert lines[at + 1] == "    - <fileNamePattern>${cassandra.logdir}/system.log.%d{yyyy-MM-dd}.%i.zip</fileNamePattern>"
+    assert not any("_1" in line for line in lines), lines
+    assert next(line for line in lines if "max_file_size" in line).split() == [
+        "cassandra_log_system_max_file_size", "50MB", "100MB", "group", "1"], lines
     monkeypatch.setattr(cassandra_apply_config, "terminal_width", lambda: 75)  # (a narrower terminal: within it)
     assert max(len(line) for line in cassandra_apply_config_changes(nodes, width="terminal", margin=2)
-               if " " in line.strip()) <= 73
+               if " " in line.strip()[2:]) <= 73
 
 
 def test_the_recap_says_the_proofs_by_their_own_words():

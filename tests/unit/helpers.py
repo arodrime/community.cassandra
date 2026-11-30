@@ -235,43 +235,49 @@ def with_apply_config_view(variables):
 
 def change_table(lines, start=0):
     """The first change table (plugin_utils/cassandra_changes.py) of lines from start: [(variable or key, its values
-    (a long value whole: the name it is said by, read below the table), its nodes by name ("all": every node))]."""
+    (a long value whole: read under its row, "now: <value>", its wrapped lines joined), its nodes by name ("all":
+    every node))]."""
     at = next(i for i in range(start, len(lines)) if lines[i].strip().startswith("variable / line in the file"))
     head = lines[at]
     indent = len(head) - len(head.lstrip())
     first = indent + len("variable / line in the file") + len(re.match(r"\s*", head[indent + 27:]).group(0))
+    labels = re.split(r"\s{2,}", head[first:].strip())[:-1]
 
     def deep(line):
         return len(line) - len(line.lstrip())
     end = next((i for i in range(at + 2, len(lines)) if lines[i].strip() and (
         deep(lines[i]) < indent or re.match(r"^\s*group \d+ +\(\d+\)", lines[i]))), len(lines))
-    groups, named, label, value = {}, {}, None, None
+    groups, label = {}, None
     for line in lines[end:]:
         if line.strip() and deep(line) < indent:
             break
         group = re.match(r"^\s*group (\d+) +\(\d+\)\s+(.*)$", line)
-        name = re.match(r"^\s*(\w+_\d+)$", line) if deep(line) == indent else None
         if group:
-            label, value, text = "group " + group.group(1), None, group.group(2)
-        elif name:
-            label, value, text = None, name.group(1), ""
-            named[value] = []
-        elif line.strip() and value and deep(line) > indent:
-            named[value].append(line.strip())
-            continue
+            label, text = "group " + group.group(1), group.group(2)
         elif line.strip() and label and deep(line) > indent + 10:
             text = line
         else:
             label = None if not line.strip() else label
-            value = None
             continue
-        if label:
-            groups.setdefault(label, []).extend(w for w in text.split() if "/" not in w)
-    named = dict((k, " ".join(v)) for k, v in named.items())
-    rows, setting = [], ""
+        groups.setdefault(label, []).extend(w for w in text.split() if "/" not in w)
+    rows, setting, below, hang = [], "", None, None
     for line in lines[at + 2:end]:
         if not line.strip():
             continue
+        long_value = re.match(r"^\s*(%s)(?: \([^()]*\))?: (.*)$" % "|".join(re.escape(x) for x in labels), line)
+        if long_value and deep(line) < first and rows:  # (a long value under its row)
+            below, hang = labels.index(long_value.group(1)) + 1, len(line) - len(long_value.group(2))
+            row = list(rows[-1])
+            row[below] = long_value.group(2).strip() + row[below][len("(below)"):]
+            rows[-1] = tuple(row)
+            continue
+        if below and deep(line) == hang:
+            row = list(rows[-1])  # (its next line)
+            value, tag = re.match(r"^(.*?)( \(default.*\))?$", row[below]).groups()
+            row[below] = value + " " + line.strip() + (tag or "")
+            rows[-1] = tuple(row)
+            continue
+        below = None
         if re.match(r"^\s*\S+$", line) and deep(line) <= indent + 2:
             setting = line.strip()  # (a section's title, or a long name: its values on the next line)
             continue
@@ -281,8 +287,5 @@ def change_table(lines, start=0):
             continue  # (a line of the file, long)
         setting = line[:first].strip() or setting
         cells = re.split(r"\s{2,}", line[first:].strip())
-        tag = re.compile(r"^(\w+_\d+)( \(default.*\))?$")
-        values = [named[tag.match(c).group(1)] + (tag.match(c).group(2) or "")
-                  if tag.match(c) and tag.match(c).group(1) in named else c for c in cells[:-1]]
-        rows.append(tuple([setting] + values + [", ".join(groups.get(cells[-1], [cells[-1]]))]))
+        rows.append(tuple([setting] + cells[:-1] + [", ".join(groups.get(cells[-1], [cells[-1]]))]))
     return rows

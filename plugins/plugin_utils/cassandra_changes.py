@@ -8,27 +8,28 @@ operator learns it once:
     logback.xml
       cassandra_log_jmx_configurator     true           false          group 1
         - <jmxConfigurator />
-      cassandra_log_pattern              log_pattern_1  log_pattern_2  group 2
-        - <pattern>%-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC} %F…
+      cassandra_log_pattern              (below)        (below)        group 2
+        - <pattern>%-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC}
+          %F:%L - %msg%n</pattern>
         + <pattern>%-5level [%thread] %date{ISO8601} %F:%L - %msg%n</pattern>
+      cassandra_tuned_profiles           (below)        cassandra      group 1
+        now (group 1): virtual-guest cassandra-disks cassandra-network-latency
 
     group 1 (17)   dc1/rack1   n1      n2      n3      n4
                                n5      ...
     group 2  (7)   dc1/rack3   n18     n19     n20     n21
                                n22     n23     n24
 
-    log_pattern_1
-        %-5level [%thread] %date{"yyyy-MM-dd'T'HH:mm:ss,SSS", UTC} %F:%L - %msg%n
-    log_pattern_2
-        %-5level [%thread] %date{ISO8601} %F:%L - %msg%n
-
 - table: the inventory variable first, the real line of the file under it (- the node's, + the inventory's), the
-  values in columns (now | inventory | nodes on apply_config, group 1 | group 2 on drift, now | inventory | where
-  on import_cluster); a value too long for its column by a name, its whole value below (value_lines);
+  values in columns (now | inventory | nodes on apply_config, group 1 | group 2 on drift, value | where | nodes
+  on import_cluster); a value too long for its column whole under its row, its row named ("now (group 1):
+  <value>"), or in the line of the file under it that carries it; never a name for it, never cut (a word longer
+  than a line: whole, past the width);
 - node groups: each set of nodes once, "group N", its nodes in fixed-width columns by DC/rack (Groups);
 - file diffs: one unified diff per group of nodes with exactly the same one (same_diffs, diff_lines), never cut.
 Lines of WIDTH columns at most but a diff's own lines. Plain text: the ops callback colours the now (red) and
-inventory (green) columns of a table under its head line, and the - (red) and + (green) lines of the file lines and
+inventory (green) columns of a table under its head line, a long value under its row by its column (now:
+red, inventory: green), and the - (red) and + (green) lines of the file lines and
 the diffs (Ansible's COLOR_DIFF_REMOVE and COLOR_DIFF_ADD); a report gets the same text, no colour.
 """
 
@@ -45,7 +46,6 @@ HEAD = "variable / line in the file"
 NOW, INVENTORY = "now", "inventory"
 PER_LINE = 4  # node names per line in a group
 WHOLE_FROM = 50  # from this many nodes in the run, a group's whole DC or rack said by its name ("dc1  all 36 nodes")
-VALUE_MOST = 20  # a longer value is shown by a name, whole under the table
 NAME_MOST = 34  # a longer variable: its values on the next line
 GAP = "  "
 
@@ -132,83 +132,52 @@ class Groups(object):
 
 class Row(object):
     """A row of a change table: name (the variable, else what changes: a key, a file's owner; "": the next value of
-    the row above), cells (a value per value column, as it is: table names the long ones), last (the last column: a
-    group, a place), lines [(mark, text) or (mark, text, value)] the real lines of the file under it ("-": the
-    node's, its value the first column's, "+": the inventory's, the second column's, "": a line as is; value: the
-    value in the text, said by its name there when its column says it by name), variable (a long value's name is made of it: the name by default)."""
+    the row above), cells (a value per value column, as it is: table puts a long one under the row), last (the last
+    column: a group, a place), lines [(mark, text)] the real lines of the file under it ("-": the node's, its value
+    the first column's, "+": the inventory's, the second column's, "": a line as is)."""
 
-    def __init__(self, name, cells, last="", lines=(), variable=None):
+    def __init__(self, name, cells, last="", lines=()):
         self.name, self.cells, self.last, self.lines = str(name), [str(c) for c in cells], str(last), list(lines)
-        self.variable = variable or self.name
-
-
-def short_name(name, most=20):
-    """A variable as a long value's name: its words after cassandra_ (most characters at most: its last words), any
-    other text the same way."""
-    words = re.sub(r"[^A-Za-z0-9]+", "_", re.sub(r"^cassandra_", "", str(name))).strip("_").lower() or "value"
-    while len(words) > most and "_" in words:
-        words = words.split("_", 1)[1]
-    return words[-most:]
-
-
-class Named(object):
-    """The long values of a screen, each by a name of its variable and its rank ("log_pattern_1"), said once."""
-
-    def __init__(self):
-        self.values = []  # [(name, value)]
-
-    def name(self, variable, value, tag="", most=VALUE_MOST):
-        """value's name, most characters at most with its rank (tag: a word after it that is not part of it,
-        "(default)")."""
-        base = short_name(variable, max(4, most - 3))
-        for name, known in self.values:
-            if known == value and name.rsplit("_", 1)[0] == base:
-                return name + tag
-        rank = 1 + sum(1 for name, dummy in self.values if name.rsplit("_", 1)[0] == base)
-        self.values.append(("%s_%d" % (base, rank), value))
-        return "%s_%d%s" % (base, rank, tag)
-
-    def lines(self, width=WIDTH, indent=""):
-        """Each name, its whole value under it, wrapped and indented (a line break of it kept)."""
-        lines = []
-        for name, value in self.values:
-            lines += [" ", indent + name] if lines else [indent + name]
-            for part in str(value).split("\n"):
-                lines += textwrap.wrap(part, max(20, width - len(indent) - 4), initial_indent=indent + "    ",
-                                       subsequent_indent=indent + "    ", break_long_words=False,
-                                       break_on_hyphens=False) or [indent + "    "]
-        return lines
 
 
 TAGGED = re.compile(r"^(.*?)( \(default(?: on \d+ of them)?\))?$", re.S)
+BELOW = "(below)"  # a value too long for its column: whole under its row
+GLUE = u"\u00a0"  # (a space wrapped never at)
 
 
-def cell(variable, value, named, most=VALUE_MOST):
-    """A value as its column shows it: as it is, or by a name when longer than most or over lines (a tag such as
-    "(default)" kept after it)."""
-    value, tag = TAGGED.match(str(value)).groups()
-    tag = tag or ""
-    if (len(value) <= most or len(value) <= len(short_name(variable, max(4, most - 3))) + 2) and "\n" not in value:
-        return value + tag
-    return named.name(variable, value, tag, most)
+def wrapped(head, text, width, hang=None):
+    """text after head on lines of width at most, its next lines from hang (head's width by default); a line break
+    of it kept; a word longer than the room whole on a line of its own, past the width (never cut); a lone - or +
+    kept with the word before it (a next line never starts as a line of the file: "- <pattern>")."""
+    hang = " " * len(head) if hang is None else hang
+    if "\n" not in str(text) and len(head) + len(str(text)) <= width:
+        return [(head + str(text)).rstrip()]
+    lines = []
+    for part in str(text).split("\n"):
+        start = hang if lines else head
+        lines += textwrap.wrap(re.sub(r" ([-+])(?= )", GLUE + r"\1", part), max(width, len(start) + 20),
+                               initial_indent=start, subsequent_indent=hang, break_long_words=False,
+                               break_on_hyphens=False) or [start.rstrip()]
+    return [line.replace(GLUE, " ").rstrip() for line in lines]
 
 
-def table(columns, rows, named, width=WIDTH, indent="", plain=()):
+def table(columns, rows, width=WIDTH, indent="", plain=()):
     """The lines of a change table: its head (HEAD, then columns), a blank line, each row (a section's title: a row
     without cells, a file's name, a blank line above it; its rows 2 columns further in), its file lines under it
-    (a blank line between two variables when one has some). A value longer than its column's room by its name
-    (named; never in the columns of plain, their indexes), a name too long for its column its values on the next
-    line, in their columns; a line of the file longer than the width by its name too ("log_pattern_line_1"), never
-    cut."""
+    (a blank line between two variables when one has some). The names' room first (NAME_MOST at most), the values'
+    the rest (_rooms); a value too long for its room (never in the columns of plain, their indexes) or over lines:
+    BELOW in its column, whole under the row ("now (group 1): <value>", wrapped), unless a line of the file under
+    it carries it; a name too long for its column its values on the next line, in their columns; a line of the
+    file longer than the width wrapped, never cut."""
     if not rows:
         return []
     values = len(columns) - 1
     deep = 2 if any(not r.cells for r in rows) else 0  # (the rows under a section's title)
     base, least = len(indent) + deep, len(HEAD) - deep
     last = max([len(columns[-1])] + [len(r.last) for r in rows])
-    room = (width - base - least - len(GAP) * (values + 1) - last) // max(1, values)
-    cells = dict((id(r), [c if i in plain else cell(r.variable, c, named, max(8, min(VALUE_MOST, room)))
-                          for i, c in enumerate(r.cells)]) for r in rows)
+    names = max(least, min(NAME_MOST, max(len(r.name) for r in rows if r.cells)))  # (the names' room first)
+    room = _rooms(columns, rows, plain, width - base - names - len(GAP) * (values + 1) - last)
+    cells = dict((id(r), [c if i in plain else _shown(c, room[i]) for i, c in enumerate(r.cells)]) for r in rows)
     rooms = [max([len(columns[i])] + [len(cells[id(r)][i]) for r in rows if r.cells]) for i in range(values)]
     name_room = max(least, min(NAME_MOST, max(len(r.name) for r in rows if r.cells),
                                width - base - len(GAP) * (values + 1) - sum(rooms) - last))
@@ -218,53 +187,83 @@ def table(columns, rows, named, width=WIDTH, indent="", plain=()):
         return GAP.join(c.ljust(rooms[i]) for i, c in enumerate(texts)) + GAP + after
 
     lines = [(indent + HEAD.ljust(deep + name_room) + GAP + values_of(columns[:-1], columns[-1])).rstrip(), " "]
-    # each variable's rows (its first row named, the next ones its other values): whether it has lines of the file
-    filed, at = [False] * len(rows), 0
+    # each variable's rows (its first row named, the next ones its other values): whether it has lines below it
+    below, at = [False] * len(rows), 0
     for i, row in enumerate(rows):
         at = i if row.name or not row.cells else at
-        filed[at] = filed[at] or bool(row.lines)
-    above = False  # (the variable above has lines of the file)
+        below[at] = below[at] or bool(row.lines) or BELOW in " ".join(cells[id(row)])
+    above = False  # (the variable above has lines below it)
     for i, row in enumerate(rows):
         if not row.cells:  # a section's title (a file)
             lines += ([" "] if lines[-1] != " " else []) + [indent + row.name]
             above = False
             continue
         lead = indent + " " * deep
-        if row.name and (above or filed[i]) and i and rows[i - 1].cells:
-            lines.append(" ")  # (air between two variables when one has lines of the file)
-        above = filed[i] if row.name else above
+        if row.name and (above or below[i]) and i and rows[i - 1].cells:
+            lines.append(" ")  # (air between two variables when one has lines below it)
+        above = below[i] if row.name else above
         if len(row.name) <= name_room:
             lines.append((lead + row.name.ljust(name_room) + GAP + values_of(cells[id(row)], row.last)).rstrip())
         else:
             lines += [lead + row.name, (" " * start + values_of(cells[id(row)], row.last)).rstrip()]
-        lines += _file_lines(row, cells[id(row)], lead, named, width)
+        lines += _below_lines(row, cells[id(row)], columns, lead, width)
     return lines
 
 
-def _file_lines(row, cells, lead, named, width):
-    """A row's lines of the file: a value its column says by name, by that name in the line too ("- <pattern>
-    log_pattern_1</pattern>": the whole value once, below the table); a line still longer than the width: every
-    line of the row by a name of its own, whole below. Never cut."""
-    shown = []
-    for line in row.lines:
-        mark, text, value = (tuple(line) + (None,))[:3]
-        side = {"-": 0, "+": 1}.get(mark)
-        if value and side is not None and side < len(cells) and cells[side] != row.cells[side]:
-            text = text.replace(value, TAGGED.match(cells[side]).group(1), 1)
-        shown.append((lead + "  " + (mark + " " if mark else ""), text))
-    # (a line too long for the width: by a name, whole below; a variable's two lines both so, a loose line alone)
-    both = row.cells and any(row.cells) and any(len(head) + len(text) > width for head, text in shown)
-    return [head + (named.name(row.variable + " line", text) if both or len(head) + len(text) > width else text)
-            for head, text in shown]
+def _shown(text, room):
+    """A value as its column shows it: as it is when it fits in room on one line (or BELOW would take more), else
+    BELOW (its tag kept)."""
+    value, tag = TAGGED.match(text).groups()
+    below = BELOW + (tag or "")
+    return text if "\n" not in value and (len(text) <= room or len(text) <= len(below)) else below
 
 
-def screen(columns, rows, groups, named, width=WIDTH, indent="", plain=()):
-    """A change table, then its node groups, then its long values, a blank line between them -> [line]."""
-    lines = table(columns, rows, named, width, indent, plain)
-    for block in (groups.lines(width, indent), named.lines(width, indent)):
-        if block:
-            lines += [" "] + block
+def _rooms(columns, rows, plain, free):
+    """{column: its room} of free columns for the value columns: a column of plain its widest value; the others as
+    wide as their head at least (8), then widened to their values that fit in what is left, the one that takes the
+    fewest columns first."""
+    # (each text weighed once, as _shown weighs it: its length, BELOW's in its place, whether it can be inline)
+    sizes = dict((i, [(len(t), len(BELOW + (TAGGED.match(t).group(2) or "")), "\n" not in TAGGED.match(t).group(1))
+                      for t in set(r.cells[i] for r in rows if i < len(r.cells))]) for i in range(len(columns) - 1))
+    room = dict((i, max([len(columns[i])] + [n for n, dummy, dummy2 in sizes[i]])) for i in plain)
+    room.update((i, max(8, len(columns[i]))) for i in sizes if i not in plain)
+
+    def shown(i, n, below, inline):
+        return n if inline and (n <= room[i] or n <= below) else below
+    while True:
+        taken = dict((i, max([len(columns[i])] + [shown(i, *size) for size in sizes[i]])) for i in room)
+        spare = free - sum(taken.values())
+        wider = [(n - taken[i], i, n) for i in room if i not in plain for n, below, inline in sizes[i]
+                 if inline and shown(i, n, below, inline) != n and n - taken[i] <= spare]
+        if not wider:
+            return room
+        dummy, column, size = min(wider)
+        room[column] = size
+
+
+def _below_lines(row, cells, columns, lead, width):
+    """A row's lines under it: each value its column says BELOW, whole, by its column and its row's last column
+    ("now (group 2): <value>"), but one a line of the file
+    of its side carries ("- <pattern>...</pattern>"); then its lines of the file (their next lines under the
+    text of a marked one). Wrapped at width, never cut."""
+    sides = {"-": 0, "+": 1}
+    carried = set(sides[mark] for mark, text in row.lines if sides.get(mark, len(row.cells)) < len(row.cells)
+                  and TAGGED.match(row.cells[sides[mark]]).group(1) in text)
+    lines = []
+    for i, text in enumerate(cells):
+        if text.startswith(BELOW) and i not in carried:
+            label = columns[i] + (" (%s)" % row.last if row.last else "")  # (its row named: "now (group 2)")
+            lines += wrapped("%s  %s: " % (lead, label), TAGGED.match(row.cells[i]).group(1), width)
+    for mark, text in row.lines:
+        lines += wrapped(lead + "  " + (mark + " " if mark else ""), text, width, lead + "    ")
     return lines
+
+
+def screen(columns, rows, groups, width=WIDTH, indent="", plain=()):
+    """A change table, then its node groups, a blank line between them -> [line]."""
+    lines = table(columns, rows, width, indent, plain)
+    block = groups.lines(width, indent)
+    return lines + ([" "] + block if block else [])
 
 
 # --- file diffs ----------------------------------------------------------------------------------------------------

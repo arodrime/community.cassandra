@@ -153,10 +153,9 @@ def test_between_nodes_says_values_and_nodes_never_an_edit():
 def test_a_node_on_the_default_differs_from_the_others():
     values = {"db1": {"cassandra_data_dir": "/data/x"}, "db2": {}, "db3": {}}
     result = sections(values)
-    # (a long value by its name, whole under the table)
-    assert cells(result["between"], "cassandra_data_dir") == ["cassandra_data_dir", "data_dir_1 (default)", "/data/x"]
-    at = result["between"].index("  data_dir_1")
-    assert result["between"][at + 1] == "      /var/lib/cassandra/data"
+    # (a value that fits in its column: inline, never by a name)
+    assert cells(result["between"], "cassandra_data_dir") == ["cassandra_data_dir", "/var/lib/cassandra/data (default)",
+                                                              "/data/x"]
     # where the data is: moved by hand, not a config change: drift_fix leaves it, drift's NEXT names no drift_fix
     assert left_why(result["differ"][0]) == "a data move, by hand first"
     assert not any("drift_fix" in line for line in result["screen"]["next"])
@@ -466,7 +465,7 @@ def test_the_details_on_the_screen_cut_long_values(monkeypatch):
     long = [line for line in lines if len(line) > SCREEN_WIDTH and not COMMAND_LINE.search(line)
             and not (line.endswith(" \\") and len(line.split()) <= 3)]
     assert not long, long
-    # (a long value by its name, whole under the table: never cut)
+    # (a long value whole under its row: never cut)
     rows = change_table(lines, lines.index("OFF STOCK  uat  135 inventory settings not at the default"))
     assert [r[1] for r in rows if r[0] == "cassandra_jvm_extra_options"][0].startswith('["-XX:+ZorglubOption1",')
     assert ELLIPSIS not in "\n".join(lines)
@@ -530,9 +529,9 @@ def test_a_long_name_leaves_its_value_less_room_on_the_screen(monkeypatch):
               "db2": {"cassandra_service_environment": {name: "fedcba9876543210" * 3}}}
     result = cassandra_drift_sections(values, NODES[:2], "prod", width="terminal", **CMD)
     lines = result["between"] + result["screen"]["between"]
-    at = lines.index("  cassandra_service_environment.%s" % name)  # (its values on the next line, by their names)
-    assert lines[at + 1].split() == ["environment_1", "group", "1"]
-    assert lines[lines.index("  environment_1") + 1] == "      " + "0123456789abcdef" * 3
+    at = lines.index("  cassandra_service_environment.%s" % name)  # (its values on the next line, whole below)
+    assert lines[at + 1].split() == ["(below)", "group", "1"]
+    assert lines[at + 2] == "    inventory (group 1): " + "0123456789abcdef" * 3
     lines += result["stock"]
     assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), lines
 
@@ -753,7 +752,7 @@ def fix_screen(result, **kw):
     return items, cassandra_drift_fix_screen(result, items, NODES, "prod", **dict(CMD, **kw))
 
 
-def test_drift_fix_names_a_long_value_as_drift_does(monkeypatch):
+def test_drift_fix_numbers_its_groups_as_drift_does(monkeypatch):
     monkeypatch.setattr(cassandra_build, "label", lambda: "community.cassandra 3.0.0-rc4")
     result = {"files": [{"path": "host_vars/db1.yml", "before": "cassandra_log_pattern: x\nzorglub: 1\n",
                          "after": "zorglub: 1\n", "new": False}],
@@ -761,10 +760,12 @@ def test_drift_fix_names_a_long_value_as_drift_does(monkeypatch):
               "left": [], "refused": []}
     dummy, lines = fix_screen(result, check=True)
     assert lines[0] == "DRIFT FIX  prod  --check: nothing written"
-    # (drift's table names the value most nodes have log_pattern_1: the same name here, the default _2)
-    row = next(line for line in lines if line.startswith("  cassandra_log_pattern"))
-    # (and its groups numbered as drift's: group 1 the nodes most have, listed, group 2 the one that changes)
-    assert row.split()[1:] == ["log_pattern_2", "(default)", "log_pattern_1", "group", "2"], row
+    # (the long values whole under the row: the default now, the value most nodes have in the inventory)
+    at = next(i for i, line in enumerate(lines) if line.startswith("  cassandra_log_pattern"))
+    assert lines[at].split()[1:] == ["(below)", "(default)", "(below)", "group", "2"], lines
+    assert lines[at + 1].startswith("    now (group 2): %-5level [%thread]")
+    assert lines[at + 3].startswith("    inventory (group 2): ")
+    # (its groups numbered as drift's: group 1 the nodes most have, listed, group 2 the one that changes)
     assert "  group 1 (2)   dc1/rack1   db1  db2" in lines and "  group 2 (1)   dc1/rack1   db3" in lines
     assert "  host_vars/db1.yml   1 variable taken out" in lines
     assert lines[-3:-1] == ["  then, what apply_config would change on the nodes:",

@@ -1699,9 +1699,9 @@ def _where_word(place):
 
 def _differs_table(report, differs):
     """The settings that differ in the change format (plugin_utils/cassandra_changes.py): value (the nodes' one, the
-    import writes it as it is) | where (host_vars, a group, a file of yours) | nodes, then the groups of nodes, the
-    long values; on the screen, a value per node (more than 5 nodes with one of their own) one row."""
-    groups, named, rows = changes.Groups(report.everyone, _places(report)), changes.Named(), []
+    import writes it as it is) | where (host_vars, a group, a file of yours) | nodes, then the groups of nodes; on
+    the screen, a value per node (more than 5 nodes with one of their own) one row."""
+    groups, rows = changes.Groups(report.everyone, _places(report)), []
     for path, values in differs:
         own = [(v, m) for v, m in values if len(m) == 1 and v not in (COLLECTION_DEFAULT, "(not set)")]
         own = own if report.screen and len(own) > 5 else []
@@ -1711,10 +1711,10 @@ def _differs_table(report, differs):
         for i, (value, members) in enumerate(shown):
             where = sorted(set(_where_word(_place_of(report, _variable(path), m)) for m in members))
             where = where[0] if len(where) == 1 else "%d places" % len(where)  # (each: the report's "set in")
-            rows.append(changes.Row(path if i == 0 else "", [value, where], groups.label(members), variable=path))
+            rows.append(changes.Row(path if i == 0 else "", [value, where], groups.label(members)))
         line = changes.line_of(_variable(path))[1]
         rows[-1].lines = [("", line)] if line else []
-    return changes.screen(("value", "where", "nodes"), rows, groups, named, min(report.width, changes.WIDTH), "    ",
+    return changes.screen(("value", "where", "nodes"), rows, groups, min(report.width, changes.WIDTH), "    ",
                           plain=(1,))
 
 

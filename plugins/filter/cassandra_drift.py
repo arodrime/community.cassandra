@@ -251,7 +251,7 @@ def _stock_lines(rows, other, per_node, kept, who, nodes, everyone, width, clust
     if rows:
         lines += fill_text("the inventory's values, on %s" % out.plural(len(nodes_off), "node"), width, "  ",
                            "  ") + [" "]
-        groups, named, table = changes.Groups(everyone, _places(nodes, everyone)), changes.Named(), []
+        groups, table = changes.Groups(everyone, _places(nodes, everyone)), []
         for path in sorted(rows):
             row = rows[path]
             for i, (text, members) in enumerate(_grouped(row, path, "values")):
@@ -260,8 +260,8 @@ def _stock_lines(rows, other, per_node, kept, who, nodes, everyone, width, clust
                 default = UNKNOWN if all(stock[m] is MISSING for m in members) and path == row["key"] else \
                     defaults[0][0] if len(defaults) == 1 else "one per node"
                 table.append(changes.Row(path if i == 0 else "", [_secret_text(text), _secret_text(default)],
-                                         groups.label(members), variable=row["key"]))
-        lines += changes.screen(("inventory", "default", "nodes"), table, groups, named, min(width, SCREEN_WIDTH), "  ")
+                                         groups.label(members)))
+        lines += changes.screen(("inventory", "default", "nodes"), table, groups, min(width, SCREEN_WIDTH), "  ")
     if per_node:
         lines += [" "] + fill_text("Not counted, per node by nature or kept by each node for life: %s"
                                    % ", ".join(per_node), width, "  ", "  ")
@@ -577,8 +577,8 @@ def _between_value(text):
 def _between_table(items, nodes, everyone, width, indent="", shown=None):
     """BETWEEN NODES' table (plugin_utils/cassandra_changes.py): a column per group of nodes when every setting
     splits the nodes the same way into COLUMNS_MOST groups at most (no direction: group 1 | group 2), else a row
-    per value of each setting (VALUES_SHOWN at most with shown); then the groups, the long values -> [line]."""
-    groups, named = changes.Groups(everyone, _places(nodes, everyone)), changes.Named()
+    per value of each setting (VALUES_SHOWN at most with shown); then the groups -> [line]."""
+    groups = changes.Groups(everyone, _places(nodes, everyone))
     splits = set(frozenset(frozenset(members) for dummy, members in item["values"]) for item in items)
     columns = [frozenset(members) for dummy, members in items[0]["values"]]
     rows = []
@@ -592,18 +592,18 @@ def _between_table(items, nodes, everyone, width, indent="", shown=None):
         labels = [groups.label(c) for c in columns]
         for item in items[:shown]:
             cells = dict((frozenset(members), value(text)) for text, members in item["values"])
-            rows.append(changes.Row(item["name"], [cells[c] for c in columns], "", file_line(item), item["key"]))
+            rows.append(changes.Row(item["name"], [cells[c] for c in columns], "", file_line(item)))
         head = labels + [""]
     else:
         for item in items[:shown]:
             values = item["values"][:VALUES_SHOWN] if shown else item["values"]
-            rows += [changes.Row(item["name"] if i == 0 else "", [value(text)], groups.label(members),
-                                 variable=item["key"]) for i, (text, members) in enumerate(values)]
+            rows += [changes.Row(item["name"] if i == 0 else "", [value(text)], groups.label(members))
+                     for i, (text, members) in enumerate(values)]
             if len(values) < len(item["values"]):
                 rows.append(changes.Row("", ["(%d more: report)" % (len(item["values"]) - len(values))]))
             rows[-1].lines = file_line(item)
         head = ["inventory", "nodes"]
-    return changes.screen(head, rows, groups, named, width, indent)
+    return changes.screen(head, rows, groups, width, indent)
 
 
 def _between_block(items, nodes, everyone, width, commands, cluster="", shown=None):
@@ -686,20 +686,19 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
 
 def _fix_table(aligned, items, nodes, width):
     """The settings drift_fix aligns: a row per value that changes (now, the inventory's after the fix, its
-    nodes), the groups, the long values."""
+    nodes), the groups."""
     everyone = sorted(set(n for item in items for dummy, members in item["values"] for n in members))
-    groups, named, rows = changes.Groups(everyone, _places(nodes, everyone)), changes.Named(), []
+    groups, rows = changes.Groups(everyone, _places(nodes, everyone)), []
     keys = set(a["key"] for a in aligned)
     for item in [i for i in items if i["key"] in keys]:
-        for text, members in item["values"]:  # (groups and long values named as drift names them: its order)
-            changes.cell(item["key"], _secret_text(text), named)
+        for dummy, members in item["values"]:  # (groups numbered as drift numbers them: its order)
             groups.label(members)
         top = _secret_text(item["values"][0][0])
         line = changes.line_of(item["key"])[1]
         for i, (text, members) in enumerate(item["values"][1:]):
             rows.append(changes.Row(item["name"] if i == 0 else "", [_secret_text(text), top], groups.label(members),
-                                    [("", line)] if line and i == len(item["values"]) - 2 else [], item["key"]))
-    return changes.screen((changes.NOW, changes.INVENTORY, "nodes"), rows, groups, named, width, "  ")
+                                    [("", line)] if line and i == len(item["values"]) - 2 else []))
+    return changes.screen((changes.NOW, changes.INVENTORY, "nodes"), rows, groups, width, "  ")
 
 
 def _fix_files(files, diff, width):

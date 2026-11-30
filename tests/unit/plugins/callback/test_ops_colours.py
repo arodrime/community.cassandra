@@ -216,7 +216,7 @@ def test_the_change_format_now_red_inventory_green_diff_lines_by_their_mark():
     from ansible_collections.community.cassandra.plugins.callback.ops import Changes
     head = "  variable / line in the file     now            inventory      nodes"
     lines = [head, "   ", "  logback.xml",
-             "    cassandra_log_pattern         log_pattern_1  log_pattern_2  group 1",
+             "    cassandra_log_pattern         %d-1           %msg           group 1",
              "      - <pattern>%d</pattern>", "      + <pattern>%msg</pattern>", "   ",
              "  group 1 (2)   n1  n2", "  same diff on group 1 (2)", "  --- logback.xml (now)",
              "  +++ logback.xml (inventory)", "  @@ -1 +1 @@", "   <configuration>", "  -  <jmxConfigurator />",
@@ -225,8 +225,7 @@ def test_the_change_format_now_red_inventory_green_diff_lines_by_their_mark():
     parts = [changes.parts(line) for line in lines]
     assert parts[0] == [(head, None)] and parts[1] is None and "".join(t for t, name in parts[2]) == lines[2]
     row = parts[3]
-    assert [text.strip() for text, name in row] == ["cassandra_log_pattern", "log_pattern_1", "log_pattern_2",
-                                                    "group 1"]
+    assert [text.strip() for text, name in row] == ["cassandra_log_pattern", "%d-1", "%msg", "group 1"]
     assert [name for text, name in row] == [None, "COLOR_DIFF_REMOVE", "COLOR_DIFF_ADD", None]
     assert parts[4] == [(lines[4], "COLOR_DIFF_REMOVE")] and parts[5] == [(lines[5], "COLOR_DIFF_ADD")]
     assert parts[6] is None and parts[7] is None and parts[8] is None  # (past the table: its blank line after rows)
@@ -235,8 +234,32 @@ def test_the_change_format_now_red_inventory_green_diff_lines_by_their_mark():
     assert parts[16] is None and parts[17] is None  # (past the diff)
     # (owner, 2026-11-26: air) a blank line between two variables: the table goes on, up to its groups
     changes = Changes()
-    parts = [changes.parts(line) for line in [head, "   ", lines[3], "   ", lines[3], "  group 1 (2)   n1  n2"]]
-    assert parts[1] is None and parts[3] is None and parts[4] == parts[2] and parts[2][1][1] == "COLOR_DIFF_REMOVE"
-    assert parts[5] is None
+    parts = [changes.parts(line) for line in [head, "   ", lines[2], lines[3], "   ", lines[3], "  group 1 (2)   n1  n2"]]
+    assert parts[1] is None and parts[4] is None and parts[5] == parts[3] and parts[3][1][1] == "COLOR_DIFF_REMOVE"
+    assert parts[6] is None
+    # (owner, rc4: no name for a value) a long value under its row by its column, its next lines the same; a line
+    # of the file wrapped the same; a row with a long name, its values on the next line, by column
+    changes = Changes()
+    below = [head, "   ", "  logback.xml", "    cassandra_tuned_profiles      (below)        (below)        group 1",
+             "      now (group 1): virtual-guest", "                     cassandra-disks",
+             "      inventory (group 1): virtual-guest",
+             "      - <x a=1> y y", "        y</x>", "      <logger a=1", "        b=2>",
+             "    cassandra_a_rather_long_variable_name_here",
+             "                                  1              2              all", "  group 1 (2)   n1  n2"]
+    parts = [changes.parts(line) for line in below]
+    assert [p[0][1] for p in parts[4:11]] == ["COLOR_DIFF_REMOVE"] * 2 + ["COLOR_DIFF_ADD"] + ["COLOR_DIFF_REMOVE"] * 2 \
+        + [None] * 2, parts
+    assert [name for text, name in parts[3]] == [None, "COLOR_DIFF_REMOVE", "COLOR_DIFF_ADD", None]
+    assert [(text.strip(), name) for text, name in parts[12]][1:3] == [("1", "COLOR_DIFF_REMOVE"),
+                                                                       ("2", "COLOR_DIFF_ADD")]
+    assert parts[11] == [(below[11], None)] and parts[13] is None
+    # (no section, drift_fix's: a long name first, its values on the next line, a long value under it)
+    changes = Changes()
+    head = "  variable / line in the file   now      inventory  nodes"
+    lone = [head, " ", "  cassandra_a_rather_long_variable_name_here", "                                (below)  2" +
+            "          group 1", "    now: virtual-guest", "         cassandra-disks", "    <pattern>x</pattern>"]
+    parts = [changes.parts(line) for line in lone]
+    assert parts[2] == [(lone[2], None)] and parts[3][1][1] == "COLOR_DIFF_REMOVE"
+    assert [p[0][1] for p in parts[4:]] == ["COLOR_DIFF_REMOVE", "COLOR_DIFF_REMOVE", None], parts
     # drift's table (group 1 | group 2): no direction, no colour
     assert Changes().parts("  variable / line in the file  group 1  group 2") is None

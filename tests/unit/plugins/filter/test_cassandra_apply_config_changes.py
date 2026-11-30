@@ -152,13 +152,15 @@ def test_header_owner_and_mode(tmp_path):
                                         "before": "root:root 0640", "after": "cassandra:cassandra 0640"}])
     node.items.append({"item": "/etc/cassandra/conf/cassandra.yaml", "header": True})
     lines = changes(node)
-    assert lines[4:9] == [
+    # (owner, rc4: no name for a value) a value too long for its column whole under its row, by its column
+    assert lines[4:10] == [
         "cassandra.yaml",
-        '  header "# Managed by Ansible"  absent          added               group 1',
+        '  header "# Managed by Ansible"  absent          added      group 1',
         " ",  # (a blank line between two files)
         "cassandra-env.sh",
-        "  owner:group mode               root:root 0640  owner_group_mode_1  group 1"]
-    assert lines[-2:] == ["owner_group_mode_1", "    cassandra:cassandra 0640"]
+        "  owner:group mode               root:root 0640  (below)    group 1",
+        "    inventory (group 1): cassandra:cassandra 0640"]
+    assert lines[-1] == "group 1 (1)   n1"
 
 
 def test_long_node_names_fit_in_79_columns(tmp_path):

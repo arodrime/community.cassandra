@@ -352,21 +352,25 @@ def _import_head(texts, top):
 
 
 # the change format of every screen (plugin_utils/cassandra_changes.py): a change table's head line (its now and
-# inventory columns), a file diff's first header line, a line of the file under a table's variable ("- line", "+ line")
+# inventory columns), a file diff's first header line, a line under a table's row: a line of the file ("- line",
+# "+ line"), a long value ("now (group 1): value", "inventory (group 1): value")
 _TABLE_HEAD = re.compile(r"^(\s*)variable / line in the file\s+(now)\s+(inventory)\s+(\S)")
 _DIFF_HEAD = re.compile(r"^(\s*)--- \S.* \(now\)$")
-_FILE_LINE = re.compile(r"^\s+([-+]) ")
-# what follows a change table: its groups of nodes, its long values, a file diff, the .diff file named
-_TABLE_END = re.compile(r"^\s*(group \d+ +\(|\w+_\d+( \(default.*\))?$|same diff on |full diff: )")
-_DIFF_MARKS = {"+": "COLOR_DIFF_ADD", "-": "COLOR_DIFF_REMOVE", "@": "COLOR_DIFF_LINES"}
+_BELOW_MARK = re.compile(r"^\s+(?:([-+])|(now|inventory)(?: \([^()]*\))?:) ")
+# what follows a change table: its groups of nodes, a file diff, the .diff file named
+_TABLE_END = re.compile(r"^\s*(group \d+ +\(|same diff on |full diff: )")
+_DIFF_MARKS = {"+": "COLOR_DIFF_ADD", "-": "COLOR_DIFF_REMOVE", "@": "COLOR_DIFF_LINES", "now:": "COLOR_DIFF_REMOVE",
+               "inventory:": "COLOR_DIFF_ADD"}
 
 
 class Changes(object):
     """The colours of the change format in a message, line by line: under a change table's head (up to what
     follows it, _TABLE_END, or a line less indented than its head), its now column red and its inventory column
-    green, a file line under a variable by its mark; in a file diff (from its --- line to a line that is none of a diff's), a + line green, a - line red, a @@
-    line as Ansible's diff lines (COLOR_DIFF_ADD, COLOR_DIFF_REMOVE, COLOR_DIFF_LINES). parts(line): [(text, colour
-    name or None)], None for a line of no table nor diff."""
+    green; a line under a row (deeper than the row, left of the now column) by its mark (a file line's - or +, a long
+    value's "now (group 1):" or "inventory (group 1):"), its next lines (deeper still) the same, whatever they start
+    with; in a file diff (from its --- line to a line that is none of a diff's), a + line green, a - line red, a @@
+    line as Ansible's diff lines (COLOR_DIFF_ADD, COLOR_DIFF_REMOVE, COLOR_DIFF_LINES). parts(line): [(text, colour name or None)], None for a line of no table
+    nor diff."""
 
     def __init__(self):
         self.table = self.diff = None
@@ -375,6 +379,9 @@ class Changes(object):
         head = _TABLE_HEAD.match(line)
         if head:
             self.table, self.diff = (len(head.group(1)), head.start(2), head.start(3), head.start(4)), None
+            # (the rows' indent; a line alone at the head's indent above: a section's title or a long name; the
+            # line under a row above)
+            self.lead, self.alone, self.below = len(head.group(1)), False, None
             return [(line, None)]
         if _DIFF_HEAD.match(line):
             self.diff, self.table = len(line) - len(line.lstrip(" ")), None
@@ -386,12 +393,21 @@ class Changes(object):
             return [(line, _DIFF_MARKS.get(line[at:at + 1]))]
         if self.table and line.strip():
             indent, now, inventory, last = self.table
-            if _TABLE_END.match(line) or len(line) - len(line.lstrip()) < indent:
+            deep = len(line) - len(line.lstrip())
+            if _TABLE_END.match(line) or deep < indent:
                 self.table = None  # (past the table)
                 return None
-            mark = _FILE_LINE.match(line)
-            if mark and len(line) - len(line.lstrip()) < now:
-                return [(line, _DIFF_MARKS[mark.group(1)])]
+            if self.alone and deep < now:
+                self.lead = indent + 2  # (it was a section's title: its rows 2 columns further in)
+            self.alone = deep == indent and "  " not in line.strip()
+            if self.lead < deep < now:  # (a line under a row)
+                mark = _BELOW_MARK.match(line)
+                if not self.below or deep <= self.below[0]:  # (deeper: the next line of the one above)
+                    self.below = (deep, _DIFF_MARKS[mark.group(1) or mark.group(2) + ":"] if mark else None)
+                return [(line, self.below[1])]
+            self.below = None
+            if "  " not in line.strip():
+                return [(line, None)]  # (a section's title, a name too long for its column: its values below)
             return [(line[:now], None), (line[now:inventory], "COLOR_DIFF_REMOVE"),
                     (line[inventory:last], "COLOR_DIFF_ADD"), (line[last:], None)]
         return None

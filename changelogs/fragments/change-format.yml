@@ -1,11 +1,12 @@
 minor_changes:
   - >-
     ``apply_config``, ``drift`` and ``import_cluster`` - one way to show changes on every screen: a table with the
-    inventory variable and, under it, the real line of the file it writes (by a name when longer than the screen,
-    whole below, never cut), then ``now | inventory | nodes``
+    inventory variable and, under it, the real line of the file it writes (wrapped when longer than the screen,
+    never cut), then ``now | inventory | nodes``
     (``group 1 | group 2`` between nodes in ``drift``, ``value | where | nodes`` in ``import_cluster``); each set
-    of nodes listed once as ``group N``, its nodes in aligned columns by DC/rack; a long value by a name, whole under
-    the table; the files' diffs once per group of nodes with the same diff, never cut (``--diff`` on the screen,
-    always in the ``.diff`` file). The ``ops`` callback colours the ``now`` values and ``-`` lines red and the
-    ``inventory`` values and ``+`` lines green (Ansible's ``COLOR_DIFF_REMOVE`` and ``COLOR_DIFF_ADD``), draws its
-    rules 79 columns wide at most with 2 blank lines above them.
+    of nodes listed once as ``group N``, its nodes in aligned columns by DC/rack; a value too long for its column
+    whole under its row, its row named (``now (group 1): <value>``), never by a name; the files' diffs once per
+    group of nodes with the same diff, never cut (``--diff`` on the screen, always in the ``.diff`` file). The ``ops`` callback colours the
+    ``now`` values and ``-`` lines red and the ``inventory`` values and ``+`` lines green (Ansible's
+    ``COLOR_DIFF_REMOVE`` and ``COLOR_DIFF_ADD``), draws its rules 79 columns wide at most with 2 blank lines above
+    them.

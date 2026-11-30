@@ -3,7 +3,7 @@
 """apply_config's view of what changes on the nodes: WILL CHANGE (a real run, before its question) or WOULD CHANGE
 (--check, in its recap), in the change format of every screen (plugin_utils/cassandra_changes.py): a table of what
 changes (the inventory variable, the real line of the file under it, its value now and the inventory's, the group of
-nodes), the groups of nodes, the long values; with --diff each file's unified diff once per group of nodes with the
+nodes), the groups of nodes; with --diff each file's unified diff once per group of nodes with the
 same one (DIFF_LINES lines at most, the rest in the .diff file), else the .diff file named.
 The .diff file (cassandra_apply_config_diff_text): the groups, then every file's unified diff, once per group of
 nodes with the same one. Secrets are masked in both (the role's diffs are). cassandra_apply_config_diff_warning: the
@@ -236,15 +236,14 @@ def _pair_row(w, before, after):
         if all(flags):
             return flags[0][0], flags[0][1], flags[1][1], lines
         values = [g[i] or "(empty)" for g in groups]
-        return names.pop(), values[0], values[1], [line + (value,) for line, value in zip(lines, values)]
+        return names.pop(), values[0], values[1], lines
     variable = w.switch[0] if w.switch and not w.group else _value_variable(w.expressions[w.group - 1]) \
         if w.group else w.variables[0]
     if variable is None:
         return LOOSE, "", "", lines
     groups = [w.pattern.match(side[2]).groups() if side else () for side in (before, after)]
     said = [_said(w, g, bool(side and side[1])) for side, g in zip((before, after), groups)]
-    return variable, said[0], said[1], [line + ((value,) if w.group else ()) for line, value in zip(
-        lines, [v for v, side in zip(said, (before, after)) if side])]
+    return variable, said[0], said[1], lines
 
 
 def _bare(live, new, removed, added):
@@ -398,10 +397,7 @@ def _file_rows(name, node):
                 lines.difference_update(range(setting[1], span.get(setting[1], setting[1] + 1)))
         read = changes.variable_of(name, "", key)
         now, inventory = ac._change(*said)
-        # (each line with the value its column shows, when the line holds it: the table names both alike)
-        lines = [(mark, text, value if value and value in text else None)
-                 for mark, v, value in (("-", a, now), ("+", b, inventory)) if v is not None
-                 for text in [_file_line(key, v)]]
+        lines = [(mark, _file_line(key, v)) for mark, v in (("-", a), ("+", b)) if v is not None]
         rows.append((read[0] or key, now, inventory, lines))
     # (the other lines that change: a blank line, a whole-line comment no change; any other as it is)
     active = _active(name, live), _active(name, new)
@@ -516,11 +512,11 @@ def _places(hostvars, names):
 
 
 def _view(nodes, hostvars=None):
-    """The nodes -> (the table's rows, the groups, the long values, [(file, label, diff lines)], the nodes changed):
+    """The nodes -> (the table's rows, the groups, [(file, label, diff lines)], the nodes changed):
     a row per change and set of nodes with it, the sections (files) in the view's order."""
     prepared = [ac._prepare(n) for n in nodes or []]
     names = [n["name"] for n in prepared]
-    groups, named = changes.Groups(names, _places(hostvars, names)), changes.Named()
+    groups = changes.Groups(names, _places(hostvars, names))
     found, order = {}, []
     for node in prepared:
         for section, row in _sections(node):
@@ -538,7 +534,7 @@ def _view(nodes, hostvars=None):
         for members, body in changes.same_diffs([(n["name"], _diff_body(n["diffs"][name])) for n in prepared
                                                  if name in n["diffs"]]):
             diffs.append((name, groups.counted(members), body))
-    return rows, groups, named, diffs, set(n for members in found.values() for n in members)
+    return rows, groups, diffs, set(n for members in found.values() for n in members)
 
 
 def cassandra_apply_config_changes(nodes, check=False, width="terminal", show_diff=False, diff_file="", margin=0,
@@ -546,7 +542,7 @@ def cassandra_apply_config_changes(nodes, check=False, width="terminal", show_di
     """nodes: the nodes' compare data (cassandra_apply_config's _prepare); hostvars: their DC and rack -> the view's
     lines: its title
     (WILL CHANGE, WOULD CHANGE under check; the cluster, what changes, on how many nodes), then the change table, the groups of
-    nodes, the long values; [] when nothing changes.
+    nodes; [] when nothing changes.
     show_diff (--diff): each file's unified diff, once per group of nodes with the same one, DIFF_LINES at most (the
     rest: the .diff file, diff_file); without, a last line names diff_file. width: the lines fit in it ("terminal":
     the terminal's, WIDTH at most), margin columns less (the caller's indent); a diff line is never cut.
@@ -554,14 +550,14 @@ def cassandra_apply_config_changes(nodes, check=False, width="terminal", show_di
     diff_file = out.path_from(diff_file, cwd) if diff_file and cwd else diff_file
     width = min(ac._width(width, margin), WIDTH - margin) if str(width) == "terminal" else ac._width(width, margin)
     width = width or WIDTH
-    rows, groups, named, diffs, changed = _view(nodes, hostvars)
+    rows, groups, diffs, changed = _view(nodes, hostvars)
     if not rows:
         return []
     sections = [r.name for r in rows if not r.cells]
     what = ", ".join(sections) if len(sections) <= 2 else out.plural(len(sections), "item")
     lines = ["  ".join(w for w in (WOULD if check else WILL, str(cluster or ""), what,
                                    out.plural(len(changed), "node")) if w)]
-    lines += [" "] + changes.screen(COLUMNS, rows, groups, named, width)
+    lines += [" "] + changes.screen(COLUMNS, rows, groups, width)
     if show_diff:
         for name, label, body in diffs:
             lines += [" "] + changes.diff_lines(label, name, body, DIFF_LINES, diff_file or "")
@@ -627,7 +623,7 @@ def cassandra_apply_config_diff_text(nodes, cluster="", check=False, asked=True,
     """nodes, hostvars: as cassandra_apply_config_changes takes them -> the text of the .diff file: the groups of nodes as the
     screen names them, then every file's unified diff (masked as the role's), once per group of nodes with the same
     one; "" when no file has one."""
-    dummy, groups, dummy2, diffs, dummy3 = _view(nodes, hostvars)
+    dummy, groups, diffs, dummy2 = _view(nodes, hostvars)
     if not diffs:
         return ""
     head = "%s: the files' diffs (%s), secrets masked" % (
