@@ -468,7 +468,7 @@ def _read_changed_lines(name, tpl, rendered, live, ctx, after):
     ops = difflib.SequenceMatcher(None, rendered, live, autojunk=False).get_opcodes()
     if name.endswith(".options"):
         # a stock option line the node has removed: switched off, unless the node sets that option elsewhere (a
-        # file that predates it, LATER_STOCK, too: as it is, said under WORTH A LOOK)
+        # file that predates it, LATER_STOCK, too: as it is, drift's later_stock says it)
         options = set(_option_key(line) for line in live if line.startswith("-"))
         # (in a replaced run too, but for a line the node has commented out in that run: read below)
         for op, i1, i2, j1, j2 in ops:

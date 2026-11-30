@@ -31,8 +31,6 @@ def site_node(i, dc):
             "hand_edits": ["cassandra.yaml, line 30:", "  - hints_directory: /var/lib/cassandra/hints",
                            "  + hints_directory: /srv/sitedata-%s/hints" % dc,
                            "logback.xml, line 40:", '  + <logger name="org.example.billing.Ledger" level="DEBUG"/>'],
-            "jvm_warnings": ["-Djava.rmi.server.hostname=%s (cassandra_jvm_extra_options, from jvm-server.options,"
-                             " Java 17): reached at fd00::%d. Check it." % (name, i)],
             "vars": {"cassandra_version": "50x", "cassandra_num_tokens": 16,
                      "cassandra_seeds": ["db-paris-01.%s" % DOMAIN, "db-lyon-01.%s" % DOMAIN],
                      "cassandra_jmx_password": "s3cret-%s" % dc,

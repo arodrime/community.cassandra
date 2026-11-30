@@ -330,7 +330,7 @@ JVM_LISTS = jvm.LISTS
 # options the ones they unlock must come after
 JVM_UNLOCK = ("UnlockDiagnosticVMOptions", "UnlockExperimentalVMOptions", "UnlockCommercialFeatures")
 # Stock lines a later release added (file: {line: (why, the stock comment line above it, None when it has none of
-# its own)}): a node's file without one predates it, not a hand edit; the role adds it (said under WORTH A LOOK)
+# its own)}): a node's file without one predates it, not a hand edit; the role adds it (drift's later_stock says it)
 # (the stock comment line above it too: a file with it is of that release, its line removed or changed by hand)
 NETTY = "# Revert changes in defaults introduced in https://netty.io/news/2022/03/10/4-1-75-Final.html"
 LATER_STOCK = {

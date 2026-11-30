@@ -196,6 +196,12 @@ def test_apply_config_compare_only_stops_writes_and_asks_nothing():
     assert mark and GUARD in whens(mark[0])
 
 
+def counted(stock, between, kept, look):
+    """cassandra_drift_sections' counts in words, as the verdict reads them."""
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import _counts_said
+    return {"said": _counts_said(stock, between, kept, look)}
+
+
 HOSTVARS = {
     "db1": {"cassandra_apply_config_todo": True, "cassandra_apply_config_then": "restart",
             "_cassandra_config_items": [{"item": "/etc/cassandra/cassandra.yaml", "diff": "x"},
@@ -219,17 +225,16 @@ def test_the_compare_summed_up_in_sync():
         "  the settings themselves, before and after (changing nothing):", "    CMD"]
     # the head: how many nodes are not in sync (the OS-only one too)
     verdict = render(play["vars"]["_verdict"], dict(variables, _compared=True,
-                                                    _cassandra_drift_report={"counts": {"stock": 2, "between": 0, "kept": 1, "look": 0}}))
+                                                    _cassandra_drift_report=counted(2, 0, 1, 0)))
     assert verdict == "2 settings off stock, nodes alike, 1 file kept by hand, 2 nodes differ from the inventory"
     alike = dict((n, {"cassandra_apply_config_todo": False, "_cassandra_apply_config_stops": []}) for n in HOSTVARS)
     verdict = render(play["vars"]["_verdict"], dict(variables, hostvars=alike, _compared=True,
-                                                    _cassandra_drift_report={"counts": {"stock": 0, "between": 1, "kept": 0, "look": 0}}))
+                                                    _cassandra_drift_report=counted(0, 1, 0, 0)))
     assert verdict == "at stock, 1 differs between nodes, in sync"
     verdict = render(play["vars"]["_verdict"], dict(variables, _compared=False,
-                                                    _cassandra_drift_report={"counts": {"stock": 1, "between": 0, "kept": 0, "look": 0}}))
+                                                    _cassandra_drift_report=counted(1, 0, 0, 0)))
     assert verdict == "1 setting off stock, nodes alike, nodes not checked"
-    verdict = render(play["vars"]["_verdict"], dict(variables, _compared=False, _cassandra_drift_report={
-        "counts": {"stock": 1, "between": 0, "kept": 0, "look": 2}}))
+    verdict = render(play["vars"]["_verdict"], dict(variables, _compared=False, _cassandra_drift_report=counted(1, 0, 0, 2)))
     assert verdict == "1 setting off stock, nodes alike, 2 worth a look, nodes not checked"
 
 
@@ -261,7 +266,7 @@ def test_a_node_the_compare_did_not_reach_is_not_in_sync():
         "NOT ALL COMPARED  1 node not compared", "  db1  not compared: the compare gave no result for it",
         "  db2, db3  in sync", "  WAY OUT  run drift again, then look at the run's output above for it"]
     verdict = render(play["vars"]["_verdict"], dict(variables, _compared=True,
-                                                    _cassandra_drift_report={"counts": {"stock": 0, "between": 0, "kept": 0, "look": 0}}))
+                                                    _cassandra_drift_report=counted(0, 0, 0, 0)))
     assert verdict == "at stock, nodes alike, 1 node not compared"
 
 
@@ -285,7 +290,7 @@ def test_a_stop_ends_the_compare_and_is_said_not_in_sync():
         "  db1, db2  not compared (apply_config stops first)",
         "  apply_config would stop before any change (a procedure of its own first):", "    " + stops[0]]
     verdict = render(play["vars"]["_verdict"], dict(variables, _compared=True,
-                                                    _cassandra_drift_report={"counts": {"stock": 0, "between": 0, "kept": 0, "look": 0}}))
+                                                    _cassandra_drift_report=counted(0, 0, 0, 0)))
     assert verdict == "at stock, nodes alike, apply_config would stop before any change, 2 nodes not compared"
 
 

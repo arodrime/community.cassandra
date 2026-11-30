@@ -171,15 +171,10 @@
       {{ out }}
     _command: "{{ 'apply_config' | community.cassandra.cassandra_command(extra=['--check', '--diff'], **_args) }}"
     _dash: "\u2014"
+    # (the report's counts said by the filter, then the nodes')
     _verdict: >-
-      {%- set c = _cassandra_drift_report.counts -%}
-      {%- set out = [c.stock ~ (' setting' if c.stock == 1 else ' settings') ~ ' off stock' if c.stock else 'at stock'] -%}
-      {%- set _ = out.append(c.between ~ (' differs' if c.between == 1 else ' differ') ~ ' between nodes' if c.between
-                             else 'nodes alike') -%}
-      {%- if c.kept -%}{%- set _ = out.append(c.kept ~ (' file' if c.kept == 1 else ' files') ~ ' kept by hand') -%}{%- endif -%}
-      {%- if c.look -%}{%- set _ = out.append(c.look ~ ' worth a look') -%}{%- endif -%}
-      {%- set _ = out.append(_sync | community.cassandra.cassandra_drift_verdict(_stops, _compared)) -%}
-      {{ out | join(', ') }}
+      {{ [_cassandra_drift_report.said, _sync | community.cassandra.cassandra_drift_verdict(_stops, _compared)]
+         | join(', ') }}
   tasks:
     - name: Work out the drift
       ansible.builtin.set_fact:

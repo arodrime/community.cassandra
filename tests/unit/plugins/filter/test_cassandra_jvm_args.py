@@ -511,8 +511,7 @@ def test_a_custom_gc_inventory_the_role_takes(tmp_path):
 
 # a file of a release before it: neither the line nor its stock comment
 OLDER_CHRONICLE = "# Disable chronicle analytics. See CASSANDRA-19656\n-Dchronicle.analytics.disable=true\n"
-CHRONICLE = ("-Dchronicle.analytics.disable=true (jvm-server.options): absent, kept so (cassandra_jvm_removed_options):"
-             " Cassandra's default since CASSANDRA-19656; missing because this file predates it")
+CHRONICLE = "-Dchronicle.analytics.disable=true"  # (a later release's stock line: kept out, cassandra_jvm_removed_options)
 
 
 def applied(files, rendered, cmdline):
@@ -526,18 +525,18 @@ def applied(files, rendered, cmdline):
     return written, cassandra_apply_config_no_effect(written, files, rendered, cmdline, "50x", "17", {})
 
 
-@pytest.mark.parametrize("edit, said, differs", [
+@pytest.mark.parametrize("edit, differs", [
     # the stock comment there: removed by hand, switched off (cassandra_jvm_removed_options)
-    (("-Dchronicle.analytics.disable=true\n", ""), False, False),
-    ((OLDER_CHRONICLE, ""), True, False),
-    (("-Dchronicle.analytics.disable=true", "#-Dchronicle.analytics.disable=true"), False, False),
-    (("-Dchronicle.analytics.disable=true", "-Dchronicle.analytics.disable=false"), False, False)],  # (carried)
+    (("-Dchronicle.analytics.disable=true\n", ""), False),
+    ((OLDER_CHRONICLE, ""), False),
+    (("-Dchronicle.analytics.disable=true", "#-Dchronicle.analytics.disable=true"), False),
+    (("-Dchronicle.analytics.disable=true", "-Dchronicle.analytics.disable=false"), False)],  # (carried)
     ids=["line removed", "older file", "commented out", "set false"])
-def test_a_later_stock_line_only_when_the_file_predates_it(tmp_path, edit, said, differs):
-    # only a file with nothing of the line (its option, its stock comment) predates it
+def test_a_later_stock_line_only_when_the_file_predates_it(tmp_path, edit, differs):
+    # only a file with nothing of the line (its option, its stock comment) predates it; either way no difference but
+    # a value set otherwise (said by drift's later_stock, from cassandra_jvm_removed_options)
     files = node_files("50x", lambda f: f.update({"jvm-server.options": f["jvm-server.options"].replace(*edit)}))
     cmdline = launch(files, "17", tmp_path)
-    assert (CHRONICLE in cassandra_config_import(files, "50x", FACTS, java="17", cmdline=cmdline)["jvm_warnings"]) is said
     assert bool(check(files, "50x", java="17", cmdline=cmdline)["differences"]) is differs
 
 
@@ -570,11 +569,12 @@ def test_the_dev_node_jvm_files(tmp_path):
         "cassandra_jvm_extra_options": ["-Xss1024M", "-XX:-UseBiasedLocking"], **TUNED}
     assert settings(launch(rendered, "17", tmp_path)) == settings(cmdline)
     assert check(files, "50x", java="17", cmdline=cmdline)["differences"] == []
-    # without the chronicle line (an older file): no difference, said under WORTH A LOOK
+    # without the chronicle line (an older file): no difference, kept so (drift's later_stock says it)
     files = node_files("50x", dev_node(chronicle=False))
     cmdline = launch(files, "17", tmp_path)
     assert check(files, "50x", java="17", cmdline=cmdline)["differences"] == []
-    assert CHRONICLE in cassandra_config_import(files, "50x", FACTS, java="17", cmdline=cmdline)["jvm_warnings"]
+    assert CHRONICLE in cassandra_config_import(files, "50x", FACTS, java="17", cmdline=cmdline)["vars"][
+        "cassandra_jvm_removed_options"]
     # (2026-11-25, production) imported as it is: apply_config writes what the import said, no restart, and the
     # JVM keeps its arguments: no chronicle property added, the stack jvm17-server.options gives (256k) last
     inventory, layout, node = imported(files, "50x", "17", cmdline)
@@ -965,12 +965,13 @@ def older_release(files):
 
 
 def test_a_node_with_the_files_of_an_older_release(tmp_path):
-    # everything carried; the chronicle line, a stock line of a later release, said under WORTH A LOOK
+    # everything carried; the chronicle line, a stock line of a later release, kept so (drift's later_stock)
     files = node_files("50x", older_release)
     cmdline = launch(files, "17", tmp_path)
     inventory, layout, node = imported(files, "50x", "17", cmdline)
     assert node["hand_edits"] == []
-    assert CHRONICLE in cassandra_config_import(files, "50x", FACTS, java="17", cmdline=cmdline)["jvm_warnings"]
+    assert CHRONICLE in cassandra_config_import(files, "50x", FACTS, java="17", cmdline=cmdline)["vars"][
+        "cassandra_jvm_removed_options"]
     variables = role_files(inventory, layout, files)[1]
     assert variables["cassandra_jmx_rmi_hostname"] == IPV4 and "cassandra_jvm17_gc" not in variables
     assert "cassandra_jvm17_extra_options" not in variables and variables["cassandra_heap_size"] == "31G"
@@ -1075,7 +1076,7 @@ def test_the_owner_dev_node_in_full_sync(tmp_path):
     out = cassandra_config_import(files, "50x", FACTS, running_jvm={
         "cmdline": cmdline, "java": "17", "environment": {}, "newer": []})
     assert out["hand_edits"] == [] and out["jvm_notes"] == []
-    assert CHRONICLE in out["jvm_warnings"]
+    assert CHRONICLE in out["vars"]["cassandra_jvm_removed_options"]
     inventory, layout, node = imported(files, "50x", "17", cmdline)
     rendered, variables = role_files(inventory, layout, files)
     # bash: the same JVM arguments (the chronicle line kept absent: apply_config restarted every node for it)
@@ -2492,14 +2493,13 @@ def test_a_4x_cassandra_env_on_50_giving_the_same_arguments_is_rewritten(tmp_pat
     assert "cassandra-env.sh: the stock file of 4.x (kept on upgrade), its values read: cassandra_config writes 5.0's," \
         " which gives the JVM the same arguments (worked out from the running JVM's)" in node["normalized"]
     assert check(files, "50x", java="17", cmdline=cmdline)["differences"] == []
-    # bash: the same settings, but for 5.0's heap dump path (said under WORTH A LOOK)
+    # bash: the same settings, but for 5.0's heap dump path (apply_config says it at the next restart)
     rendered, variables = role_files(inventory, layout, files)
     before, after = settings(cmdline), settings(launch(rendered, "17", tmp_path))
     assert "HeapDumpPath" not in before[0] and after[0].pop("HeapDumpPath").endswith("/cassandra-1700000000-pid0.hprof")
     assert before == after
     imported_text = cassandra_config_import(files, "50x", FACTS, running_jvm={"cmdline": cmdline, "java": "17"})
-    assert any(w.startswith("-XX:HeapDumpPath (cassandra-env.sh): added by apply_config: 5.0's sets it always")
-               for w in imported_text["jvm_warnings"])
+    assert "jvm_warnings" not in imported_text  # (2026-11-30: apply_config's to say, at the next restart)
 
 
 def test_apply_config_proves_a_4x_cassandra_env_on_50_as_the_import_does(tmp_path):

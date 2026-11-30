@@ -53,9 +53,9 @@ def _template_options(env, series, ctx, name):
 def jvm_options(env, series, ctx, found, java):
     """The extra options of the files the running Java reads, found changed in place: those the file's template
     writes as they are not carried again (the options of a jvm<N> file it does not read are imported as they are).
-    -> (notes, warnings)."""
+    -> notes (what is worth a look about the options: drift's and health_check's, from the inventory)."""
     if not jvm.options_file(series, java):  # its Java not known: as read
-        return [], []
+        return []
     read = jvm.read_files(series, java)
     notes = []
     # an option the file's template always writes as it is, set again at another place in the file (the last
@@ -74,9 +74,7 @@ def jvm_options(env, series, ctx, found, java):
                              % (name, line.strip(), var))
         if var in found and not found[var]:
             found.pop(var)
-    options = [(o, "%s, from %s" % (var, f), jvm.fix_it(var)) for f, var in [(f, jvm.options_variable(f)) for f in read]
-               for o in jvm.words(found.get(var))]
-    return notes, jvm.set_twice(options, java) + jvm.check(options, java)
+    return notes
 
 
 def heap_in_options(found, series, java, live_files):

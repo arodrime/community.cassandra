@@ -392,8 +392,9 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     {stock: [OFF STOCK's lines: the table setting, inventory, default, nodes], between: [BETWEEN NODES' lines],
     look: [WORTH A LOOK's lines], fixes: [FIXES' lines: the hand edits of each setting that differs], differ:
     [BETWEEN NODES' settings, cassandra_drift_differ's], screen: {nodes, between, stock, next: the screen's blocks
-    (cassandra_drift_screen)}, counts: {stock, between, kept, look}}. Secrets shown ****. No file is named: where a
-    value is set is Ansible's precedence, the grep finds the files."""
+    (cassandra_drift_screen)}, counts: {stock, between, kept, look}, said: the counts in words (the report's
+    verdict, the nodes' apart)}. Secrets shown ****. No file is named: where a value is set is Ansible's precedence,
+    the grep finds the files."""
     width = min(SCREEN_WIDTH, terminal_width()) if width == "terminal" else int(width) if width else REPORT_WIDTH
     values, by_name, everyone, rows, dummy, other, per_node, items = _read(values, nodes, cluster, facts)
     commands = _commands(inventory, default_inventory, hosts, cwd)
@@ -415,7 +416,20 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     # (a blank line inside a section: a space, as on the screen; an empty one is a rule there)
     return {"stock": [line.rstrip() or " " for line in stock], "between": [line.rstrip() or " " for line in between],
             "look": worth, "fixes": _fix_guide(items, commands, width), "screen": screen, "differ": items,
-            "counts": {"stock": len(rows), "between": len(items), "kept": len(kept), "look": len(found)}}
+            "counts": {"stock": len(rows), "between": len(items), "kept": len(kept), "look": len(found)},
+            "said": _counts_said(len(rows), len(items), len(kept), len(found))}
+
+
+def _counts_said(stock, between, kept, look):
+    """The report's verdict but the nodes': "19 settings off stock, 2 differ between nodes, 1 file kept by hand, 6
+    worth a look", "at stock, nodes alike"."""
+    said = [out.plural(stock, "setting") + " off stock" if stock else "at stock",
+            out.plural(between, "differs", "differ") + " between nodes" if between else "nodes alike"]
+    if kept:
+        said.append(out.plural(kept, "file") + " kept by hand")
+    if look:
+        said.append("%d worth a look" % look)
+    return ", ".join(said)
 
 
 def _look_block(found, everyone, reads, who, cluster=""):

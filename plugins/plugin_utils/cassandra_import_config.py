@@ -27,7 +27,7 @@ import yaml
 from ansible.errors import AnsibleFilterError
 from ansible_collections.community.cassandra.plugins.filter import cassandra_jvm_args as jvm_args
 from ansible_collections.community.cassandra.plugins.filter.cassandra_settings import (
-    LATER_STOCK, QUANTITY_KEYS, canonical_quantity, former_names, former_value, without_later_stock, yaml_rejected)
+    QUANTITY_KEYS, canonical_quantity, former_names, former_value, yaml_rejected)
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_jvm_options as jvm
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import (
@@ -91,7 +91,7 @@ def cassandra_config_import(live_files, cassandra_version, facts, conf_target=""
     - trusted: its lines (of the variables) that refer to a secret's variable, written as templates;
     - carried: the notes of the lines carried into the inventory (a file's lines at its end, your appenders, the
       secrets moved to variables of their own);
-    - jvm_notes; jvm_warnings: options worth a look (why, the way out);
+    - jvm_notes;
     - moved: hand edits of cassandra-env.sh moved to variables; rewritten: the files the role then writes in its
       own layout, the JVM getting the same arguments; cleanup: options the running JVM does not use; not_moved:
       why cassandra-env.sh's JVM_OPTS lines or heap were not moved ('' if moved or none)}.
@@ -308,9 +308,8 @@ def _config_import(live_files, cassandra_version, facts, reading, conf_target=""
     else:
         logback_note = []
     reading.what = "the JVM options files"
-    jvm_notes, jvm_warnings = jvm_options(env, cassandra_version, ctx, found, str(java or ""))
+    jvm_notes = jvm_options(env, cassandra_version, ctx, found, str(java or ""))
     heap_moved = _heap_moved(env, cassandra_version, ctx, found, java, cmdline, running, keep, live_files)
-    jvm_warnings += _later_stock_warnings(env, cassandra_version, ctx, files, live_files)
     reading.what = "cassandra.yaml"
     changed, render_dirs, rejected = _yaml_changed(env, cassandra_version, ctx, live_files, found, from_shell,
                                                    storage_dir, release)
@@ -329,7 +328,7 @@ def _config_import(live_files, cassandra_version, facts, reading, conf_target=""
                                            moved["shown"], HEAP_OPTIONS if moved["shown"] else (),
                                            running.get("environment"), env_cmdline(running))
     if earlier:
-        hand = _earlier_env_said(earlier, cassandra_version, moved, cmdline, render, hand, normalized, jvm_warnings)
+        hand = _earlier_env_said(earlier, cassandra_version, moved, cmdline, hand, normalized)
     normalized += read_as_notes + jmx_unread_note + _jvm_normalized(heap_moved, moved, earlier)
     changed.update(exporter["vars"])
     rewritten = moved["rewritten"] + [f for f in exporter_rewritten(env, cassandra_version, render, exporter,
@@ -340,7 +339,7 @@ def _config_import(live_files, cassandra_version, facts, reading, conf_target=""
     return {"vars": out, "hand_edits": hand, "normalized": normalized, "comments": comments,
             "not_settings": {"keys": rejected, "release": release} if rejected else {}, "release": release,
             "trusted": trusted, "carried": _carried_lines(changed) + secrets,
-            "jvm_notes": jvm_notes + exporter["notes"], "jvm_warnings": jvm_warnings,
+            "jvm_notes": jvm_notes + exporter["notes"],
             "moved": moved["moved"] + exporter["moved"], "rewritten": rewritten, "cleanup": moved["cleanup"],
             "not_moved": moved["not_moved"]}
 
@@ -418,16 +417,6 @@ def _heap_moved(env, cassandra_version, ctx, found, java, cmdline, running, keep
     return {}
 
 
-def _later_stock_warnings(env, cassandra_version, ctx, files, live_files):
-    """The stock lines of a later release (LATER_STOCK) a node's file predates: one warning each."""
-    warnings = []
-    for name in [n for n in LATER_STOCK if n in live_files and n in files]:
-        for line in without_later_stock(name, "\n".join(render_template(env, cassandra_version, name, ctx)[1]), live_files[name])[1]:
-            warnings.append("%s (%s): absent, kept so (%s): %s; missing because this file predates it" % (
-                line, name, "cassandra_%s_removed_options" % name.split("-")[0], LATER_STOCK[name][line][0]))
-    return warnings
-
-
 def _yaml_changed(env, cassandra_version, ctx, live_files, found, from_shell, storage_dir, release):
     """found with cassandra.yaml's settings a node keeps for life, a size, rate or duration in one unit; then the values
     that differ from the role's, its storage and data dirs and its extra settings among them -> (changed, the data
@@ -478,20 +467,15 @@ def _take_moved(variables, ctx, render, changed):
             changed[key] = value
 
 
-def _earlier_env_said(earlier, cassandra_version, moved, cmdline, render, hand, normalized, jvm_warnings):
-    """cassandra-env.sh the stock file of an earlier series: said once (normalized, a warning), or one hand edit line
-    for the file when the JVM's arguments are not shown the same -> hand (normalized, jvm_warnings and
-    moved["not_moved"] changed in place)."""
+def _earlier_env_said(earlier, cassandra_version, moved, cmdline, hand, normalized):
+    """cassandra-env.sh the stock file of an earlier series: said once (normalized; its 5.0 -XX:HeapDumpPath is
+    apply_config's to say, at the next restart), or one hand edit line for the file when the JVM's arguments are not
+    shown the same -> hand (normalized and moved["not_moved"] changed in place)."""
     old = SERIES[earlier["series"]].split(".")[0] + ".x"
     if jvm_args.ENV in moved["shown"]:
         normalized.append("cassandra-env.sh: the stock file of %s (kept on upgrade), its values read: cassandra_config"
                           " writes %s's, which gives the JVM the same arguments (worked out from the running JVM's)"
                           % (old, SERIES[cassandra_version]))
-        if "-XX:HeapDumpPath=" not in cmdline:
-            jvm_warnings.append("-XX:HeapDumpPath (cassandra-env.sh): added by apply_config: %s's sets it always, in"
-                                " %s (cassandra_heap_dump_dir), %s's only with CASSANDRA_HEAPDUMP_DIR; missing because"
-                                " this file predates it" % (SERIES[cassandra_version],
-                                                            render.get("cassandra_heap_dump_dir"), old))
         return hand
     # one line for the file: its values are read, the JVM's arguments are what is not shown the same
     hand = without_file_hunks(hand, jvm_args.ENV) + [earlier_env_not_shown(

@@ -6,6 +6,7 @@ __metaclass__ = type
 # template writes already, and the options worth a warning.
 
 import os
+import re
 import sys
 
 import pytest
@@ -15,6 +16,7 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_import imp
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import load_role, render_template
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_check import _compare_files
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_report import cassandra_import_report
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_worth_a_look import findings
 from ansible_collections.community.cassandra.tests.unit.plugins.filter.test_cassandra_jvm_options import STACK_1G
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -41,7 +43,7 @@ def test_options_of_a_file_the_java_does_not_read_are_imported():
     out = cassandra_config_import(heap_in_jvm11_on_java17(), "50x", FACTS, java="17", cmdline=CMDLINE)
     assert out["vars"]["cassandra_jvm11_extra_options"] == ["-Xms24G", "-Xmx24G"]
     assert out["vars"]["cassandra_heap_size"] == "31G"  # the heap the JVM runs with
-    assert out["jvm_notes"] == [] and out["jvm_warnings"] == []
+    assert out["jvm_notes"] == [] and looked(out) == []
     assert "keep_files" not in out
 
 
@@ -79,42 +81,55 @@ def test_without_the_java_every_file_is_imported_as_before():
     assert out["jvm_notes"] == []
 
 
-def test_a_stack_of_1024m_is_imported_with_a_warning():
+def looked(out, java="17"):
+    """What drift's WORTH A LOOK says of the JVM options the import wrote: [(what, why, to do)] (2026-11-30: no
+    longer the import's to say)."""
+    values = dict(out["vars"], cassandra_version="50x", cassandra_java_version=java)
+    return [(f.what, f.why, f.todo) for f in findings({"n1": values}) if f.id == "jvm_options"]
+
+
+def test_a_stack_of_1024m_is_imported_as_it_is():
     files = node_files("50x", cassandra_jvm_extra_options=["-Xss1024M"])
     out = cassandra_config_import(files, "50x", FACTS, java="17")
     assert out["vars"]["cassandra_jvm_extra_options"] == ["-Xss1024M"]  # never fixed silently
-    assert out["jvm_warnings"] == [
-        "-Xss1024M (cassandra_jvm_extra_options, from jvm-server.options, Java 17): " + STACK_1G + ". Fix or remove"
-        " it in cassandra_jvm_extra_options: it is kept as it is until then."]
+    assert looked(out) == [("-Xss1024M (cassandra_jvm_extra_options, Java 17)", [STACK_1G],
+                            ["fix or remove it in cassandra_jvm_extra_options: it is kept as it is until then"])]
 
 
 def test_a_stack_set_twice_is_flagged_with_the_one_the_jvm_takes():
     # (2026-11-02) -Xss1024M in jvm-server.options, -Xss256k in jvm17-server.options: the 256k wins, the 1024M is dead
     files = node_files("50x", cassandra_jvm_extra_options=["-Xss1024M"], cassandra_jvm17_extra_options=["-Xss256k"])
     out = cassandra_config_import(files, "50x", FACTS, java="17")
-    assert out["jvm_warnings"] == [
-        "-Xss1024M (cassandra_jvm_extra_options, from jvm-server.options, Java 17): set again by -Xss256k"
-        " (cassandra_jvm17_extra_options, from jvm17-server.options), which the JVM takes: this one is never used;"
-        " if it ever applied, " + STACK_1G + ". Remove it from cassandra_jvm_extra_options."]
+    assert looked(out) == [("-Xss1024M (cassandra_jvm_extra_options, Java 17)",
+                            ["set again by -Xss256k (cassandra_jvm17_extra_options), which the JVM takes: this one is"
+                             " never used", "if it ever applied, " + STACK_1G],
+                            ["remove it from cassandra_jvm_extra_options, then apply_config"])]
     # a password option set twice: neither value shown
     files = node_files("50x", cassandra_jvm_extra_options=["-Djavax.net.ssl.keyStorePassword=FirstS3cret"],
                        cassandra_jvm17_extra_options=["-Djavax.net.ssl.keyStorePassword=OtherS3cret"])
-    warnings = cassandra_config_import(files, "50x", FACTS, java="17")["jvm_warnings"]
-    assert len(warnings) == 1 and "S3cret" not in warnings[0] and "keyStorePassword=****" in warnings[0]
+    out = cassandra_config_import(files, "50x", FACTS, java="17")
+    # (each password moved to a secret: as Ansible gives it to drift, resolved)
+    def secret(m):
+        return out["vars"][m.group(1)]
+    resolved = dict(out, vars=dict(
+        (k, [re.sub(r"\{\{ (\w+) \}\}", secret, o) for o in v] if k.endswith("_options") else v)
+        for k, v in out["vars"].items()))
+    warnings = looked(resolved)
+    assert len(warnings) == 1 and "S3cret" not in str(warnings) and "keyStorePassword=****" in str(warnings)
     # the same option twice with the same value: nothing to say
     files = node_files("50x", cassandra_jvm_extra_options=["-Xss512k"], cassandra_jvm17_extra_options=["-Xss512k"])
-    assert cassandra_config_import(files, "50x", FACTS, java="17")["jvm_warnings"] == []
+    assert looked(cassandra_config_import(files, "50x", FACTS, java="17")) == []
 
 
-def test_biased_locking_on_java_17_is_a_warning():
+def test_biased_locking_on_java_17_is_imported_as_it_is():
     files = node_files("50x", cassandra_jvm17_extra_options=["-XX:-UseBiasedLocking"])
     out = cassandra_config_import(files, "50x", FACTS, java="17")
     assert out["vars"]["cassandra_jvm17_extra_options"] == ["-XX:-UseBiasedLocking"]
-    assert len(out["jvm_warnings"]) == 1
-    assert out["jvm_warnings"][0].startswith("-XX:-UseBiasedLocking (cassandra_jvm17_extra_options, from"
-                                             " jvm17-server.options, Java 17): biased locking is deprecated")
+    found = looked(out)
+    assert len(found) == 1 and found[0][0] == "-XX:-UseBiasedLocking (cassandra_jvm17_extra_options, Java 17)"
+    assert found[0][1][0].startswith("biased locking is deprecated")
     # Java 11 reads 5.0's stock jvm11 line: nothing to say
-    assert cassandra_config_import(node_files("50x"), "50x", FACTS, java="11")["jvm_warnings"] == []
+    assert looked(cassandra_config_import(node_files("50x"), "50x", FACTS, java="11"), java="11") == []
 
 
 def test_an_option_in_the_place_of_a_gc_line_is_carried():
@@ -206,13 +221,11 @@ def test_a_jvm_option_worth_a_look_is_drifts_not_the_reports():
         entry = import_node({"import_cluster_config": config, "import_cluster_series": "50x",
                              "import_cluster_java": "17"})
         nodes.append(dict(entry, name="node%d" % i, address="10.0.0.%d" % i))
-    assert not [n for n in nodes[0]["notes"] if "WARNING" in n]  # in the TODO only, as the rejected keys
+    assert not [n for n in nodes[0]["notes"] if "WARNING" in n]
     layout = cassandra_inventory_layout(nodes, "c")
     lines = cassandra_import_report(layout, ["c.yml", "."], "report.txt", {}, True, width=400, in_git=False)
-    option = config["jvm_warnings"][0].partition(" (")[0]
-    assert option == "-Xss1024M" and not [line for line in lines if "1 GiB of stack" in line]
+    assert not [line for line in lines if "1 GiB of stack" in line]
     # (2026-11-30) drift's WORTH A LOOK says it, from the inventory the import wrote
-    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_worth_a_look import findings
     found = findings(dict((n["name"], n["vars"]) for n in nodes))
     assert [f.nodes for f in found if f.what.startswith("-Xss1024M")] == [["node1", "node2"]]
 
