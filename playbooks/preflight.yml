@@ -34,9 +34,7 @@
 - name: Cassandra preflight checks
   hosts: >-
     {{ 'localhost:!localhost' if _cassandra_preflight_skip | default(false) | bool
-       else _cassandra_preflight_nodes if _cassandra_preflight_nodes | select('in', _cassandra_preflight_limited) | list
-                                          or not _cassandra_preflight_limited_absent
-       else _cassandra_preflight_limited_absent }}
+       else _cassandra_preflight_absent_only or _cassandra_preflight_nodes }}
   gather_facts: false  # (below, after the run's first line and its phase line)
   become: true
   vars:
@@ -45,6 +43,10 @@
           + (query('ansible.builtin.inventory_hostnames', cassandra_target_nodes)
              if _cassandra_preflight_target | default('') in ['leave', 'reset'] and cassandra_target_nodes | default('') | length > 0
              else []) | select('in', groups[lookup('community.cassandra.cassandra_hosts')]) | list) | unique }}
+    # (none of them in it: the play on those, refused)
+    _cassandra_preflight_absent_only: >-
+      {{ [] if _cassandra_preflight_nodes | select('in', _cassandra_preflight_limited) | list
+         else _cassandra_preflight_limited_absent }}
     _cassandra_preflight_limited: >-
       {{ query('ansible.builtin.inventory_hostnames', ansible_limit) if ansible_limit | default('') else [] }}
     # the hosts --limit names that are marked absent, not targets of the run: left out of it
@@ -79,12 +81,13 @@
         # (hostile B2) a --limit of hosts marked absent only (the play on them): refused there, with the playbook's
         # own refusals
         _cassandra_preflight_limit_refused: >-
-          {{ lookup('community.cassandra.cassandra_hosts') | community.cassandra.cassandra_refused(
-               ['--limit names only hosts marked cassandra_node_state: absent:']
-               + ansible_play_hosts_all | map('regex_replace', '^', '  ') | list
-               + ['a host marked absent is no node of a run',
-                  'WAY OUT  run again with --limit on nodes of the cluster, or without --limit'])
-             if ansible_play_hosts_all | select('in', _cassandra_preflight_nodes) | list | length == 0 else [] }}
+          {{ lookup('community.cassandra.cassandra_hosts') | community.cassandra.cassandra_refused(_said)
+             if _cassandra_preflight_absent_only else [] }}
+        _said:
+          - "--limit names only hosts marked cassandra_node_state: absent:"
+          - "{{ _cassandra_preflight_absent_only | map('regex_replace', '^', '  ') | list }}"
+          - a host marked absent is no node of a run
+          - "WAY OUT  run again with --limit on nodes of the cluster, or without --limit"
 
     # the cluster's nodes read once for the run (query cassandra_nodes reads every node's variables at each call,
     # several calls per node and per task otherwise); the lookup reads them again if the group's hosts change

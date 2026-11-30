@@ -253,8 +253,12 @@
           cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
         _status: "{{ (cassandra_preflight_status | default({})).cluster_status | default({}, true) }}"
         _absent: "{{ query('community.cassandra.cassandra_nodes', state='absent') }}"
+        # (unread: the cluster's hosts --limit leaves out, their ring address not read)
         _ring: >-
-          {%- set nodes, absent, known, unread = [], [], [], [] -%}
+          {{ _ring_read.nodes | community.cassandra.cassandra_apply_config_ring(_ring_read.absent, _ring_read.known,
+               _status, query('community.cassandra.cassandra_nodes') | reject('in', ansible_play_hosts_all) | length) }}
+        _ring_read: >-
+          {%- set nodes, absent, known = [], [], [] -%}
           {%- for h in ansible_play_hosts -%}
           {%-   set p = hostvars[h]._cassandra_preflight | default({}) -%}
           {%-   set _ = nodes.append({'name': h, 'address': p.ring_address | default('')}) -%}
@@ -262,14 +266,13 @@
           {%- for h in query('community.cassandra.cassandra_nodes') + _absent -%}
           {%-   set v = hostvars[h] -%}
           {%-   set p = v._cassandra_preflight | default({}) -%}
-          {%-   if not p and h not in _absent -%}{%- set _ = unread.append(h) -%}{%- endif -%}
           {%-   set addresses = [p.ring_address | default(''), p.address | default(''), v.cassandra_listen_address | default(''),
                                  (v.cassandra_extra_settings | default({})).broadcast_address | default(''),
                                  v.ansible_host | default(''), h] | select | list -%}
           {%-   set _ = known.extend(addresses) -%}
           {%-   if h in _absent -%}{%- set _ = absent.append({'name': h, 'addresses': addresses}) -%}{%- endif -%}
           {%- endfor -%}
-          {{ nodes | community.cassandra.cassandra_apply_config_ring(absent, known, _status, unread | length) }}
+          {{ {'nodes': nodes, 'absent': absent, 'known': known} }}
         # the ring's tokens read and failed (not read, no node running: nothing judged)
         _ring_unread: >-
           {{ cassandra_apply_config_tokens is defined and cassandra_apply_config_tokens is not skipped

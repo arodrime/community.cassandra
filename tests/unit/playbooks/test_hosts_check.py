@@ -192,6 +192,8 @@ def test_every_playbook_on_the_group_checks_it():
         # the nodes' plays take their hosts from the same lookups (or what the run gives)
         for play in plays[1:]:
             hosts = str(play.get("hosts", ""))
+            if "_cassandra_preflight_nodes" in hosts:  # (preflight's: in its play's vars)
+                hosts = str(play["vars"]["_cassandra_preflight_nodes"])
             if hosts and hosts != "localhost" and "import_playbook" not in str(play.keys()):  # (localhost: the controller)
                 # a lookup, cassandra_target_nodes, a group the playbooks make: never a group of a fixed name
                 assert re.search(r"community\.cassandra\.cassandra_(hosts|nodes)|cassandra_target_nodes", hosts) \

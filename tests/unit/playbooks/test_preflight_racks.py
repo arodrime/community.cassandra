@@ -178,6 +178,7 @@ def test_racks_checked_for_the_allocator_only(num_tokens, hint, checked):
 
 def test_reset_node_reads_a_host_marked_absent_too():
     """topology removed it (marked absent): reset_node empties it, its settings read like the others'."""
-    hosts = PLAY["hosts"]
+    assert "_cassandra_preflight_nodes" in PLAY["hosts"]
+    hosts = PLAY["vars"]["_cassandra_preflight_nodes"]
     assert "_cassandra_preflight_target | default('') in ['leave', 'reset']" in hosts
     assert "select('in', groups[lookup('community.cassandra.cassandra_hosts')])" in hosts
