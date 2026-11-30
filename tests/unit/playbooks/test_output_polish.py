@@ -158,11 +158,14 @@ def test_the_import_shows_its_diff_masked():
     assert render(msg, ansible_diff_mode=False, **v) == ["Comparing the inventory with /inv..."]
     shown = render(msg, ansible_diff_mode=True, **v)
     assert shown == ["Comparing the inventory with /inv...",
-                     "--- %s (live)" % main, "+++ (new)", "@@ -1,5 +1,3 @@", " " + head.rstrip("\n"), " jvm:",
+                     "--- %s (now)" % main, "+++ %s (import)" % main, "@@ -1,5 +1,3 @@", " " + head.rstrip("\n"), " jvm:",
                      "-  - -Dcom.example.store.password=****", "-cassandra_axonops_key: ****",
                      "-medusa_api_token: ****", "+  - -Dcom.example.store.password=****",
                      "prod.yml: mode 0664 -> 0644"]
     assert "S3cret" not in str(shown) and "host_vars" not in str(shown)
+    # a value going on past a lone CR (a line for YAML, not for mask): masked too
+    v["import_cluster_existing_text"][main] = head + "jvm:\n  - -Dx.password=a\r    S3cret-Cr\n"
+    assert "S3cret" not in str(render(msg, ansible_diff_mode=True, **v))
 
 
 def test_add_node_cleanup_recap_is_the_cleanup_s():
