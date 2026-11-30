@@ -135,6 +135,17 @@ def test_a_value_of_another_type_is_another_value():
     assert rendered(files, layout["hosts"], "n3")["cassandra_extra_settings"] == other
 
 
+def test_a_value_written_in_its_order_keeps_a_nodes_order():
+    """cassandra_audit_logger_parameters is written in its order (KEEP_ORDER): n3's other order stays its own."""
+    one = {"class_name": "x", "db_password": "P"}
+    other = {"db_password": "P", "class_name": "x"}
+    nodes = [node("n1", cassandra_audit_logger_parameters=one), node("n2", cassandra_audit_logger_parameters=one),
+             node("n3", cassandra_audit_logger_parameters=other)]
+    layout = cassandra_inventory_layout(nodes, "Orders")
+    got = rendered(cassandra_inventory_files(layout), layout["hosts"], "n3")["cassandra_audit_logger_parameters"]
+    assert list(got) == ["db_password", "class_name"]
+
+
 def test_writing_again_gives_the_same_bytes():
     nodes = [node("n1", **SECRETS), node("n2", rack="r2", **SECRETS)]
     first = cassandra_inventory_files(cassandra_inventory_layout(nodes, "Orders"))
