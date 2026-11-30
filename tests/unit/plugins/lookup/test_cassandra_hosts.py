@@ -438,8 +438,7 @@ class _Loader(object):
     ({}, None, False, None),
     ({}, "prod", False, None),  # a playbook's vars (import_playbook ... vars:): the plays' hosts see them
     ({}, "prod", True, "cassandra_hosts is set in the inventory (group_vars or host_vars): prod\n"
-                       "the plays' hosts do not see it\nGive it on the command line: -e cassandra_hosts=prod\n"
-                       "or in front of the command: CASSANDRA_CLUSTER=prod ansible-playbook ..."),
+                       "the plays' hosts do not see it\nGive it on the command line instead: -e cassandra_hosts=prod"),
     ({"cassandra_hosts": ""}, "", False, "Give the cluster's group, -e cassandra_hosts=<group>, or leave -e cassandra_hosts out"),
 ])
 def test_cassandra_hosts_not_from_the_inventory(monkeypatch, extra, given, inventory, refused):

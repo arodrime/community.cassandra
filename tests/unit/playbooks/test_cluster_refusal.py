@@ -82,8 +82,9 @@ def test_typo_in_cassandra_hosts(tmp_path):
         "Name the cluster's group: -e cassandra_hosts=<group>"]
 
 
-def test_unknown_cassandra_cluster(tmp_path):
-    rc, lines = run(tmp_path, "status", CASSANDRA_CLUSTER="ordrs")
+@pytest.mark.parametrize("playbook", ["status", "apply_config"])  # (audit r2 A: apply_config's way out args too)
+def test_unknown_cassandra_cluster(tmp_path, playbook):
+    rc, lines = run(tmp_path, playbook, CASSANDRA_CLUSTER="ordrs")
     assert rc != 0
     assert lines == HEAD + ["REFUSED  CASSANDRA_CLUSTER names no cluster  nothing was changed"] + GAP + [
         "CASSANDRA_CLUSTER=ordrs",

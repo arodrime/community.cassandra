@@ -365,7 +365,7 @@ def _way_out_lines(lines, indent):
 
 def cassandra_stop_block(results, node, failure, operation="", action="", cluster="", check=False, hint="",
                          resume=True, progress_file="", inventory=None, default_inventory=None, hosts="", cwd=None,
-                         batch=False, task="", stderr=""):
+                         batch=False, task="", stderr="", limit="", targets=None):
     """The end of a run that stopped at node: results, the nodes' results (cassandra_op_result, as cassandra_op_recap,
     with stage: how far each node's action went); failure, the failed task's msg: its cause, and its way out from its
     WAY OUT line on when it has one (one of our stops: the block says STOPPED), else FAILED, and the way out is hint
@@ -373,7 +373,8 @@ def cassandra_stop_block(results, node, failure, operation="", action="", cluste
     (inventory, default_inventory, hosts, cwd: see cassandra_command), the progress file's path under it; batch: the
     nodes done at the same time; task, stderr: the failed task's name and stderr, said in a FAILED cause when it is
     Ansible's generic one ("non-zero return code"); a hint stays under the failure's own WAY OUT (add_node has no
-    resume: "run add_node again"). The verdict first, the cause on its own lines under it (Why:), the nodes' table,
+    resume: "run add_node again"); limit, targets ({name: value}, the run's target variables): kept in the
+    resume's command (none given: as before, none). The verdict first, the cause on its own lines under it (Why:), the nodes' table,
     then WAY OUT, its steps numbered when the failure's way out ends "then resume"; 79 columns at most (a command cut
     between its arguments, " \\" at the end of each line but its last).
     -> lines: ["STOPPED  rolling_restart  prod  at node2", "  Why:  node4 (10.0.0.4, r1) is DN, seen from node1 and
@@ -390,8 +391,10 @@ def cassandra_stop_block(results, node, failure, operation="", action="", cluste
         head.append("  " + ("The nodes done at the same time were not finished." if batch else "No node after it was touched."))
     command = ""
     if resume and not hint:  # --check wrote no progress file: the same check again, not a resume
+        given = [out.extra_var(k, v) for k, v in sorted((targets or {}).items()) if str(v)]
         command = cassandra_command(operation, inventory=inventory, hosts=hosts, cwd=cwd, default_inventory=default_inventory,
-                                    extra=["--check"] if check else ["-e cassandra_rolling_resume=true"])
+                                    limit=limit or None,
+                                    extra=given + (["--check"] if check else ["-e cassandra_rolling_resume=true"]))
     way_out = _stop_way_out(way_out, hint, command, check)
     # the nodes a resume does again (not in the progress file: node_operation.yml adds a node once the cluster
     # check after its action passed, restart_batch.yml a rack once back NORMAL): said when that is a restart

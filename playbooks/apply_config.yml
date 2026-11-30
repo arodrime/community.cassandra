@@ -34,9 +34,7 @@
       extra: "{{ ['-e cassandra_rolling_resume=true'] if cassandra_rolling_resume | default(false) | bool else [] }}"
       inventory: "{{ ansible_inventory_sources | default([]) }}"
       default_inventory: "{{ lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') }}"
-      hosts: >-
-        {{ cassandra_hosts | default('') or (lookup('community.cassandra.cassandra_hosts')
-                                             if lookup('ansible.builtin.env', 'CASSANDRA_CLUSTER') else '') }}
+      hosts: "{{ cassandra_hosts | default('') }}"
       limit: "{{ ansible_limit | default('') }}"
       cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
 
@@ -105,9 +103,7 @@
         _args:
           inventory: "{{ ansible_inventory_sources | default([]) }}"
           default_inventory: "{{ lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') }}"
-          hosts: >-
-            {{ cassandra_hosts | default('') or (lookup('community.cassandra.cassandra_hosts')
-                                                 if lookup('ansible.builtin.env', 'CASSANDRA_CLUSTER') else '') }}
+          hosts: "{{ cassandra_hosts | default('') }}"
           limit: "{{ ansible_limit | default('') }}"
           cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
       run_once: true

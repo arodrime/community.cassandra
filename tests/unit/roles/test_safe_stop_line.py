@@ -63,3 +63,17 @@ def test_the_stop_is_ours_with_the_resume():
                                  progress_file="/p.done")
     assert lines[0] == "STOPPED  rolling_restart  c1  at n1", lines
     assert "-e cassandra_rolling_resume=true" in "\n".join(lines), lines
+
+
+def test_the_resume_keeps_the_limit_and_the_run_targets():
+    # (audit r2 A: decommission_node's targets, upgrade's phase, --limit: kept, the resume not refused)
+    rescue = STOP["rescue"][0]
+    assert "'limit': ansible_limit | default('')" in rescue["vars"]["_stop"]
+    values = render(rescue["vars"]["_values"], **dict(rescue["vars"], cassandra_target_nodes="n4"))
+    assert values == ["", "", "n4", ""], values
+    asked = "stopped as asked, n2 not touched\nWAY OUT  resume"
+    lines = cassandra_stop_block([{"node": "n1", "result": "decommission done in 40s", "stage": "after"}], "n1", asked,
+                                 operation="decommission_node", action="decommission", limit="n1,n4",
+                                 targets=dict(zip(rescue["vars"]["_names"], values)))
+    command = " ".join(line.strip().rstrip("\\") for line in lines)
+    assert "--limit n1,n4 -e cassandra_target_nodes=n4 -e cassandra_rolling_resume=true" in " ".join(command.split()), lines

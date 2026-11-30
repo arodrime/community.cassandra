@@ -303,8 +303,7 @@ def not_given(given, loader, inventory=False):
     if inventory and "cassandra_hosts" not in extra:
         return ("cassandra_hosts is set in the inventory (group_vars or host_vars): %s\n"
                 "the plays' hosts do not see it\n"
-                "Give it on the command line: -e cassandra_hosts=%s\n"
-                "or in front of the command: %s=%s ansible-playbook ..." % (given, given, ENV, given))
+                "Give it on the command line instead: -e cassandra_hosts=%s" % (given, given))
     if not given and "cassandra_hosts" in extra:
         return EMPTY
     return None

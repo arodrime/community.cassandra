@@ -28,12 +28,11 @@ _cassandra_op_limited: >-
   {{ query('ansible.builtin.inventory_hostnames', _cassandra_op_limit) if _cassandra_op_limit else [] }}
 _cassandra_op_limit: "{{ ansible_limit | default('') | community.cassandra.cassandra_limit_patterns }}"
 
-# the command of the run, for the way out of a stop (resume) and the TODO lines; a cluster CASSANDRA_CLUSTER named
-# (no -e cassandra_hosts) said as -e cassandra_hosts=<its group>: the command works in any shell
+# the command of the run, for the way out of a stop (resume) and the TODO lines
 _cassandra_run_command_args:
   inventory: "{{ ansible_inventory_sources }}"
   default_inventory: "{{ lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') }}"
-  hosts: "{{ _cassandra_run_hosts }}"
+  hosts: "{{ cassandra_hosts | default('') }}"
   cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
 
 # The screens of long operations (screen.yml: session=) warn when the
@@ -111,6 +110,3 @@ _cassandra_storage_mode_cql_host: >-
 _cassandra_storage_mode_cql_ssl: >-
   {{ cassandra_client_encryption_enabled | default(false) | bool
      and not cassandra_client_encryption_optional | default('') | string | lower == 'true' }}
-_cassandra_run_hosts: >-
-  {{ cassandra_hosts | default('') or (lookup('community.cassandra.cassandra_hosts')
-                                       if lookup('ansible.builtin.env', 'CASSANDRA_CLUSTER') else '') }}
