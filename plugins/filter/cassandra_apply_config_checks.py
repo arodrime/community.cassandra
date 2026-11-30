@@ -182,15 +182,19 @@ def cassandra_described_versions(text):
     return out
 
 
-def cassandra_apply_config_ring(nodes, absent, known, ring, unread=0):
+# an address (IPv4, IPv6), not a name
+_ADDRESS = re.compile(r"^(\d{1,3}(\.\d{1,3}){3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)$")
+
+
+def cassandra_apply_config_ring(nodes, absent, known, ring):
     """nodes: the nodes of the run [{name, address}] (address: the one the ring shows); absent: the hosts marked
-    cassandra_node_state: absent [{name, addresses}] (any address it may have); known: every address of the
-    inventory's hosts; ring: cassandra_status' cluster_status (none: no node running, nothing judged); unread: how
-    many of the cluster's hosts this run did not read (left out by --limit: their ring address not known) ->
-    {add: the nodes not in the ring, remove: the hosts marked absent still in it, unknown: the ring's addresses no
-    host has, none when there are no more than unread (they may be those hosts')}. Adding or removing a node is
-    topology's (a procedure of its own); a ring node the inventory lacks is said, as topology says it (it refuses
-    only when it has steps to do)."""
+    cassandra_node_state: absent [{name, addresses}] (any address it may have); known: each host of the
+    inventory's cluster, its addresses and names ([[...]]); ring: cassandra_status' cluster_status (none: no node
+    running, nothing judged) -> {add: the nodes not in the ring, remove: the hosts marked absent still in it,
+    unknown: the ring's addresses no host has, none when there are no more than the hosts with no address (left
+    out by --limit, reached by name: they may be theirs)}. Adding or removing a node is topology's (a procedure of
+    its own); a ring node the inventory lacks is said, as topology says it (it refuses only when it has steps to
+    do)."""
     if not ring:
         return {"add": [], "remove": [], "unknown": []}
     addresses = set()
@@ -198,9 +202,11 @@ def cassandra_apply_config_ring(nodes, absent, known, ring, unread=0):
         addresses.update(str(n.get("address")) for n in (info or {}).get("nodes") or [])
     add = [str(n["name"]) for n in nodes or [] if str(n.get("address") or "") not in addresses]
     remove = [str(h["name"]) for h in absent or [] if set(str(a) for a in h.get("addresses") or []) & addresses]
-    known = set(str(a) for a in known or [])
+    gone = [list(h.get("addresses") or []) for h in absent or []]
+    unread = sum(1 for host in known or [] if host not in gone and not any(_ADDRESS.match(str(a)) for a in host))
+    known = set(str(a) for host in known or [] for a in host)
     unknown = sorted(a for a in addresses if a not in known)
-    return {"add": add, "remove": remove, "unknown": unknown if len(unknown) > int(unread or 0) else []}
+    return {"add": add, "remove": remove, "unknown": unknown if len(unknown) > unread else []}
 
 
 def _tokens(value):

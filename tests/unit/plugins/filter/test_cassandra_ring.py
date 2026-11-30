@@ -379,10 +379,19 @@ def test_limited_out_hosts_with_no_address_are_no_difference():
     # no host has may be theirs: not in this run, no WARNING; one more than such hosts: a difference
     nodes = ring(node("10.0.0.1"), node("10.0.0.2"), node("10.0.0.3"))
     outside = {"n2": ["n2", ""], "n3": ["n3", ""]}
+    members = ["n1", "n2", "n3"]
     lines = cassandra_ring_report(nodes, {"n1": ["10.0.0.1"]}, limited=True, outside=outside, cluster="c1",
-                                  seen_from="n1")
+                                  seen_from="n1", members=members)
     assert "WARNING  ring and inventory differ" not in lines, lines
+    # (audit r1 A: never "the same 3 nodes" then)
+    assert lines[2] == "  ring and this run (--limit): 3 nodes in the ring, 1 of them in this run", lines
     assert lines[-1] == "In the ring, not in this run (--limit): 10.0.0.2 (dc1, UN), 10.0.0.3 (dc1, UN)", lines
     lines = cassandra_ring_report(nodes, {"n1": ["10.0.0.1"]}, limited=True, outside={"n2": ["n2", ""]},
-                                  cluster="c1", seen_from="n1")
+                                  cluster="c1", seen_from="n1", members=members)
     assert "WARNING  ring and inventory differ" in lines, lines
+    # (audit r1 A: hosts of another group, or marked absent, with no address: no excuse for a ring node)
+    lines = cassandra_ring_report(nodes, {"n1": ["10.0.0.1"]}, limited=True, outside=dict(outside, m1=["m1", ""]),
+                                  cluster="c1", seen_from="n1", members=["n1", "n2"], absent=["n2"])
+    assert "WARNING  ring and inventory differ" in lines, lines
+    lines = cassandra_ring_report(nodes, {"n1": ["10.0.0.1"]}, limited=True, outside=outside)  # (no header)
+    assert not [line for line in lines if "match" in line], lines

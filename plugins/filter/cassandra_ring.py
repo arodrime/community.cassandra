@@ -269,7 +269,7 @@ def _dc_tables(cluster_status, owner, guessed, names, width):
 
 def cassandra_ring_report(cluster_status, inventory, unreachable=None, limited=False, group="the inventory",
                           outside=None, absent=None, cluster="", seen_from="", places=None, names=None, seen_at=None,
-                          width=None):
+                          width=None, members=None):
     """cluster_status: the cassandra_status module's. inventory: {host:
     [addresses and names it is known by]} of the hosts of the run. unreachable:
     the hosts Ansible could not reach. limited: the play runs on part of the
@@ -305,16 +305,19 @@ def cassandra_ring_report(cluster_status, inventory, unreachable=None, limited=F
     lines = _dc_tables(cluster_status, owner, guessed, names, width)
     missing = [h for h in inventory if h not in in_ring]
     run = "this run (--limit)" if limited else group
-    # (hostile B3) the hosts --limit leaves out, with no address in the inventory (no ansible_host IP): as many ring
-    # nodes no host has may be theirs, said as not in this run, no difference
-    unaddressed = [h for h, addresses in (outside or {}).items() if not any(_IP.search(str(a or "")) for a in addresses)]
+    # (hostile B3) the cluster's hosts --limit leaves out (members: the cluster's group), not marked absent, with no
+    # address in the inventory (no ansible_host IP): as many ring nodes no host has may be theirs, said as not in
+    # this run, no difference; never said to match either
+    unaddressed = [h for h, addresses in (outside or {}).items()
+                   if h in (members or []) and h not in (absent or []) and not any(_IP.search(str(a or "")) for a in addresses)]
     left_out = stray if limited and len(stray) <= len(unaddressed) else []
     stray = [n for n in stray if n not in left_out]
     notes = _differences(missing, known, leaving, stray, guessed, unreachable, run, outside, left_out)
     differ = bool(missing or known or leaving or stray)
-    matches = not differ and not guessed  # a guess is no match
-    members = "inventory" if run == group else run
-    head = _head(cluster, seen_from, differ, guessed, members, len(named), seen_at) if cluster or seen_from else []
+    matches = not differ and not guessed and not left_out  # a guess is no match
+    said = "inventory" if run == group else run
+    head = _head(cluster, seen_from, differ, guessed, said, len(named), seen_at, len(inventory) if left_out else None) \
+        if cluster or seen_from else []
     if not head and matches:
         notes.append("The ring and %s match (%s)" % (run, out.plural(len(inventory), "node")))
     # a ring node that is another host of the inventory: expected under --limit or a sub-group, not a problem
@@ -322,10 +325,14 @@ def cassandra_ring_report(cluster_status, inventory, unreachable=None, limited=F
     return _laid_out(verdict, head, lines, notes)
 
 
-def _head(cluster, seen_from, differ, guessed, members, count, seen_at):
+def _head(cluster, seen_from, differ, guessed, members, count, seen_at, run=None):
     """The header lines (_header): the ring and the inventory match when they do not differ and no host was taken
-    for a ring node; the only gap such a host (not reached): unchecked, not seen to differ."""
+    for a ring node; the only gap such a host (not reached): unchecked, not seen to differ; run: the hosts of the
+    run when ring nodes may be the ones --limit leaves out (counted, no match said)."""
     unchecked = sorted(guessed.values()) if guessed and not differ else None
+    if run is not None and not differ and not guessed:
+        return _header(cluster, seen_from, True, members, count, seen_at)[:-1] + [
+            "  ring and %s: %s in the ring, %d of them in this run" % (members, out.plural(count, "node"), run)]
     return _header(cluster, seen_from, not differ and not guessed, members, count, seen_at, unchecked)
 
 

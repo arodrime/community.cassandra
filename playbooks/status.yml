@@ -247,12 +247,13 @@
         msg: >-
           {{ _view.result.cluster_status | community.cassandra.cassandra_ring_report(_addresses,
                ansible_play_hosts_all | reject('in', _reached) | list, ansible_limit is defined,
-               group='group ' ~ lookup('community.cassandra.cassandra_hosts'), outside=_outside,
+               group='group ' ~ _group, outside=_outside,
                absent=query('community.cassandra.cassandra_nodes', state='absent'),
-               cluster=lookup('community.cassandra.cassandra_hosts'), seen_from=_view.from, places=_places,
-               names=_names, seen_at=_view.at | default(''), width='terminal') }}
+               cluster=_group, seen_from=_view.from, places=_places,
+               names=_names, seen_at=_view.at | default(''), width='terminal', members=groups[_group]) }}
       vars:
         cassandra_output: true
+        _group: "{{ lookup('community.cassandra.cassandra_hosts') }}"
         # {address: its name}: getent's lines (the address, its name, its aliases); none with -e status_resolve_ip=false
         _names: >-
           {%- set out = {} -%}

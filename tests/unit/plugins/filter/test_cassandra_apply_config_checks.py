@@ -198,7 +198,7 @@ def test_the_ring_against_the_inventory():
     found = cassandra_apply_config_ring([{"name": "n1", "address": "10.0.0.1"}, {"name": "n4", "address": "10.0.0.4"}],
                                         [{"name": "n2", "addresses": ["10.0.0.2", "n2"]},
                                          {"name": "n5", "addresses": ["10.0.0.5"]}],
-                                        ["10.0.0.1", "10.0.0.4", "10.0.0.2", "10.0.0.5"], RING)
+                                        [["10.0.0.1"], ["10.0.0.4"], ["10.0.0.2", "n2"], ["10.0.0.5"]], RING)
     assert found == {"add": ["n4"], "remove": ["n2"], "unknown": ["10.0.0.9"]}
     lines = cassandra_apply_config_stops([], found, COMMANDS)
     assert lines[0] == "n4: in the inventory, not in the ring: adding a node is topology's (it bootstraps it)."
@@ -210,11 +210,16 @@ def test_the_ring_against_the_inventory():
     # no node running: nothing judged
     assert cassandra_apply_config_ring([{"name": "n4", "address": "10.0.0.4"}], [], [], {}) == \
         {"add": [], "remove": [], "unknown": []}
-    # (hostile B3) --limit left out a host whose ring address the run did not read: the one ring address no host
-    # has may be its own, not said; two such addresses for one host left out: said
-    args = ([{"name": "n1", "address": "10.0.0.1"}], [], ["10.0.0.1", "10.0.0.2", "10.0.0.4", "10.0.0.5"], RING)
-    assert cassandra_apply_config_ring(*args, unread=1)["unknown"] == []
-    assert cassandra_apply_config_ring(*args[:2], ["10.0.0.1"], RING, unread=1)["unknown"] == ["10.0.0.2", "10.0.0.9"]
+    # (hostile B3) --limit left out a host with no address (reached by name): the one ring address no host has may
+    # be its own, not said; two such addresses for one such host: said; (audit r1 B) a host left out whose address
+    # is known, or one marked absent, is no excuse
+    run = [{"name": "n1", "address": "10.0.0.1"}]
+    assert cassandra_apply_config_ring(run, [], [["10.0.0.1", "n1"], ["10.0.0.2"], ["n3"]], RING)["unknown"] == []
+    assert cassandra_apply_config_ring(run, [], [["10.0.0.1"], ["n3"]], RING)["unknown"] == ["10.0.0.2", "10.0.0.9"]
+    assert cassandra_apply_config_ring(run, [], [["10.0.0.1"], ["10.0.0.2"], ["10.0.0.3"]], RING)["unknown"] == \
+        ["10.0.0.9"]
+    gone = [{"name": "n3", "addresses": ["n3"]}]
+    assert cassandra_apply_config_ring(run, gone, [["10.0.0.1"], ["10.0.0.2"], ["n3"]], RING)["unknown"] == ["10.0.0.9"]
 
 
 @pytest.mark.parametrize("inventory, live, owned, refused", [
