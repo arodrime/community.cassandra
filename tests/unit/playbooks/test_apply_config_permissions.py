@@ -507,7 +507,7 @@ def test_a_batch_node_stopped_by_another_says_so():
     base = {"cassandra_service_node_action": "apply_config", "cassandra_service_node_batch": True, "inventory_hostname": "n4",
             "_cassandra_op_results": [{"node": "n4", "result": "apply_config FAILED after 3s: check gossip on this node"},
                                       {"node": "n5", "result": "apply_config not finished: the run stopped at another node"}],
-            "_cassandra_run_command_args": {"inventory": [], "default_inventory": [], "hosts": "", "cwd": "/x"},
+            "_cassandra_run_stop_args": {"inventory": [], "default_inventory": [], "hosts": "", "cwd": "/x"},
             "ansible_failed_result": {"msg": "gossip is not running"}, "ansible_check_mode": False}
     assert render("{{ %s }}" % note["when"], base) is True
     assert render(note["ansible.builtin.set_fact"]["cassandra_op_result"], base) == (

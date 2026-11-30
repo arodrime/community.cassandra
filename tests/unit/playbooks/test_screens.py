@@ -523,6 +523,7 @@ def test_apply_config_recap():
         "  at once: node1, node4",
         "  one node at a time, the cluster checked before and after each: node2",
         "  Cassandra restart: node2",
+        " ",
         "  node2  would apply, then restart",
         # (79 columns at most, as WILL CHANGE: audit round 8)
         "    restart pending (jvm11-server.options changed since the running Cassandra",
