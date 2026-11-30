@@ -340,7 +340,9 @@ def test_apply_config_and_update_java_screens(monkeypatch):
     text = screen(dict(cluster, ansible_play_hosts=["node1", "node2"], hostvars=APPLY_HOSTVARS, _cassandra_apply_config_view=APPLY_VIEW, groups=APPLY_GROUPS,
                        cassandra_apply_config_diff=APPLY_DIFF), t["vars"], play["vars"])
     assert text == ("APPLY CONFIG  Orders  Cassandra restarts on 1 node, 1 up to date\n"
-                    "  made by:  community.cassandra 3.0.0-rc1, commit 1a2b3c4d5e6f\n\n"  # (the version and commit)
+                    "  made by:  community.cassandra 3.0.0-rc1, commit 1a2b3c4d5e6f\n"  # (the version and commit)
+                    "  Interrupted outside the pause (Ctrl+C, lost connection):\n"
+                    "    same command + -e cassandra_rolling_resume=true\n\n"
                     "WILL CHANGE\n  on node1\n    cassandra.yaml  rewritten\n      concurrent_reads  48 -> 32\n\n"
                     "WHAT HAPPENS\n  one node at a time, the cluster checked before and after each: node1\n"
                     "  Cassandra restart: node1\n \n  node1  write + restart\n  node2  up to date")
@@ -373,7 +375,9 @@ def test_apply_config_and_update_java_screens(monkeypatch):
                        hostvars={"node2": {"cassandra_java_plan_running": "Java 11"}}), t["vars"], play.get("vars"))
     assert text == ("UPDATE JAVA  node2 of Orders to Java 17\n"
                     "  Moves these nodes to the new Java, one at a time (install, config, drain,\n"
-                    "    restart).\n\n"
+                    "    restart).\n"
+                    "  Interrupted outside the pause (Ctrl+C, lost connection):\n"
+                    "    same command + -e cassandra_rolling_resume=true\n\n"
                     "  node2\n    runs Java 11")
 
 

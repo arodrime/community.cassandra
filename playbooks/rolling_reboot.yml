@@ -64,6 +64,7 @@
         _no_return: "{{ ansible_play_hosts | community.cassandra.cassandra_storage_mode_restarts_into_none(hostvars | default({})) }}"
         cassandra_screen:
           operation: rolling_reboot
+          resume: true  # (its progress file: the way out of an interrupted run)
           summary: "{{ _nodes }} of {{ _cluster }}, one host at a time"
           intro:
             - >-

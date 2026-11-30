@@ -13,6 +13,8 @@ cassandra_screen: spec -> the text, the same layout for every operation (the
     cluster and its version are the banner's, not said again.
     spec: {operation, summary: str, build: bool (a "made by:" line under the
            title: the collection's version and commit), intro: [item],
+           resume: true (a rolling run: how to resume one interrupted
+           outside its pause, under the intro; not under --check),
            blocks: [{title, row: str, lines: [item]}] (a block with a row is
            a row of the table: its title's fields then the row; without one,
            its title then its lines indented under it),
@@ -145,6 +147,11 @@ def _warnings(spec, session, notes, check):
     return lines
 
 
+# resume: true (a rolling run, its progress file): the way out of a stop the pause after each node did not see
+RESUME = ("Interrupted outside the pause (Ctrl+C, lost connection):",
+          "  same command + -e cassandra_rolling_resume=true")
+
+
 def cassandra_screen(spec, check=False, asks=True, session="", asked_by="", notes=None):
     """check: --check; asks: false when a question would be asked but
     cassandra_operation_confirm is false (said at the end); session: the
@@ -160,8 +167,9 @@ def cassandra_screen(spec, check=False, asks=True, session="", asked_by="", note
     spec = spec or {}
     plain = [line for n in notes or [] if str(n).strip() and not out.is_warning(n) for line in out.warning_text(n).split("\n")]
     made_by = ["  made by:  %s" % cassandra_build.label()] if spec.get("build") else []
+    resume = ["  " + line for line in RESUME] if boolean(spec.get("resume", False), strict=False) and not check else []
     sections = [[out.title(spec.get("operation") or "", spec.get("summary") or "")] + made_by
-                + _items(spec.get("intro"), "  ")]
+                + _items(spec.get("intro"), "  ") + resume]
     sections.append(_table_block(spec.get("blocks") or [], list(spec.get("after") or []) + plain))
     for section in spec.get("sections") or []:
         sections.append(_items(section, "  "))

@@ -74,6 +74,8 @@
         _no_return: "{{ ansible_play_hosts | community.cassandra.cassandra_storage_mode_restarts_into_none(hostvars | default({})) }}"
         cassandra_screen:
           operation: rolling_restart
+          # (its progress file: the way out of an interrupted run; rack mode: a drained rack stops the resume)
+          resume: "{{ not _rack | bool }}"
           summary: "{{ _nodes }} of {{ _cluster }}, {{ 'rack by rack' if _rack | bool else 'one node at a time' }}"
           intro:
             - >-

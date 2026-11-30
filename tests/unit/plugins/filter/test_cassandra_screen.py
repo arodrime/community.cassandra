@@ -1,6 +1,11 @@
 from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
+import os
+
+import pytest
+import yaml
+
 from ansible_collections.community.cassandra.plugins.filter.cassandra_screen import (
     cassandra_decommission_screen, cassandra_reset_warnings, cassandra_screen)
 
@@ -291,3 +296,32 @@ def test_a_note_of_several_lines_is_a_block_of_its_own():
     assert lines == ["WARNING  n1: first", "", "WARNING  probably a typo in a variable name, not known to this collection:",
                      "         cassandra_log_consol", "         set for: all 3 nodes",
                      "         no role or playbook reads it", "", "WARNING  n2: second", "WARNING  n3: third"]
+
+
+@pytest.mark.parametrize("playbook", ["rolling_restart", "rolling_reboot", "update_java", "apply_config"])
+def test_a_rolling_run_s_header_says_how_to_resume(playbook):
+    """A Ctrl+C or a lost connection outside the pause after each node (a node left drained) gets no way out of
+    its own: the header of every rolling run says it, under its intro, 79 columns at most."""
+    top = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..")
+    with open(os.path.join(top, "playbooks", playbook + ".yml"), encoding="utf-8") as f:
+        text = f.read()
+    specs = [t["vars"]["cassandra_screen"] for p in yaml.safe_load(text) for t in _all_tasks(p.get("tasks"))
+             if "cassandra_screen" in (t.get("vars") or {})]
+    # (rolling_restart's rack mode: a drained rack stops a resume at its health check, no such line)
+    assert [spec.get("resume") for spec in specs] == [
+        "{{ not _rack | bool }}" if playbook == "rolling_restart" else True], playbook
+    lines = cassandra_screen({"operation": playbook, "summary": "n1..n3 of c", "intro": ["Drains each node."],
+                              "resume": True}).split("\n")
+    at = lines.index("  Drains each node.") + 1
+    assert lines[at:at + 2] == ["  Interrupted outside the pause (Ctrl+C, lost connection):",
+                                "    same command + -e cassandra_rolling_resume=true"]
+    assert max(len(line) for line in lines) <= 79
+    for spec, check in ((dict(SPEC), False), (dict(SPEC, resume="False"), False), (dict(SPEC, resume=True), True)):
+        assert "cassandra_rolling_resume" not in cassandra_screen(spec, check=check)  # (--check: nothing drained)
+
+
+def _all_tasks(tree):
+    for t in tree or []:
+        yield t
+        for key in ("block", "rescue", "always"):
+            yield from _all_tasks(t.get(key))
