@@ -37,6 +37,7 @@ SITES = [
     ("cleanup_batch.yml", "_cluster"), ("clocks_check.yml", "_cluster"),
     ("decommission_node.yml", "_cluster_name"), ("decommission_node.yml", "_cluster_name"),
     ("node_operation.yml", "_cluster"), ("node_operation.yml", "_cluster"),  # (the stop, its report)
+    ("node_operation.yml", "_cluster"),  # (the stop at the pause between nodes)
     ("reset_node.yml", "_cluster"), ("run_report.yml", "_cluster"), ("restart_batch.yml", "_cluster"),
     ("rolling_reboot.yml", "_cluster"), ("rolling_restart.yml", "_cluster"),
     ("stop_rack.yml", "_cluster"),  # (the refusal of a rack holding several replicas)
