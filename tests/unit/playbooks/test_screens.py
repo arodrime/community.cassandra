@@ -343,7 +343,7 @@ def test_apply_config_and_update_java_screens(monkeypatch):
                     "  made by:  community.cassandra 3.0.0-rc1, commit 1a2b3c4d5e6f\n\n"  # (the version and commit)
                     "WILL CHANGE\n  on node1\n    cassandra.yaml  rewritten\n      concurrent_reads  48 -> 32\n\n"
                     "WHAT HAPPENS\n  one node at a time, the cluster checked before and after each: node1\n"
-                    "  Cassandra restart: node1\n  node1  write + restart\n  node2  up to date")
+                    "  Cassandra restart: node1\n \n  node1  write + restart\n  node2  up to date")
     question = templar_for(dict(trusted(t["vars"]), **trusted(play["vars"]), ansible_play_hosts=hosts,
                                 hostvars=APPLY_HOSTVARS, _cassandra_apply_config_view=APPLY_VIEW, groups=APPLY_GROUPS, **cluster))
     # the question names the most disruptive effect, on which nodes: a Cassandra restart, a start

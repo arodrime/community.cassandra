@@ -698,13 +698,13 @@ def _happens_facts(nodes):
 
 
 def cassandra_apply_config_happens(nodes, check=False, width=None, margin=0):
-    """WHAT HAPPENS: how the run goes (_happens_facts), then what each node gets (cassandra_apply_config_outcomes)
-    -> [line]; [] when nothing is to do."""
+    """WHAT HAPPENS: how the run goes (_happens_facts), a blank line, then what each node gets
+    (cassandra_apply_config_outcomes) -> [line]; [] when nothing is to do."""
     facts = _happens_facts(nodes)
     if not facts:
         return []
     width = _view_width(width, margin)
-    return out.fit(facts, width) + _grouped(nodes, check, plan=not check, width=width)[0]
+    return out.fit(facts, width) + [" "] + _grouped(nodes, check, plan=not check, width=width)[0]
 
 
 # the width of the plan's views (WILL CHANGE, WHAT HAPPENS): the terminal's, VIEW_WIDTH at most
