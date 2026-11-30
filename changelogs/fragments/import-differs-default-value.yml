@@ -1,0 +1,5 @@
+bugfixes:
+  - >-
+    ``import_cluster`` - DIFFERENT ON SOME NODES shows the value of the nodes that leave a setting to the
+    collection's default (``BinAuditLogger``), ``default`` in its where column; it showed
+    "(collection's default)" instead, by a name such as ``class_name_1``.

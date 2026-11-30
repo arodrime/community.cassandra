@@ -19,13 +19,18 @@ cassandra_import_self_check_advice: the end of the run on a failed self-check: w
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
+import ast
+import functools
 import json
 import os
 import re
 import textwrap
 from collections import namedtuple
 
+import jinja2
+import jinja2.sandbox
 from ansible.module_utils.parsing.convert_bool import boolean
+from ansible.plugins.filter import core as ansible_filters
 from ansible.plugins.filter.core import to_bool
 
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import IDENTITY
@@ -34,7 +39,8 @@ from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_impo
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import (
     KEPT_PART_WORDS, KEPT_PARTS, KEPT_PARTS_VAR, keep_parts_option)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_layout import (
-    group_chains, hand_edits_kept, NODE_LEVEL, NOT_READ, PER_NODE, roles_defaults, templated, vars_sort_key)
+    MISSING, group_chains, hand_edits_kept, NODE_LEVEL, NOT_READ, PER_NODE, resolved, roles_defaults, roles_vars, templated,
+    vars_sort_key)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_nodes import CONFIG_FILE, RESTART_DOES
 from ansible_collections.community.cassandra.plugins.filter.cassandra_os import NO_EFFECT_NOTE
 from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious import (
@@ -1667,7 +1673,7 @@ def _os_findings(report):
 def _yours_rows(report):
     """The values of yours a node does not have -> [((key, "value (file)"), [(the node's value, [nodes])])]."""
     def yours_text(y):
-        return "%s (%s)" % ("(a secret)" if hidden(y["key"], y["yours"]) else _short(_plain(y["yours"])),
+        return "%s (%s)" % (SECRET if hidden(y["key"], y["yours"]) else _short(_plain(y["yours"])),
                             y["path"])
     return _by_value([(y["node"], (y["key"], yours_text(y)), "(in secrets.yml)" if hidden(y["key"], y["value"])
                        else _short(_plain(y["value"]))) for y in report.yours])
@@ -1699,13 +1705,18 @@ def _where_word(place):
 
 def _differs_table(report, differs):
     """The settings that differ in the change format (plugin_utils/cassandra_changes.py): value (the nodes' one, the
-    import writes it as it is) | where (host_vars, a group, a file of yours) | nodes, then the groups of nodes; on
-    the screen, a value per node (more than 5 nodes with one of their own) one row."""
+    import writes it as it is; the collection's default's on the nodes that leave it to it) | where (host_vars, a
+    group, a file of yours, default) | nodes, then the groups of nodes; on the screen, a value per node (more than 5
+    nodes with one of their own) one row."""
     groups, rows = changes.Groups(report.everyone, _places(report)), []
     for path, values in differs:
         own = [(v, m) for v, m in values if len(m) == 1 and v not in (COLLECTION_DEFAULT, "(not set)")]
         own = own if report.screen and len(own) > 5 else []
-        shown = [(_shown_value(v, path), m) for v, m in values if (v, m) not in own]
+        shown = []
+        for value, members in values:
+            if (value, members) not in own:  # (the nodes on the collection's default: its value)
+                found = _defaults_of(report, path, members) if value == COLLECTION_DEFAULT else [(value, members)]
+                shown += [(_shown_value(v, path), m) for v, m in found]
         if own:
             shown.append(("%d values, one per node (each in the report)" % len(own), [n for dummy, m in own for n in m]))
         for i, (value, members) in enumerate(shown):
@@ -1716,6 +1727,86 @@ def _differs_table(report, differs):
         rows[-1].lines = [("", line)] if line else []
     return changes.screen(("value", "where", "nodes"), rows, groups, min(report.width, changes.WIDTH), "    ",
                           plain=(1,))
+
+
+NOT_KNOWN = "(no default)"  # a variable the collection gives no default
+NODE_FACTS = "(from node facts)"  # a default made of the node's facts: worked out on the node
+RUN_VARS = "(set during run)"  # a default made of what a run works out (a Java tarball's entry)
+WHY_NOT_KNOWN = (NOT_KNOWN, NODE_FACTS, RUN_VARS)
+SECRET = "(a secret)"  # a secret's default, never shown
+
+
+@functools.lru_cache(maxsize=None)
+def _display_env():
+    """A sandbox with Ansible's core filters (| bool...), for the screen's defaults only."""
+    env = jinja2.sandbox.SandboxedEnvironment(undefined=jinja2.StrictUndefined)
+    env.filters.update(ansible_filters.FilterModule().filters())
+    return env
+
+
+def _shown_default(key, values):
+    """key's collection default on a node with values, as the screen says it: the import's (resolved), else its
+    templates rendered with Ansible's core filters (| bool), for the screen only (where the import writes a value is
+    resolved's, left as it is) -> the value, or why it is not known here (NOT_KNOWN, NODE_FACTS, RUN_VARS)."""
+    value = resolved(key, values, roles_defaults())
+    if value is not MISSING:
+        return value
+    if key not in roles_defaults():
+        return NOT_KNOWN
+    value, known = roles_defaults()[key], dict(roles_vars(), **dict(roles_defaults(), **values))
+    for dummy in range(5):  # (a default made of other ones)
+        if not templated(value):
+            return value
+        try:
+            value = _display_env().from_string(value).render(**known)
+        except jinja2.UndefinedError as e:
+            return NODE_FACTS if "ansible_facts" in str(e) else RUN_VARS
+        except Exception:  # pylint: disable=broad-except
+            return RUN_VARS
+        try:
+            value = ast.literal_eval(value)  # ("True" -> True, as Ansible's templating)
+        except (ValueError, SyntaxError):
+            pass
+    return RUN_VARS
+
+
+def _made_of(key):
+    """The names key's collection default is made of, through the defaults and roles' vars it is made of (every word
+    of their templates: a few too many never hurt)."""
+    known, names, todo = dict(roles_vars(), **roles_defaults()), set(), [key]
+    while todo:
+        for name in set(re.findall(r"[A-Za-z_]\w*", json.dumps(known.get(todo.pop()), default=str))) - names:
+            names.add(name)
+            if name in known:
+                todo.append(name)
+    return sorted(names)
+
+
+def _defaults_of(report, path, members):
+    """The collection's default of a setting on members, nodes that leave it to the collection, as the report shows
+    a value -> [(text, [nodes])]: a dict's sub-key the default dict's, a default made of other variables worked out
+    with each node's (_shown_default: why, when it cannot be worked out here); SECRET for a secret's."""
+    key, found, worked = _variable(path), {}, {}
+    sub = (plain_default(key) or {}).get(path)
+    nodes = dict((n["name"], n) for n in report.read)
+    yours = report.layout.get("from_yours") or {}
+    for m in members:
+        if sub is not None:
+            value = sub[1]
+        else:
+            mine = dict((k, v["value"]) for k, v in (yours.get(m) or {}).items())
+            mine.update(nodes[m].get("vars") or {})
+            # (worked out once per set of values of the names its default is made of)
+            alike = json.dumps([mine.get(name) for name in _made_of(key)], default=str)
+            if alike not in worked:
+                worked[alike] = _shown_default(key, mine)
+            value = worked[alike]
+            if path != key and value not in WHY_NOT_KNOWN:  # (a sub-key of a dict made of other variables)
+                value = dict((p, v) for p, dummy, v in _leaves(key, value)).get(path, NOT_KNOWN)
+        if value not in WHY_NOT_KNOWN:
+            value = SECRET if _is_secret(key, path.split(".")[1:], value) else _plain(value)
+        found.setdefault(value, []).append(m)
+    return list(found.items())
 
 
 def _differs_entries(report, differs):

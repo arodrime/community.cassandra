@@ -198,7 +198,7 @@ def test_a_default_is_never_folded_into_the_value_per_node_row():
     layout = cassandra_inventory_layout(nodes, "Big Cluster")
     screen = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=400, screen=True)
     rows = [r for r in differs(screen) if r[0] == "cassandra_concurrent_writes"]
-    assert [r[3] for r in rows if r[1] == "(collection's default)"] == ["db14"]
+    assert [r[1:4:2] for r in rows if r[3] == "db14"] == [("32", "db14")]  # (the default's value, on its own row)
     assert "87 values, one per node (each in the report)" in [r[1] for r in rows]
     del nodes[3]
     layout = cassandra_inventory_layout(nodes, "Big Cluster")

@@ -4,12 +4,14 @@ __metaclass__ = type
 # The import's report and the screen that ends the run: by urgency (a head with the verdict and its counts, TODO,
 # TO REVIEW, FOR INFO, what to do next), for a reader who may be new to Cassandra and to the collection.
 
+import json
 import os
 import re
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import import cassandra_inventory_layout
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_report import (
-    KEPT_PARTS_VAR, _compress, _self_check_items, cassandra_import_report, cassandra_import_self_check_advice, node_list)
+    KEPT_PARTS_VAR, LONG, _compress, _self_check_items, cassandra_import_report, cassandra_import_self_check_advice,
+    cut_text, node_list)
 from ansible_collections.community.cassandra.tests.unit.helpers import change_table
 from ansible_collections.community.cassandra.tests.unit.task_files import find_play
 
@@ -1678,9 +1680,11 @@ def test_an_empty_dict_one_node_sets_is_one_row_not_the_defaults_sub_keys():
         """A setting's rows: (value, nodes)."""
         return [(r[1], r[3]) for r in differs(lines) if r[0] == name]
     # node2 sets the dict (by sub-key): not "(not set)"; node1's {} on that row only, its sub-keys' rows without it
-    assert rows(lines, "cassandra_linux_limits") == [("(collection's default)", "node3"),
+    # (node3 on the collection's default: its value shown, the default dict (cut as any long value), its sub-key's)
+    default = role_file("cassandra_linux")["cassandra_linux_limits"]
+    assert rows(lines, "cassandra_linux_limits") == [(cut_text(json.dumps(default, sort_keys=True), LONG), "node3"),
                                                      ("(its own keys, below)", "node2"), ("{}", "node1")]
-    assert rows(lines, "cassandra_linux_limits.nofile") == [("(collection's default)", "node3"), ("65536", "node2")]
+    assert rows(lines, "cassandra_linux_limits.nofile") == [(str(default["nofile"]), "node3"), ("65536", "node2")]
     # the advice: only node2 changes (node1 keeps its {})
     said = " ".join(" ".join(line.split()) for line in lines)
     # (the dict written as given, not merged with the default: removing nofile would leave the file without it)
@@ -1698,6 +1702,57 @@ def test_an_empty_dict_one_node_sets_is_one_row_not_the_defaults_sub_keys():
     said = " ".join(" ".join(line.split()) for line in lines)
     assert "nofile: 1048576 in cassandra_linux_limits in host_vars/node2/ then 1 node changes" in said, said
     assert "(not set)" not in said and "node1,node2" not in said
+
+
+def test_a_node_on_the_collection_s_default_shows_the_value_never_a_name():
+    # (owner's rc4 screen) a node that leaves a setting to the collection: its value said, "default" in the where
+    # column; a short value inline, never by a name; a long one whole under its row; the line of the file under its
+    # variable, wrapped under it; no list of names under the table
+    def with_vars(i, **more):
+        return dict(node(i), vars=dict(node(i)["vars"], **more))
+    nodes = [with_vars(1, cassandra_audit_logger_class_name="FileAuditLogger"),
+             with_vars(2, cassandra_log_audit_file=True),
+             with_vars(3, cassandra_log_audit_file=True, cassandra_seed_provider_class_name="org.example.ZorglubSeeds")]
+    lines = section(report(nodes, screen=True, width=79), "DIFFERENT ON SOME NODES")
+    rows = differs(lines)
+    assert [r[1:] for r in rows if r[0] == "cassandra_audit_logger_class_name"] == [
+        ("BinAuditLogger", "default", "node2, node3"), ("FileAuditLogger", "host_vars", "node1")], rows
+    assert [r[1:] for r in rows if r[0] == "cassandra_seed_provider_class_name"] == [
+        ("org.apache.cassandra.locator.SimpleSeedProvider", "default", "node1, node2"),
+        ("org.example.ZorglubSeeds", "host_vars", "node3")], rows
+    at = next(i for i, line in enumerate(lines) if line.startswith("    cassandra_seed_provider_class_name  (below)"))
+    assert lines[at + 1] == "      value (group 1): org.apache.cassandra.locator.SimpleSeedProvider", lines
+    # (a default made of other variables and Ansible's filters (| bool): worked out with the node's, False here)
+    audit = [r[1:3] for r in rows if r[0] == "cassandra_log_audit_file"]
+    assert audit == [("True", "host_vars"), ("False", "default")], rows
+    # (one that cannot be known here: why, in a few words)
+    rows = differs(section(report([with_vars(1, cassandra_conf_dir="/opt/conf"), with_vars(2)], screen=True, width=79),
+                           "DIFFERENT ON SOME NODES"))
+    conf = [r[1:3] for r in rows if r[0] == "cassandra_conf_dir"]
+    assert conf == [("(from node facts)", "default"), ("/opt/conf", "host_vars")], rows
+    at = next(i for i, line in enumerate(lines) if line.startswith("    cassandra_log_audit_file "))
+    assert lines[at + 2:at + 4] == ['      <logger name="org.apache.cassandra.audit" additivity="false"',
+                                    '        level="INFO">'], lines
+    text = "\n".join(lines)
+    assert "collection's default" not in text and not re.search(r"\b[a-z_]+_\d+\b", text), text
+    assert all(len(line) <= 79 for line in lines), lines
+
+
+def test_a_secret_s_default_is_never_shown():
+    # (audit rc4 A1) a node that leaves a secret to the collection's default: "(a secret)", the default never shown
+    # (a plain one, or one made of another secret of the node)
+    def with_vars(i, **more):
+        return dict(node(i), vars=dict(node(i)["vars"], **more))
+    nodes = [with_vars(1, cassandra_tde_keystore_password="zorglub-ks", cassandra_cql_password="zorglub-cql"),
+             with_vars(2, cassandra_medusa_cql_password="zorglub-medusa"), with_vars(3)]
+    for screen in (True, False):
+        lines = section(report(nodes, screen=screen, width=79), "DIFFERENT ON SOME NODES")
+        rows = differs(lines)
+        keystore = [r[1:] for r in rows if r[0] == "cassandra_tde_keystore_password"]
+        assert ("(a secret)", "default", "node2, node3") in keystore, rows
+        assert "(a secret)" in [r[1] for r in rows if r[0] == "cassandra_medusa_cql_password"], rows
+        text = "\n".join(lines)
+        assert "zorglub" not in text and "cassandra" not in [r[1] for r in rows], text
 
 
 def test_a_value_that_differs_by_case_only_differs():
