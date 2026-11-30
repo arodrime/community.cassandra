@@ -253,6 +253,12 @@ def test_jmx_rights_only_and_rights_of_their_own():
     assert render(PASSWORD, cassandra_jmx_users=users) == JMX_HEADER + "ops s3cret\n"
 
 
+# (the end of each refusal of rights)
+RIGHTS = (" (readonly, or readwrite with only create <classes> and unregister after it, on one line, e.g. readwrite"
+          " unregister)")
+BLANK = " (the JVM splits each line at blanks: the user could not log in)"
+
+
 @pytest.mark.parametrize("users, bad", [
     ([{"name": "ops", "password": "s3cret"}, {"name": "mon", "access": "readonly"},
       {"name": "controlRole", "access": "readwrite create javax.management.monitor.*,javax.management.timer.* unregister"}], []),
@@ -261,22 +267,31 @@ def test_jmx_rights_only_and_rights_of_their_own():
       {"name": "c", "access": "readwrite\nd readwrite"}, {"access": "readonly"}, {"name": "e", "access": "readwrite unregistr"},
       {"name": "f", "access": "readwrite x\rmon readwrite"}, {"name": "g", "access": "readwrite \\"},
       {"name": "h", "access": "readwrite create"}],
-     ["a: rights the JVM refuses", "b: rights the JVM refuses", "c: rights the JVM refuses", "an item: no name, or"
-      " one with a blank", "e: rights the JVM refuses", "f: rights the JVM refuses", "g: rights the JVM refuses",
-      "h: rights the JVM refuses"]),
+     ["a: rights the JVM refuses" + RIGHTS, "b: rights the JVM refuses" + RIGHTS, "c: rights the JVM refuses" + RIGHTS, "an item: no name, or"
+      " one with a blank", "e: rights the JVM refuses" + RIGHTS, "f: rights the JVM refuses" + RIGHTS, "g: rights the JVM refuses" + RIGHTS,
+      "h: rights the JVM refuses" + RIGHTS]),
     ([{"name": "a", "access": "readwrite unregister create a.*, b.C"}, {"name": "b", "access": "readwrite\tunregister"}], []),
     # the JVM splits each line of jmxremote.password at blanks (Java 11 and 17, seen on a rig): a blank in a name or
     # a password, or an empty password, and the user cannot log in; \ " ' $ # are read as they are
     ([{"name": "a", "password": "p w"}, {"name": "b", "password": "pw "}, {"name": "c", "password": ""},
       {"name": "d e", "password": "pw"}, {"name": "f", "password": "\\\"'$#=:!*"}, {"name": "g", "password": 1234},
       {"name": "h", "password": None}],
-     ["a: a password empty or with a blank (the user could not log in)",
-      "b: a password empty or with a blank (the user could not log in)",
-      "c: a password empty or with a blank (the user could not log in)", "d e: no name, or one with a blank"]),
+     ["a: a password empty or with a blank" + BLANK,
+      "b: a password empty or with a blank" + BLANK,
+      "c: a password empty or with a blank" + BLANK, "d e: no name, or one with a blank"]),
 ])
-def test_jmx_users_the_jvm_refuses_are_refused(users, bad):
+@pytest.mark.parametrize("java", [11, 17])
+def test_jmx_users_the_jvm_refuses_are_refused(users, bad, java):
     check = task("Check the JMX users' rights and passwords", "access_plan.yml")
-    assert render(check["vars"]["_bad"], cassandra_jmx_users=users) == bad
+    assert render(check["vars"]["_bad"], cassandra_jmx_users=users, _cassandra_config_java_major=java) == bad
+
+
+def test_jmx_users_on_java_8_only_rights_and_names():
+    # Java 8 reads jmxremote.password another way (not seen on a rig): blanks not checked there
+    check = task("Check the JMX users' rights and passwords", "access_plan.yml")
+    users = [{"name": "a", "password": "p w"}, {"name": None}, {"name": "c", "access": "ReadOnly"}]
+    assert render(check["vars"]["_bad"], cassandra_jmx_users=users, _cassandra_config_java_major=8) == [
+        "an item: no name, or one with a blank", "c: rights the JVM refuses" + RIGHTS]
 
 
 @pytest.mark.parametrize("access", [
@@ -288,8 +303,9 @@ def test_jmx_users_the_jvm_refuses_are_refused(users, bad):
 def test_jmx_rights_the_import_carries_are_the_ones_the_role_takes(access):
     from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_jvm import JMX_RIGHTS
     check = task("Check the JMX users' rights and passwords", "access_plan.yml")
-    refused = render(check["vars"]["_bad"], cassandra_jmx_users=[{"name": "x", "access": access}]) == [
-        "x: rights the JVM refuses"]
+    refused = render(check["vars"]["_bad"], cassandra_jmx_users=[{"name": "x", "access": access}],
+                     _cassandra_config_java_major=17) == [
+        "x: rights the JVM refuses" + RIGHTS]
     assert refused == (JMX_RIGHTS.match(access) is None)
 
 

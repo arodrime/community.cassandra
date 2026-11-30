@@ -604,6 +604,7 @@ VAULT_REF = re.compile(r"^\{\{\s*(%s\w+)\s*\}\}$" % VAULT)
 
 
 def _vault_part(text):
+    """A part of a vault_ name: text in lower case, each run of other characters than a-z and 0-9 as one _."""
     return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_") or "x"
 
 
@@ -617,30 +618,37 @@ def _item_parts(items):
     return [str(n) for n in range(1, len(items) + 1)]
 
 
-def _to_vault(value, parts, secrets):
-    """value put in secrets under its vault_ name (parts: where it is) -> the reference to it."""
+def _retyped(value):
+    """True when value, given through a template ("{{ vault_... }}"), would not come back as it is: a text
+    ansible-core before 2.19 reads again as another type (True, False, one starting with [ or {)."""
+    return isinstance(value, str) and (value in ("True", "False") or value.startswith(("[", "{")))
+
+
+def _to_vault(value, parts, secrets, taken=()):
+    """value put in secrets under its vault_ name (parts: where it is; not one of taken, a name your files use) ->
+    the reference to it."""
     name = base = VAULT + "_".join(_vault_part(p) for p in parts)
     n = 1
-    while name in secrets:  # (two places whose names read the same)
+    while name in secrets or name in taken:  # (two places whose names read the same; yours: it would win)
         n += 1
         name = "%s_%d" % (base, n)
     secrets[name] = value
     return VaultRef("{{ %s }}" % name)
 
 
-def _vault_split(key, value, parts, secrets, is_secret):
+def _vault_split(key, value, parts, secrets, is_secret, taken=()):
     """key's value with each secret in it moved to secrets ({vault_ name: value}), a reference to it in its place:
     a mapping's values and a list's items looked into one by one (is_secret(key, value): as
     cassandra_secrets.hidden), a list with a secret's name or a value of one piece moved whole."""
     if isinstance(value, dict):
-        return dict((k, _vault_split(k, v, parts + [k], secrets, cassandra_secrets.hidden)
+        return dict((k, _vault_split(k, v, parts + [k], secrets, cassandra_secrets.hidden, taken)
                      if cassandra_secrets.hidden("" if cassandra_secrets.file_mode(k, v) else str(k), v) else v)
                     for k, v in value.items())
     if isinstance(value, list) and not cassandra_secrets.secret_name(key):
         names = _item_parts(value)
-        return [_vault_split(key, v, parts + [names[i]], secrets, is_secret) if is_secret(key, v) else v
+        return [_vault_split(key, v, parts + [names[i]], secrets, is_secret, taken) if is_secret(key, v) else v
                 for i, v in enumerate(value)]
-    return _to_vault(value, parts, secrets)
+    return _to_vault(value, parts, secrets, taken)
 
 
 def _refs_blank(value):
@@ -652,25 +660,31 @@ def _refs_blank(value):
     return "" if isinstance(value, VaultRef) else value
 
 
-def _split_secrets(variables, trusted=()):
+def _split_secrets(variables, trusted=(), taken=()):
     """variables -> (main.yml's, secrets.yml's, {vault_ name: the variable it belongs to}): each secret (list_secret)
-    moved to secrets.yml as a vault_ variable of its own, main.yml keeping the variable, in clear but for a
-    reference to each secret ("{{ vault_... }}"). A secret the split would leave in clear: the whole value moved."""
+    moved to secrets.yml as a vault_ variable of its own (not a name of taken: your files'), main.yml keeping the
+    variable, in clear but for a reference to each secret ("{{ vault_... }}"). A secret the split would leave in
+    clear: the whole value moved. One a reference would not give back as it is (_retyped: a text True, or one
+    starting with [ on ansible-core 2.16): the variable whole in secrets.yml, under its own name (no reference)."""
     public, secrets, owners = {}, {}, {}
     for key in sorted(variables):
         value = variables[key]
         if not list_secret(key, value, trusted):
             public[key] = value
             continue
+        is_secret = cassandra_secrets.hidden
         if key in dict(SECRET_LISTS) and isinstance(value, list):  # (lines: as list_secret tells a line)
-            is_secret = lambda k, v: list_secret(k, [v], trusted)  # noqa: E731
-        else:
-            is_secret = cassandra_secrets.hidden
+            def is_secret(k, v):
+                return list_secret(k, [v], trusted)
         found = dict(secrets)
-        kept = _vault_split(key, value, [key], found, is_secret)
+        kept = _vault_split(key, value, [key], found, is_secret, taken)
         if list_secret(key, _refs_blank(kept), trusted):
             found = dict(secrets)
-            kept = _to_vault(value, [key], found)
+            kept = _to_vault(value, [key], found, taken)
+        if any(_retyped(v) for name, v in found.items() if name not in secrets):
+            secrets[key] = value
+            owners[key] = key
+            continue
         owners.update((name, key) for name in found if name not in secrets)
         secrets, public[key] = found, kept
     return public, secrets, owners
@@ -689,7 +703,7 @@ def cassandra_inventory_files(layout):
     for kind in ("group_vars", "host_vars"):
         for name, variables in sorted(layout[kind].items()):
             public, secrets, owners = _split_secrets(_written_values(variables, layout.get("templates"), trusted),
-                                                     trusted)
+                                                     trusted, frozenset(layout.get("user_keys") or ()))
             for base, data, secret in (("main.yml", public, False), ("secrets.yml", secrets, True)):
                 if data:
                     files.append({"path": "%s/%s/%s" % (kind, name, base), "secret": secret,
@@ -1128,7 +1142,7 @@ _OLD_LIST = re.compile(r"^( *)[^\s#-][^\n]*:\n\1- ", re.M)
 def cassandra_inventory_restyled(texts, files, password=""):
     """texts: {path: text} of the inventory dir; files: cassandra_inventory_files' -> the paths of the import's
     files there written in the layout of an import before 3.0.0-rc4 (a list at its key's indent, a secrets.yml
-    holding more than vault_ variables), which this one writes again once: the same values."""
+    holding whole variables, and the main.yml next to it), which this one writes again once."""
     out = []
     for f in files:
         text = (texts or {}).get(f["path"])
@@ -1140,10 +1154,13 @@ def cassandra_inventory_restyled(texts, files, password=""):
             data = yaml.load(text, Loader=TagsLoader) or {}  # nosec B506: the loader builds no object
         except yaml.YAMLError:
             continue
+        new = yaml.load(f["content"], Loader=TagsLoader) or {} if f["secret"] else {}  # nosec B506: (as above)
         if _OLD_LIST.search(text) or f["secret"] and isinstance(data, dict) and any(
-                not str(k).startswith(VAULT) for k in data):
+                not str(k).startswith(VAULT) and k not in new for k in data):
             out.append(f["path"])
-    return out
+    # the main.yml next to a secrets.yml so: it takes the variables, with their references (written again too)
+    mains = [os.path.dirname(p) + "/main.yml" for p in out if p.endswith("/secrets.yml")]
+    return sorted(set(out) | set(f["path"] for f in files if f["path"] in mains and f["path"] in (texts or {})))
 
 
 # a host's own vars file, as Ansible reads them: host_vars/<host>.yml, or any file of host_vars/<host>/

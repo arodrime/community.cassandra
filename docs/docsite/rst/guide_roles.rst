@@ -1445,9 +1445,11 @@ their names (the running JVM's arguments, else ``cassandra-env.sh``, else the JV
 ``main.yml``, each password in ``secrets.yml`` (``password: "{{ vault_cassandra_jmx_users_<user>_password }}"``, see
 `Taking over an existing cluster`_), their paths to these variables. The JVM reads each line of the password file as
 ``name password`` split at blanks (Java 11 and 17 alike): a password with a blank, or an empty one, cannot log in,
-and the role refuses it; ``\ " ' $ #`` are read as they are (in YAML, write the password in single quotes). On the
-command line, ``nodetool``'s script loses a ``\`` or a blank of ``-pw``: give such a password with ``-pwf <file>``
-(``cassandra_jmx_password_file`` for the playbooks), and quote ``-pw '<password>'`` in the shell. A JMX authentication by JAAS (``-Dcassandra.jmx.remote.login.config``,
+and the role refuses it from Java 11 on (Java 8 reads the file another way: not checked); ``\ " ' $ #`` are read as they are (in YAML, write the password in single quotes). On the
+command line, ``nodetool``'s script passes ``-pw`` through ``echo``: where ``/bin/sh`` is ``dash`` (Debian,
+Ubuntu) a ``\b`` or ``\n`` in it is changed (seen with the Debian-based ``cassandra:5.0`` image; not with Rocky 9's
+``bash``). Give such a password with ``-pwf <file>`` (``cassandra_jmx_password_file`` for the playbooks), and quote
+``-pw '<password>'`` in the shell. A JMX authentication by JAAS (``-Dcassandra.jmx.remote.login.config``,
 ``jmx_server_options`` in ``cassandra.yaml``) is not imported: the report says so. For cqlsh on the nodes, ``cassandra_cqlsh_credentials`` writes a ``cqlshrc`` that points at the node, with the
 CQL credentials, for the OS users you list. Playbooks that read the schema over CQL take ``cassandra_cql_username``
 and ``cassandra_cql_password``.
@@ -2142,8 +2144,11 @@ the secret values only; ``main.yml`` keeps each variable whole, in clear, and re
 
 A ``vault_*`` name is ``vault_`` and the variable's name, then where the secret is in its value: the keys on the way
 (``vault_cassandra_extra_settings_server_encryption_options_keystore_password``), a list item by its ``name`` (a JMX
-user) or else by its place from 1 (``vault_cassandra_jvm11_extra_options_2``); the name stays the same from one
-import to the next while the value keeps its shape. A ``host_vars`` ``main.yml`` refers to its own ``secrets.yml``.
+user) or else by its place from 1 (``vault_cassandra_jvm11_extra_options_2``), with ``_2`` after it when one of
+your files already uses that name; the name stays the same from one import to the next while the value keeps its
+shape and your files their names. A ``host_vars`` ``main.yml`` refers to its own ``secrets.yml``. A secret that
+ansible-core 2.16 would read back as another type through the reference (the text ``True`` or ``False``, a text
+starting with ``[`` or ``{``) keeps the earlier form: the variable whole in ``secrets.yml``, under its own name.
 An import of an earlier release wrote whole variables in ``secrets.yml``: the next import writes both files again,
 once, in this layout (the report says so; the same values, nothing for ``apply_config`` to do). The ``secrets.yml`` files are encrypted with ansible-vault as a whole
 with ``import_vault_password_file`` (and ``import_vault_id``) when given, else with Ansible's vault

@@ -723,7 +723,11 @@ def test_every_value_hidden_on_screen_goes_to_secrets_yml():
     main, secrets = by_path["group_vars/c/main.yml"], by_path["group_vars/c/secrets.yml"]
     # (form B) main.yml keeps every variable, each secret in it by reference: what is left in clear hides nothing,
     # and the references give the values back
-    assert sorted(main) == sorted(variables) and all(k.startswith("vault_") for k in secrets)
+    # (a secret ansible-core 2.16 would read back as another type through a reference: whole, under its own name)
+    whole = dict((k, v) for k, v in secrets.items() if not k.startswith("vault_"))
+    assert sorted(list(main) + list(whole)) == sorted(variables) and all(hidden(k, v) for k, v in whole.items())
+    secrets = dict((k, v) for k, v in secrets.items() if k not in whole)
+    variables = dict((k, v) for k, v in variables.items() if k not in whole)
 
     def refs(value, blank):
         if isinstance(value, dict):

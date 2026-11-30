@@ -10,18 +10,17 @@
     _cassandra_jmx_access_content: "{{ lookup('ansible.builtin.template', 'jmxremote.access.j2') | default('', true) }}"
   block:
     # the JVM refuses an access file with other rights, and then opens no remote JMX; it reads each line of the
-    # password file as "name password" split at blanks (Java 11 and 17): a blank, or no password, and the user
-    # cannot log in (a \ " ' $ # are read as they are)
+    # password file as "name password" split at blanks (Java 11 and 17; Java 8 not checked): a blank, or no
+    # password, and the user cannot log in (a \ " ' $ # are read as they are)
     - name: Check the JMX users' rights and passwords
       ansible.builtin.assert:
         that: _bad | length == 0
         fail_msg: >-
-          cassandra_jmx_users: {{ _bad | join('; ') }}. Rights the JVM takes: readonly, or readwrite with only
-          create <classes> and unregister after it (e.g. readwrite unregister). Fix the item where
-          cassandra_jmx_users is set, then run again.
+          cassandra_jmx_users: {{ _bad | join('; ') }}. Fix the item where cassandra_jmx_users is set, then run
+          again.
         quiet: true
       vars:
-        _bad: "{{ cassandra_jmx_users | community.cassandra.cassandra_config_jmx_user_refusals }}"
+        _bad: "{{ cassandra_jmx_users | community.cassandra.cassandra_config_jmx_user_refusals(_cassandra_config_java_major) }}"
 
     # Like the config files: on a node that is not blank, files with the same
     # users and rights (other comments, spacing or order) are left as they are,

@@ -378,8 +378,8 @@ def _restyled(changed, changes, written="written again"):
     restyled = [p for p in (changes or {}).get("restyled") or [] if p in (changed or [])]
     if not restyled:
         return ""
-    return (" %s %s in this release's layout (secrets as vault_* variables, lists indented): the same values,"
-            " nothing for apply_config to do." % (out.plural(len(restyled), "file"), written))
+    return (" %s %s in this release's layout (secrets as vault_* variables, lists indented)."
+            % (out.plural(len(restyled), "file"), written))
 
 
 REPORT_WIDTH = 160  # report.txt's

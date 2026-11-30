@@ -36,6 +36,7 @@ import re
 from collections import namedtuple
 
 import jinja2
+import jinja2.meta
 import jinja2.sandbox
 import yaml
 
@@ -1081,10 +1082,13 @@ def _read_on(found, n, key):
 
 
 def _render(text, variables):
-    """text rendered in a sandbox with variables -> the text, MISSING when it cannot be (a fact, a variable not
-    given, a filter of Ansible's)."""
+    """text rendered in a sandbox with variables -> the text, MISSING when it cannot be: a name it uses that
+    variables lack (a fact, a variable of a source the import does not read: even behind default() or is defined,
+    Ansible could give it one), a filter of Ansible's."""
     env = jinja2.sandbox.SandboxedEnvironment(undefined=jinja2.StrictUndefined)
     try:
+        if jinja2.meta.find_undeclared_variables(env.parse(text)) - set(variables):
+            return MISSING
         return env.from_string(text).render(**variables)
     except Exception:  # pylint: disable=broad-except  # (facts, other variables, filters of Ansible's)
         return MISSING
@@ -1093,18 +1097,30 @@ def _render(text, variables):
 def _context(found, name, theirs):
     """The variables a template of the user's is rendered with for the node name: the roles' defaults, the values
     the user's files give it (theirs: {key: (value, path)}; a vaulted file's once decrypted), the node's as found
-    over them (the inventory written gives each node its own), each made of others rendered (3 levels); not the
-    ones still a template then, nor a vaulted value. Kept in found.contexts."""
+    over them (the inventory written gives each node its own), the user's made of others rendered (3 levels); not a
+    default made of others, nor a value still a template then, nor a vaulted one. Made once per node, from the
+    first theirs given (the user's files, without the import's values: the node's are above them anyway), kept in
+    found.contexts."""
     if name not in found.contexts:
         variables = dict((k, v) for k, v in found.defaults.items() if _writable(v))
-        variables.update((k, v) for k, (v, dummy) in (theirs or {}).items() if not isinstance(v, Vaulted))
+        variables.update((k, v) for k, (v, dummy) in (theirs or {}).items() if not _has_vaulted(v))
         variables.update(found.live_vars.get(name) or {})
         for dummy in range(3):  # (a value made of another one made of another one)
-            pending = [k for k, v in variables.items() if templated(v)]
-            for k in pending:
+            for k in [k for k, v in variables.items() if templated(v)]:
                 variables[k] = _render(variables[k], variables)
-        found.contexts[name] = dict((k, v) for k, v in variables.items() if v is not MISSING and not templated(v))
+                if variables[k] is MISSING:  # (not told: neither is a value made of it)
+                    del variables[k]
+        found.contexts[name] = dict((k, v) for k, v in variables.items() if not templated(v))
     return found.contexts[name]
+
+
+def _has_vaulted(value):
+    """value is, or holds, an inline vaulted value of the user's (Vaulted: not read)."""
+    if isinstance(value, dict):
+        return any(_has_vaulted(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_vaulted(v) for v in value)
+    return isinstance(value, Vaulted)
 
 
 def _for_node(value, name, variables=None):

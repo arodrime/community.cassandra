@@ -30,6 +30,8 @@ from jinja2.filters import do_int
 from ansible.module_utils.common.text.converters import to_text
 from ansible.plugins.filter.core import from_yaml, to_json
 from ansible_collections.community.cassandra.plugins.filter.cassandra_prometheus import cassandra_prometheus_config_error
+# the rights the JVM takes in jmxremote.access (the import reads them by the same rule)
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_jvm import JMX_RIGHTS
 
 TEMPLATE_PATH = "an absolute path on the controller is expected (e.g. under inventory_dir)"
 SNIPPET_FILES = ["logback.xml", "logback.xml:appenders", "cassandra-env.sh"]  # (their insertion points)
@@ -267,30 +269,27 @@ RACKDC_KEY = "^[A-Za-z0-9_.-]+$"
 RACKDC_VALUE_WRONG = r"(^[ \t\f]|[\r\n]|\\$)"  # (a blank first, a line break, a backslash last)
 
 
-# the rights the JVM takes in jmxremote.access: readonly, or readwrite with only the JDK's create <classes> and
-# unregister after it, on one line
-_JMX_CLASS = r"[A-Za-z0-9_$*]+([.][A-Za-z0-9_$*]+)*"
-_JMX_RIGHTS = re.compile(r"(readonly|readwrite([ \t]+(unregister|create[ \t]+%s([ \t]*,[ \t]*%s)*))*)[ \t]*$"
-                         % (_JMX_CLASS, _JMX_CLASS))
-
-
-def cassandra_config_jmx_user_refusals(users):
-    """cassandra_jmx_users -> each user the JVM would not take, "<name>: why": no name, rights it refuses (it then
-    opens no remote JMX), a name or a password it cannot read back (it splits each line of jmxremote.password at
-    blanks, Java 11 and 17 alike: a blank in it, or an empty one; a \\ " ' $ # are read as they are). No password:
-    rights only."""
+def cassandra_config_jmx_user_refusals(users, java=11):
+    """cassandra_jmx_users, the node's Java major -> each user the JVM would not take, "<name>: why": no name, rights
+    it refuses (it then opens no remote JMX), and from Java 11 on a name or a password it cannot read back (it
+    splits each line of jmxremote.password at blanks, Java 11 and 17 alike, seen on a rig: a blank in it, or an
+    empty one; a \\ " ' $ # are read as they are). Java 8 reads the file another way: not checked there. No
+    password: rights only."""
     out = []
+    split_at_blanks = do_int(java, 11) >= 11
     for user in users or []:
         user = user if isinstance(user, Mapping) else {}
-        name = to_text(user.get("name", ""))
+        name = "" if user.get("name") is None else to_text(user["name"])
         access = to_text(user.get("access", "readwrite"))
         password = user.get("password")
-        if not re.match(r"\S+\Z", name):
+        if not name or split_at_blanks and not re.match(r"\S+\Z", name):
             out.append("%s: no name, or one with a blank" % (name or "an item"))
-        elif re.search(r"[\r\n]", access) or not _JMX_RIGHTS.match(access):
-            out.append("%s: rights the JVM refuses" % name)
-        elif password is not None and not re.match(r"\S+\Z", to_text(password)):
-            out.append("%s: a password empty or with a blank (the user could not log in)" % name)
+        elif re.search(r"[\r\n]", access) or not JMX_RIGHTS.match(access):
+            out.append("%s: rights the JVM refuses (readonly, or readwrite with only create <classes> and unregister"
+                       " after it, on one line, e.g. readwrite unregister)" % name)
+        elif split_at_blanks and password is not None and not re.match(r"\S+\Z", to_text(password)):
+            out.append("%s: a password empty or with a blank (the JVM splits each line at blanks: the user could not"
+                       " log in)" % name)
     return out
 
 
