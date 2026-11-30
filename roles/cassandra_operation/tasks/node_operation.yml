@@ -185,21 +185,6 @@
       when: cassandra_progress_file is defined and not ansible_check_mode  # --check made no file
       diff: false  # the run's bookkeeping
 
-    # recorded done: a Ctrl+C from now until the next node's turn starts leaves every node as it is, and a run
-    # with -e cassandra_rolling_resume=true goes on from that node (the last node: nothing more to stop)
-    - name: Say when Ctrl+C is safe
-      ansible.builtin.debug:
-        msg: "{{ inventory_hostname }} done; Ctrl+C is safe until {{ _next }}'s turn starts"
-      when:
-        - cassandra_progress_file is defined and not ansible_check_mode
-        - not cassandra_service_node_batch | default(false) | bool
-        - _next | length > 0
-      vars:
-        cassandra_output: true  # an operator message (ops callback)
-        cassandra_output_info: true  # in the progress colour
-        _after: "{{ ansible_play_hosts_all[ansible_play_hosts_all.index(inventory_hostname) + 1:] }}"
-        _next: "{{ _after | reject('in', cassandra_progress_done | default([])) | first | default('') }}"
-
     # --check did nothing: what a real run would do, never "done"; add_node run again: a node already in the ring;
     # the node a resumed run found drained or stopped: (resumed), its time only the part of this run (not a slow one)
     - name: Record the result
@@ -266,3 +251,37 @@
         _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
       ansible.builtin.fail:
         msg: *cassandra_stop_said
+
+# a node of a rolling operation done and recorded in the progress file: a short pause before the next node's turn,
+# the moment a Ctrl+C (then A) stops the run with every node as it is, said as one of our stops with its way out (a
+# resume goes on from the next node). Its own block: an abort there is no failure of this node. The rig measured the
+# gap without it: the next node's step line came 0.5 s after this node was recorded.
+- name: Leave a moment to stop safely
+  when:
+    - inventory_hostname not in cassandra_progress_done | default([])
+    - cassandra_progress_file is defined and not ansible_check_mode
+    - not cassandra_service_node_batch | default(false) | bool
+    - _next | length > 0
+  vars:
+    cassandra_output_rescued: true  # the rescue says it (the stop block), not the pause's own failure
+    _after: "{{ ansible_play_hosts_all[ansible_play_hosts_all.index(inventory_hostname) + 1:] }}"
+    _next: "{{ _after | reject('in', cassandra_progress_done | default([])) | first | default('') }}"
+  block:
+    - name: Leave a moment to stop safely
+      ansible.builtin.pause:
+        seconds: 5
+        prompt: "{{ inventory_hostname }} done; stopping here is safe (Ctrl+C, then A)"
+  rescue:
+    - name: Stop here, as asked
+      ansible.builtin.fail:
+        msg: >-
+          {{ _cassandra_op_results | community.cassandra.cassandra_stop_block(inventory_hostname, _asked,
+               cluster=_cluster, operation=cassandra_service_summary_operation | default(''),
+               action=cassandra_service_node_action, progress_file=cassandra_progress_file,
+               **_cassandra_run_command_args) }}
+      vars:
+        cassandra_output: true  # a verdict: its msg as is
+        cassandra_output_gap: true  # a block of its own
+        _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
+        _asked: "{{ 'stopped as asked, ' ~ _next ~ ' not touched' ~ _nl ~ 'WAY OUT  resume' }}"
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
