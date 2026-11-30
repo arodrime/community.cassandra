@@ -95,14 +95,20 @@ def _failed_row(action, stage, reason, check=False):
     return ""
 
 
-def outcome(node, result, stage="", check=False):
-    """A node's cassandra_op_result (stage: how far its action went, node_operation's; check: a --check run) -> (the
-    recap's outcome, its action or "")."""
+# apply_config's node done, by what its plan did after the writes (cassandra_apply_config_then): as its DONE recap says
+APPLIED = {"restart": "applied, restarted", "start": "applied, started"}
+
+
+def outcome(node, result, stage="", check=False, then=""):
+    """A node's cassandra_op_result (stage: how far its action went, node_operation's; check: a --check run; then:
+    apply_config's cassandra_apply_config_then) -> (the recap's outcome, its action or "")."""
     text = " ".join(str(result or "").split())
     m = _DONE.match(text)
     if m:
+        done = APPLIED.get(then, DONE["apply_config"]) if m.group("action") == "apply_config" else \
+            DONE.get(m.group("action"), m.group("action") + " done")
         # (resumed: its time is only this run's part of it, never compared with the others')
-        return (dict({"node": node, "outcome": DONE.get(m.group("action"), m.group("action") + " done") + (m.group("how") or ""),
+        return (dict({"node": node, "outcome": done + (m.group("how") or ""),
                       "seconds": int(m.group("seconds"))}, **({"partial": True} if m.group("resumed") else {})),
                 m.group("action"))
     m = _WOULD.match(text)
@@ -134,7 +140,7 @@ def _outcomes(results, operation, action, check=False):
     """(the recap's outcomes, the playbook's name) of the results."""
     outcomes, actions = [], []
     for item in results or []:
-        said, done = outcome(item.get("node"), item.get("result"), item.get("stage") or "", check)
+        said, done = outcome(item.get("node"), item.get("result"), item.get("stage") or "", check, item.get("then") or "")
         outcomes.append(said)
         if done:
             actions.append(done)
@@ -276,7 +282,9 @@ def cassandra_op_results(hosts, hostvars, play_hosts, play_hosts_all, limited=No
             result = ("not run yet" if h in (play_hosts or []) else "not reached" if h in (play_hosts_all or [])
                       else "not in this run (--limit)" if limited and h not in limited
                       else "not in this run")
-        results.append({"node": h, "result": result, "stage": variables.get("_cassandra_op_stage", "")})
+        then = variables.get("cassandra_apply_config_then")  # (apply_config's: the stop's row says a restart)
+        results.append(dict({"node": h, "result": result, "stage": variables.get("_cassandra_op_stage", "")},
+                            **({"then": then} if then else {})))
     return results
 
 

@@ -418,3 +418,13 @@ def test_a_long_report_path_goes_under_its_label():
     lines = cassandra_path_lines(longer)
     assert lines[0] == "Report:" and "".join(line.strip() for line in lines[1:]) == longer
     assert all(len(line) <= 79 for line in lines) and lines[2].startswith("    ")
+
+
+def test_an_apply_config_node_restarted_is_said_so_in_the_stop():
+    # (operator-eye rc4 A1) as its DONE recap says it: "applied" alone reads as "no restart"
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_summary import cassandra_op_results, outcome
+    results = cassandra_op_results(["n1", "n2"], {"n1": {"cassandra_op_result": "apply_config done in 40s",
+                                                         "cassandra_apply_config_then": "restart"}}, ["n2"], ["n1", "n2"])
+    assert outcome(**dict(results[0], result=results[0]["result"]))[0]["outcome"] == "applied, restarted"
+    assert outcome("n1", "apply_config done in 4s")[0]["outcome"] == "applied"
+    assert outcome("n1", "apply_config done in 4s", then="start")[0]["outcome"] == "applied, started"
