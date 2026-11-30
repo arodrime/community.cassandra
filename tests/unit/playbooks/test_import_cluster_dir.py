@@ -82,10 +82,17 @@ def test_default_the_inventory_dir_ansible_read(tmp_path, monkeypatch):
 def test_default_ansible_cfg_s_inventory_dir_for_a_node_given(tmp_path, monkeypatch):
     """-i node1, (a new cluster) or a file, ansible.cfg inventory = inventories/cassandra: the import writes there;
     ansible.cfg's not one dir: inventories."""
+    configured = []
+    value = C.config.get_config_value_and_origin
+
+    def config_value(name, *args, **kwargs):  # ansible.cfg's inventory: configured (any ansible-core)
+        return (list(configured), "test") if name == "DEFAULT_HOST_LIST" else value(name, *args, **kwargs)
+    monkeypatch.setattr(C.config, "get_config_value_and_origin", config_value)
+    monkeypatch.setattr(C, "DEFAULT_HOST_LIST", configured)  # (ansible-core 2.16 reads it there)
     monkeypatch.chdir(tmp_path)
     sub = tmp_path / "inventories" / "cassandra"
     sub.mkdir(parents=True)
-    monkeypatch.setenv("ANSIBLE_INVENTORY", str(sub))
+    configured[:] = [str(sub)]
     assert pick(ansible_inventory_sources=["node1,"]) == str(sub.resolve())
     assert pick(ansible_inventory_sources=["node1"]) == str(sub.resolve())
     (tmp_path / "given.yml").write_text("all: {}\n")
@@ -94,9 +101,9 @@ def test_default_ansible_cfg_s_inventory_dir_for_a_node_given(tmp_path, monkeypa
     other.mkdir()
     assert pick(ansible_inventory_sources=[str(other)]) == str(other.resolve())  # the run's own dir first
     default = str(tmp_path.resolve() / "inventories")
-    monkeypatch.setenv("ANSIBLE_INVENTORY", "%s,%s" % (sub, other))  # two: inventories
+    configured[:] = [str(sub), str(other)]  # two: inventories
     assert pick(ansible_inventory_sources=["node1,"]) == default
-    monkeypatch.setenv("ANSIBLE_INVENTORY", str(tmp_path / "given.yml"))  # a file: inventories
+    configured[:] = [str(tmp_path / "given.yml")]  # a file: inventories
     assert pick(ansible_inventory_sources=["node1,"]) == default
 
 
