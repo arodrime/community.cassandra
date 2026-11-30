@@ -1,0 +1,31 @@
+minor_changes:
+  - >-
+    Rolling operations (``rolling_restart``, ``rolling_reboot``, ``update_java``, ``apply_config``, ``upgrade``,
+    ``decommission_node``...) - after each node is done and recorded in the progress file, a 5 s pause before the
+    next node's turn: Ctrl+C, then A, there stops the run with every node as it is, said as a ``STOPPED`` block
+    whose way out resumes it (``-e cassandra_rolling_resume=true``, with the run's ``--limit`` and target
+    variables). Not where a playbook has no resume (``move_node``, ``topology``, ``sync_clocks``, ``add_node``).
+  - >-
+    ``apply_config`` - ``-e apply_only`` with a name that is no part: its way out names the part it is closest to
+    (``java`` for ``jvaa`` or ``Java``), and gives no command when a name is close to none; the way out keeps
+    ``--check``, ``--diff`` and ``--limit``.
+  - >-
+    Commands in way outs and reports - their options (``--check``, ``--diff``, ``--vault-id``...) after the
+    playbook's name.
+  - >-
+    Preflight - a ``--limit`` naming hosts marked ``cassandra_node_state: absent``: said left out on the check
+    line; only such hosts: refused, nothing run (was a silent run that ended ok). ``topology`` aside.
+  - >-
+    ``cassandra_hosts`` lookup - its refusals in short lines (the refused value on the line under the verdict),
+    the inventory's only cluster named in the way out instead of ``<cluster>``, and way outs that work while
+    ``CASSANDRA_CLUSTER`` is set.
+  - >-
+    ``apply_config`` plan and ``--check`` recap - a blank line between ``WHAT HAPPENS``' two blocks.
+bugfixes:
+  - >-
+    ``apply_config`` - a ``logback.xml`` secret element never closed (``<password>`` with its value on the next
+    lines, a comment or CDATA between) was shown in clear on the screen and in the ``.diff`` file.
+  - >-
+    ``status`` and ``apply_config`` under ``--limit`` - the cluster's hosts the limit leaves out, with no address
+    in the inventory (reached by name), no longer give a false "not in the inventory" ring warning; the header no
+    longer says the ring and the run are the same then.
