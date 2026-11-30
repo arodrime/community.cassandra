@@ -1945,13 +1945,13 @@ def test_a_verdict_that_names_its_host_names_it_once(tmp_path):
 
 
 def import_head_shown(**kwargs):
-    """The head of an import screen (3 nodes, an entry worth a look) as the callback prints it: [(line, colour)] up
-    to the first section's rule, its blank lines left out."""
+    """The head of an import screen (3 nodes, a note of the run's own) as the callback prints it: [(line,
+    colour)] up to the first section's rule, its blank lines left out."""
     from ansible_collections.community.cassandra.tests.unit.plugins.filter.test_cassandra_import_report import (
         report, node)
-    look = [("the inventory of ansible.cfg was not read: this run had -i node1,", "its variables did not apply")]
+    run_notes = [("the inventory of ansible.cfg was not read: this run had -i", "to import with its variables: ...")]
     callback = quiet_callback(tty=False)
-    callback._print(report(kwargs.pop("nodes", [node(i) for i in range(1, 4)]), screen=True, width=79, look=look,
+    callback._print(report(kwargs.pop("nodes", [node(i) for i in range(1, 4)]), screen=True, width=79, run_notes=run_notes,
                            build=True, **kwargs))
     shown = [(line, color) for line, color, dummy in callback._display.shown if line.strip()]
     return shown[1:next(i for i, (line, dummy) in enumerate(shown) if i and line.startswith("===="))]
@@ -1981,30 +1981,25 @@ def test_the_import_head_one_colour_per_row_its_rows_as_their_line(answer):
 
 
 @pytest.mark.parametrize("check", [False, True])
-def test_the_import_head_green_by_its_verdict_on_the_line_under_it(check):
-    # the verdict on its own line under "IMPORT <cluster>  <nodes>": nothing to act on, the IMPORT line and its rows
-    # green (--check's too); entries to act on or review, the IMPORT line as a screen's first line (cyan), as before
-    from ansible import constants as C
+def test_the_import_head_a_screens_first_line(check):
+    # (2026-11-30, owner: no verdict under it any more) the IMPORT line as a screen's first line (cyan), --check's
+    # too; the in sync line says the answer in its own colour
     from ansible_collections.community.cassandra.tests.unit.plugins.filter.test_cassandra_import_report import (
         report, node)
     callback = quiet_callback(tty=False)
     callback._print(report([node(i) for i in range(1, 4)], screen=True, width=79, check=check))
     shown = [(line, color) for line, color, dummy in callback._display.shown if line.strip()]
     at = next(i for i, (line, dummy) in enumerate(shown) if line.startswith("IMPORT "))
-    rows = ["IMPORT my_cluster  3 nodes", "  nothing to act on"] + (["  --check: inventory not written"] if check else [])
-    assert shown[at:at + len(rows)] == [(row, C.COLOR_OK) for row in rows], shown
-    for kwargs in ({},  # (an entry worth a look: to review)
-                   {"nodes": [node(1), node(2), node(3, read=False)], "ok": False, "allow_unread": True}):
-        shown = import_head_shown(**kwargs)
-        assert shown[0][0] == "IMPORT my_cluster  3 nodes" + (" (2 read)" if "nodes" in kwargs else ""), shown
-        assert re.match(r"  \d+ entr(y|ies) to (act on|review)$", shown[1][0]) and shown[0][1] == shown[1][1] == "cyan"
+    assert shown[at] == ("IMPORT my_cluster  3 nodes" + ("  --check: inventory not written" if check else ""), "cyan")
+    shown = import_head_shown(nodes=[node(1), node(2), node(3, read=False)])
+    assert shown[:2] == [("IMPORT my_cluster  3 nodes (2 read)", "cyan"), ("  1 TODO", "cyan")], shown
 
 
 def test_the_import_s_in_sync_line_by_its_answer():
     # its own colour over the IMPORT line it is under: yes green, not all verified orange, no red (Ansible's colours)
     from ansible import constants as C
     from ansible_collections.community.cassandra.plugins.callback.ops import colour
-    head = colour("IMPORT c1  12 nodes  nothing to act on")
+    head = colour("IMPORT c1  12 nodes")
     assert colour("  in sync with Ansible: yes; the next apply_config: 5 files rewritten", head) == C.COLOR_OK
     assert colour("  in sync with Ansible: not all verified; 1 node not read (h-n3)", head) == C.COLOR_CHANGED
     assert colour("  in sync with Ansible: no; apply_config would change 3 settings on 2 nodes", head) == C.COLOR_ERROR

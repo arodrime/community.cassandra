@@ -122,8 +122,13 @@ def test_the_first_plays_check_the_nodes_own_their_facts():
     checked = {playbook for playbook, play in FIRST_PLAYS}
     for name in sorted(n for n in os.listdir(os.path.join(TOP, "playbooks")) if n.endswith(".yml")):
         plays = load("playbooks", name)
-        if name not in checked and any("hosts" in p and str(p["hosts"]).strip() != "localhost" for p in plays):
-            assert plays[0].get("ansible.builtin.import_playbook") == "community.cassandra.preflight", name
+        node = next((i for i, p in enumerate(plays) if "hosts" in p and str(p["hosts"]).strip() != "localhost"), None)
+        if name not in checked and node is not None:
+            # (the preflight first, or before the first node play an import of a playbook that starts with it:
+            # drift's of apply_config)
+            imported = [p.get("ansible.builtin.import_playbook") for p in plays[:node]]
+            assert plays[0].get("ansible.builtin.import_playbook") == "community.cassandra.preflight" or \
+                "community.cassandra.apply_config" in imported, name
 
 
 def test_nothing_clears_the_facts():

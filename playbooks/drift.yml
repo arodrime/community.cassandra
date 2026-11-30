@@ -4,8 +4,8 @@
 #   ansible-playbook community.cassandra.drift
 #
 # The verdict first; IN SYNC: apply_config's compare, nothing changed;
-# BETWEEN NODES: the settings not the same on every node (the change format
-# of every screen), the grep that finds where the inventory sets each one;
+# BETWEEN NODES: the settings not the same on every node, and where each is
+# set; WORTH A LOOK: what works but deserves a look (a heap too small, THP on);
 # OFF STOCK: how many settings are off the collection's default (their table:
 # -e drift_details=true); NEXT: drift_fix --check when it can give every node
 # one value, health_check. The report, reports/<cluster>/drift-*.txt, has them
@@ -39,19 +39,17 @@
     _cluster: "{{ lookup('community.cassandra.cassandra_hosts') }}"
     _nodes: "{{ query('community.cassandra.cassandra_nodes') }}"
   tasks:
-    - name: Note when the run started
-      ansible.builtin.set_fact:
-        _cassandra_drift_start: "{{ now().timestamp() | int }}"
-
     - name: Say which cluster the run is on
       ansible.builtin.include_role:
         name: community.cassandra.cassandra_operation
         tasks_from: cluster_banner.yml
 
-    # (Ansible's values: where each is set is its precedence, never modelled here)
+    # (Ansible's values: where each is set is its precedence, never modelled here); when the run started (its
+    # report's), noted with them
     - name: Read the inventory
       ansible.builtin.set_fact:
         _cassandra_drift_values: "{{ hostvars | community.cassandra.cassandra_drift_values(_nodes) }}"
+        _cassandra_drift_start: "{{ now().timestamp() | int }}"
       no_log: true  # the values hold secrets (shown masked in the lines below)
 
     # each node's DC and rack (the node lists say "dc1", "dc1/rack2")
@@ -75,6 +73,44 @@
     # (-e drift_nodes=false: the preflight's plays on no host, the compare's tasks skipped)
     _cassandra_preflight_skip: "{{ not drift_nodes | default(true) | bool }}"
 
+# what the nodes run beside their settings, for WORTH A LOOK: their OS tuning as import_cluster reads it (THP, the
+# data disks' read-ahead, tuned: its script's brief part), their unit's restart policy, a Medusa set up or not.
+# Read only; a node that does not answer within the timeout: the settings only there
+- name: Read the OS tuning
+  hosts: "{{ query('community.cassandra.cassandra_nodes') if drift_nodes | default(true) | bool else [] }}"
+  gather_facts: false
+  ignore_unreachable: true
+  become: true
+  tasks:
+    # first: each node its own facts (ansible/ansible#87148)
+    - name: Give each node its own facts
+      ansible.builtin.set_fact:
+        _cassandra_own_facts: "{{ inventory_hostname }}"
+        cacheable: true
+      tags: [always]
+
+    - name: Read the OS tuning and the unit's restart policy
+      ansible.builtin.shell: |
+        ({{ lookup('ansible.builtin.template', playbook_dir ~ '/templates/import_os_tuning.sh.j2') }})
+        {{ lookup('ansible.builtin.file', playbook_dir ~ '/files/drift_node_read.sh') }}
+      timeout: 120
+      ignore_errors: true  # (a node over the timeout: not read, said so; the run goes on)
+      vars:
+        _data: "{{ cassandra_data_file_directories | default([cassandra_data_dir | default('/var/lib/cassandra/data')]) }}"
+        _commitlog: "{{ cassandra_commitlog_dir | default('/var/lib/cassandra/commitlog') }}"
+        _dirs: "{{ ([_data] | flatten) + [_commitlog] }}"
+        _commitlog_only: "{{ '' if _commitlog in _dirs[:-1] else _commitlog }}"
+        _others: >-
+          {{ [cassandra_hints_dir | default('/var/lib/cassandra/hints'),
+              cassandra_saved_caches_dir | default('/var/lib/cassandra/saved_caches')] }}
+        _os_brief: true  # (no kernel settings, limits, swap, time sync nor firewall)
+        _ports: []
+      register: cassandra_drift_os
+      changed_when: false
+      failed_when: false
+      check_mode: false  # reads only
+      tags: [always]  # (under --tags too: else every node said not read)
+
 - name: Drift
   hosts: localhost
   gather_facts: false
@@ -92,12 +128,13 @@
       hosts: "{{ cassandra_hosts | default('') }}"
       cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
     _info: "{{ _cassandra_drift_info }}"
-    # what the defaults made of facts need, read by the compare (none: those defaults not known here)
+    # what the defaults made of facts need, read by the compare (none: those defaults not known here); the RAM:
+    # WORTH A LOOK's heap check
     _facts: >-
       {%- set out = {} -%}
       {%- for h in _nodes if hostvars[h].ansible_facts.os_family | default('') -%}
-      {%-   set _ = out.update({h: {'os_family': hostvars[h].ansible_facts.os_family,
-                                    'hostname': hostvars[h].ansible_facts.hostname | default(h)}}) -%}
+      {%-   set _ = out.update({h: hostvars[h].ansible_facts | dict2items
+                                   | selectattr('key', 'in', ['os_family', 'hostname', 'memtotal_mb']) | items2dict}) -%}
       {%- endfor -%}
       {{ out }}
     # the compare's view of each node (apply_config's facts; none when the compare did not run)
@@ -124,6 +161,14 @@
     _stops: >-
       {{ _nodes | map('extract', hostvars) | selectattr('_cassandra_apply_config_stops', 'defined')
          | map(attribute='_cassandra_apply_config_stops') | first | default([]) }}
+    # what WORTH A LOOK reads on each node, its lines as printed (the nodes read only; given as none when the nodes
+    # were not read: the settings only)
+    _reads: >-
+      {%- set out = {} -%}
+      {%- for h in _nodes if hostvars[h].cassandra_drift_os.rc | default(1) == 0 -%}
+      {%-   set _ = out.update({h: hostvars[h].cassandra_drift_os.stdout_lines}) -%}
+      {%- endfor -%}
+      {{ out }}
     _command: "{{ 'apply_config' | community.cassandra.cassandra_command(extra=['--check', '--diff'], **_args) }}"
     _dash: "\u2014"
     _verdict: >-
@@ -132,6 +177,7 @@
       {%- set _ = out.append(c.between ~ (' differs' if c.between == 1 else ' differ') ~ ' between nodes' if c.between
                              else 'nodes alike') -%}
       {%- if c.kept -%}{%- set _ = out.append(c.kept ~ (' file' if c.kept == 1 else ' files') ~ ' kept by hand') -%}{%- endif -%}
+      {%- if c.look -%}{%- set _ = out.append(c.look ~ ' worth a look') -%}{%- endif -%}
       {%- set _ = out.append(_sync | community.cassandra.cassandra_drift_verdict(_stops, _compared)) -%}
       {{ out | join(', ') }}
   tasks:
@@ -140,16 +186,16 @@
         # laid out at the terminal's width on the screen, at the report's in its file
         _cassandra_drift_screen: >-
           {{ _cassandra_drift_values | community.cassandra.cassandra_drift_sections(
-               _info, _cluster, _facts, width='terminal', **_args) }}
+               _info, _cluster, _facts, width='terminal', reads=_reads if _compared | bool else none, **_args) }}
         _cassandra_drift_report: >-
           {{ _cassandra_drift_values | community.cassandra.cassandra_drift_sections(
-               _info, _cluster, _facts, **_args) }}
+               _info, _cluster, _facts, reads=_reads if _compared | bool else none, **_args) }}
         _cassandra_drift_in_sync: >-
           {{ _sync | community.cassandra.cassandra_drift_sync(_stops, _command) if _compared | bool
              else ['NOT CHECKED ' ~ _dash ~ ' the nodes (-e drift_nodes=false: the inventory alone, no node contacted)'] }}
       no_log: true  # (its inputs hold secrets; its lines mask them, shown next)
 
-    # the verdict first, IN SYNC, BETWEEN NODES, OFF STOCK in a line (-e drift_details=true: its table, as in the report)
+    # the verdict first, IN SYNC, BETWEEN NODES, WORTH A LOOK, OFF STOCK in a line (-e drift_details=true: its table, as in the report)
     - name: Show the drift
       ansible.builtin.debug:
         msg: >-
@@ -172,5 +218,6 @@
         _cassandra_run_report_sections:
           - lines: "{{ _cassandra_drift_in_sync }}"
           - lines: "{{ _cassandra_drift_report.between }}"
+          - lines: "{{ _cassandra_drift_report.look }}"
           - lines: "{{ _cassandra_drift_report.fixes }}"
           - lines: "{{ _cassandra_drift_report.stock }}"

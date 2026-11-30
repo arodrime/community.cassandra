@@ -1,0 +1,25 @@
+minor_changes:
+  - >-
+    import_cluster - the screen and ``report.txt`` say what was imported and what to do: no WORTH A LOOK, no LEFT AS
+    THE NODES HAVE THEM (their values stay written in the inventory, ``report.details.txt`` lists them), no verdict
+    nor counts of entries to review in the head (``1 TODO`` when there are steps; the ops callback no longer colours
+    the IMPORT line green), a shorter ``expected:`` under ``apply_config --check --diff``. A value not compared, a
+    vaulted file not read and the settings of your files the nodes' values were kept over are said under in sync
+    with Ansible, the inventory of ``ansible.cfg`` a ``-i`` run did not read under it; a snippet of yours no longer read and a replace flag in a
+    file kept by hand are TODO steps; the values of your files the nodes do not have are listed in
+    ``report.details.txt`` (FOR INFO).
+  - >-
+    drift - a WORTH A LOOK section, after BETWEEN NODES: what works but deserves a look, each finding with its nodes,
+    why, what to do and its id, one fact a line: the settings checks of ``health_check`` (with the RAM read on the
+    nodes for the heap), and what the nodes run beside their settings, read on them with the brief part of
+    ``import_cluster``'s OS script (transparent huge pages on, a large read-ahead on the data SSDs and tuned setting
+    it again, the unit's ``Restart=`` other than ``cassandra_service_restart``, Medusa installed without its
+    ``medusa.ini``), what to do said against what the inventory gives. New ids for
+    ``cassandra_settings_kept_on_purpose``: ``thp``, ``data_readahead``, ``unit_restart``, ``medusa_not_set_up``.
+    The report's verdict line counts them; NEXT names ``health_check`` for the cluster's health.
+  - >-
+    health_check and drift - the ``jvm_options`` check also says an option of ``cassandra_jvm*_extra_options`` set
+    again further on with another value (``-Xss1024M`` then ``-Xss256k``: the first never used); a new check,
+    ``later_stock``, a later release's stock line switched off in ``cassandra_jvm*_removed_options`` of a file the
+    node's Java reads, as ``import_cluster`` said them. The ``-XX:HeapDumpPath`` that 5.0's ``cassandra-env.sh`` adds over a 4.x one is
+    said by ``apply_config`` only.

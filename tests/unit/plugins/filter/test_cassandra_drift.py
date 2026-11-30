@@ -62,7 +62,7 @@ def test_a_setting_off_its_default_its_value_and_the_default():
     # (owner, 2026-11-26: OFF STOCK a table, setting | current | default | nodes; what going back costs: gone)
     result = sections(every(cassandra_concurrent_reads=64))
     assert stock(result) == [("cassandra_concurrent_reads", "64", "32", "all")]
-    assert result["counts"] == {"stock": 1, "between": 0, "kept": 0}
+    assert result["counts"] == {"stock": 1, "between": 0, "kept": 0, "look": 0}
     # (a heading longer than the screen: its words on the next line)
     assert result["between"][:2] == ["BETWEEN NODES  prod",
                                      "  none: the inventory gives every node the same value of every setting"]
@@ -182,7 +182,7 @@ def test_files_kept_by_hand_apart():
     at = stock.index(u"  KEPT BY HAND \u2014 cassandra_config_keep_files: Ansible does not manage these files")
     assert stock[at + 1] == "  cassandra-env.sh   kept on db1 (1 node)"
     assert stock[at + 2] == "  logback.xml        kept on db1, db2 (2 nodes)"
-    assert result["counts"] == {"stock": 0, "between": 0, "kept": 2}
+    assert result["counts"] == {"stock": 0, "between": 0, "kept": 2, "look": 0}
 
 
 def test_secrets_never_shown():
@@ -219,7 +219,7 @@ def test_per_node_settings_not_counted():
     for n, address in (("db1", "192.0.2.11"), ("db2", "192.0.2.12"), ("db3", "192.0.2.13")):
         values[n]["cassandra_listen_address"] = address
     result = sections(values)
-    assert result["counts"] == {"stock": 0, "between": 0, "kept": 0}
+    assert result["counts"] == {"stock": 0, "between": 0, "kept": 0, "look": 0}
     assert "Not counted, per node by nature or kept by each node for life: cassandra_cluster_name, cassandra_dc," \
            " cassandra_listen_address" in text(result)
 
@@ -231,6 +231,37 @@ def test_screen_width_and_default_inventory():
     assert all(len(line) <= 80 or COMMAND_LINE.search(line) for line in result["stock"])
     assert "ansible-playbook community.cassandra.apply_config --check --diff" in text(result)
     assert "-i" not in text(result).split()  # (no -i: ansible.cfg's)
+
+
+# --- WORTH A LOOK (plugin_utils/cassandra_worth_a_look.py) ---------------------------------------------------------
+
+THP = ["thp|enabled|[always] madvise never", "thp|defrag|always defer defer+madvise [madvise] never"]
+
+
+def test_worth_a_look_the_settings_and_what_the_nodes_run():
+    values = every(cassandra_heap_size="512M")
+    reads = dict((n, THP) for n in ("db1", "db2"))  # (the lines drift's read printed)
+    result = sections(values, reads=reads, facts=dict((n, {"memtotal_mb": 15800}) for n in ("db1", "db2", "db3")))
+    look = result["look"]
+    assert look[0] == "WORTH A LOOK  prod  2 findings"
+    # db3 not read: the settings only there, said
+    assert look[1] == "  the settings only on db3: not read (the run's output says why)"
+    assert "  heap 512M (cassandra_heap_size)" in look and "  transparent huge pages enabled always" in look
+    assert "    nodes:   db1, db2 (2 nodes)" in look and not [line for line in look if "group" in line]
+    assert result["counts"]["look"] == 2 and max(len(line) for line in look) <= SCREEN_WIDTH
+    # the nodes not read at all (-e drift_nodes=false): the settings only
+    look = sections(values)["look"]
+    assert look[:2] == ["WORTH A LOOK  prod  1 finding",
+                        "  the settings only: the nodes were not read (-e drift_nodes=false)"]
+    # nothing: one line
+    assert sections(every(), reads={})["look"][0] == "WORTH A LOOK  prod  none"
+
+
+def test_worth_a_look_on_the_screen_after_between_nodes():
+    shown = sections(every(cassandra_heap_size="512M"), width="terminal", reads={})
+    lines = cassandra_drift_screen(shown, [{"name": n} for n in ("db1", "db2", "db3")], [], COMMAND, "prod")
+    titles = [line.split("  ")[0] for line in lines if re.match(r"^[A-Z][A-Z ]+  ", line)]
+    assert titles[-3:] == ["BETWEEN NODES", "WORTH A LOOK", "OFF STOCK"]
 
 
 # --- the values ---------------------------------------------------------------------------------------------------
@@ -386,17 +417,19 @@ def owner_screen(monkeypatch, sync=None, details=False, stops=None):
     monkeypatch.setattr(cassandra_drift, "terminal_width", lambda: 120)
     monkeypatch.setattr(cassandra_build, "label", lambda: "community.cassandra 3.0.0-rc3")
     values = owner_like()
-    shown = cassandra_drift_sections(values, SCREEN_NODES, "uat", width="terminal", **CMD)
+    reads = dict((n["name"], []) for n in SCREEN_NODES)  # (read: nothing to say)
+    shown = cassandra_drift_sections(values, SCREEN_NODES, "uat", width="terminal", reads=reads, **CMD)
     sync = sync or [{"name": n["name"]} for n in SCREEN_NODES]
     return cassandra_drift_screen(shown, sync, stops or [], COMMAND, "uat", details=details)
 
 
 def test_the_screen_of_a_large_cluster_in_sync(monkeypatch):
     # e2e (a 24-node cluster): ~750 lines, the verdict at the very end; now the verdict first, what deserves a look,
-    # each section summed up, every line within 79 columns (70 lines: the change format's air and node groups)
+    # each section summed up, every line within 79 columns (70 lines: the change format's air and node groups; 92 with
+    # WORTH A LOOK's two findings)
     lines = owner_screen(monkeypatch)
     assert lines == golden_lines(os.path.join(FIXTURES, "drift_screen_in_sync.txt"), lines)
-    assert len(lines) <= 70 and max(len(line) for line in lines if not COMMAND_LINE.search(line)) <= SCREEN_WIDTH
+    assert len(lines) <= 92 and max(len(line) for line in lines if not COMMAND_LINE.search(line)) <= SCREEN_WIDTH
     assert lines[0] == "DRIFT  uat  24 nodes  in sync"
 
 
@@ -479,7 +512,8 @@ def test_the_report_keeps_every_value_whole():
     assert ELLIPSIS not in text, text  # (a value whole; a line of the file too: never cut)
     assert '"-XX:+ZorglubOption8"]' in text
     assert "host_vars" not in text and "group_vars" not in text
-    assert "look" not in report  # (what deserves a look: health_check's, 2026-11-26)
+    # (2026-11-30, owner: what deserves a look moved from import_cluster to drift, WORTH A LOOK)
+    assert report["look"][0] == "WORTH A LOOK  uat  2 findings"
     assert report["counts"]["between"] == 3
 
 

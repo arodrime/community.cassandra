@@ -3,7 +3,8 @@
     The OS tuning import_cluster reads on each node (task "Read the OS tuning"): sysctl, limits, THP, tuned,
     the disks of the data and commitlog dirs, swap, time sync, firewall; kind|...| lines for the cassandra_os
     filters. A Jinja template (lookup('ansible.builtin.template')), run by the shell module: {{ }} are the
-    task's variables.
+    task's variables. _os_brief true (drift's WORTH A LOOK): THP, tuned and the disks only, not the kernel settings,
+    limits, swap, time sync nor the firewall (their reads are the slow ones: firewall-cmd, a package per file).
     Careful: {# {{ {% open Jinja here, in the shell lines too: write a shell ${#var} as {{ '${#' }}var}. -#}
 set -- {{ _dirs | map('quote') | join(' ') }}  # the data and commitlog dirs
 ports='{{ _ports | join('|') }}'
@@ -26,6 +27,7 @@ f() {
     owner "$x"
   done
 }
+{% if not _os_brief | default(false) %}
 # kernel settings: the files sysctl --system reads; systemd-sysctl reads sysctl.conf
 # only through a link in sysctl.d (99-sysctl.conf), at the place of its name
 for x in /etc/sysctl.d/*.conf; do
@@ -54,6 +56,7 @@ for p in $(pgrep -x java); do
   sed -n 's/^\(Max \(open files\|processes\|locked memory\|address space\)\)  *\([^ ]*\)  *\([^ ]*\).*/proc_limit|\1|\3|\4/p' /proc/$p/limits
   break
 done
+{% endif %}
 # transparent huge pages, and what disables them
 t=/sys/kernel/mm/transparent_hugepage
 [ -f $t/enabled ] && echo "thp|enabled|$(cat $t/enabled)" && echo "thp|defrag|$(cat $t/defrag 2>/dev/null)"
@@ -116,6 +119,7 @@ for x in /etc/udev/rules.d/*.rules /run/udev/rules.d/*.rules /usr/lib/udev/rules
   grep -E 'read_ahead_kb|queue/scheduler|--setra' "$x" | grep -v '^[[:space:]]*#' | awk -v p="udev|$x|" '{print p $0}' \
     | grep . && owner "$x"
 done
+{% if not _os_brief | default(false) %}
 # swap
 awk '!/^[[:space:]]*#/ && $3 == "swap" {print "swap_fstab|" $0}' /etc/fstab 2>/dev/null
 awk 'NR > 1 {print "swap_on|" $1 " " $2 " " $3 "K"}' /proc/swaps 2>/dev/null
@@ -244,4 +248,5 @@ else
     nft list ruleset 2>/dev/null | grep -E "dport.*[^0-9]($ports)([^0-9]|$)" | grep accept | awk '{print "fw_rule|nftables|" $0}'
   fi
 fi
+{% endif %}
 exit 0

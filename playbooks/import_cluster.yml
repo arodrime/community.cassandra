@@ -1229,12 +1229,10 @@
          | reject('equalto', '/etc/ansible/hosts')
          | reject('in', ansible_inventory_sources | select('exists') | map('realpath') | list) | list
          if ansible_inventory_sources | reject('exists') | list | length > 0 else [] }}
-    _look: >-
+    _run_notes: >-
       {{ [] if not _inventory_unread else
-         [['the inventory of ansible.cfg (' ~ _inventory_unread | join(', ') ~ ') was not read: this run had -i '
-           ~ ansible_inventory_sources | reject('exists') | join(' '),
-           'its variables did not apply to this run (e.g. cassandra_cqlsh_command in its group_vars); to import with'
-           ~ ' them: run without -i, with -e cassandra_hosts=' ~ _layout.cluster_group]] }}
+         [['the inventory of ansible.cfg (' ~ _inventory_unread | join(', ') ~ ') was not read: this run had -i',
+           'to import with its variables: run without -i, with -e cassandra_hosts=' ~ _layout.cluster_group]] }}
     _next_hosts: >-
       {{ _layout.cluster_group if import_cluster_existing.files | default([]) | map(attribute='path') | map('relpath', _dir)
                                   | reject('match', '(group_vars|host_vars)/') | reject('match', '(.*/)?[.]')
@@ -1254,7 +1252,7 @@
       {%- set out = [] -%}
       {%- for n in _nodes | default([]) if not n.read | bool -%}{%- set _ = out.append(_layout.names[n.address]) -%}{%- endfor -%}
       {{ out }}
-    # report.txt: by urgency, TODO, WORTH A LOOK... what to do next (cassandra_import_report);
+    # report.txt: what was imported, by urgency, TODO, HAND EDITS... what to do next (cassandra_import_report);
     # report.check.txt under --check (the real one left as it is)
     _report_args:
       written: ["{{ _dir ~ '/' ~ _hosts_file }}", "{{ _dir }}"]
@@ -1266,7 +1264,7 @@
       cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
       allow_unread: "{{ import_allow_unread | default(false) | bool }}"
       todo: "{{ _cql_todo + _cqlsh_todo }}"
-      look: "{{ _look }}"
+      run_notes: "{{ _run_notes }}"
       run_time: "{{ _import_run_time | default('') }}"  # (the head of each report: rewritten at each run)
     _report: >-
       {{ _layout | community.cassandra.cassandra_import_report(written=_report_args.written,
@@ -1276,7 +1274,7 @@
            inventory=_report_args.inventory, hosts=_report_args.hosts, cwd=_report_args.cwd,
            allow_unread=_report_args.allow_unread | bool,
            self_check_error=_self_check_error | default(''), changes=_changes, todo=_report_args.todo,
-           look=_report_args.look, run_time=_report_args.run_time | default(''), build=true,
+           run_notes=_report_args.run_notes, run_time=_report_args.run_time | default(''), build=true,
            convergence=_convergence) | join(_newline) }}
     # report.details.txt: what report.txt leaves out (the settings, versions, convergence, OS, each node's lines)
     _report_details: >-
@@ -1287,7 +1285,7 @@
            inventory=_report_args.inventory, hosts=_report_args.hosts, cwd=_report_args.cwd,
            allow_unread=_report_args.allow_unread | bool,
            self_check_error=_self_check_error | default(''), changes=_changes, todo=_report_args.todo,
-           look=_report_args.look, run_time=_report_args.run_time | default(''), build=true,
+           run_notes=_report_args.run_notes, run_time=_report_args.run_time | default(''), build=true,
            convergence=_convergence, details=true) | join(_newline) }}
     # CONVERGENCE (report.txt, FOR INFO): how far the cluster is from one group, every setting in group_vars (what to
     # change, and how); output only: the inventory is written as it is
@@ -1591,16 +1589,10 @@
         _layout: "{{ _layout_over }}"
         _user_files: "{{ _theirs }}"
 
-    # a file of yours at a path the import writes is replaced (kept as <file>.<date>~): its values are not
-    # yours any more (laid out without it)
-    - name: Keep your files the import does not write over
-      no_log: "{{ not import_debug | default(false) | bool }}"
-      ansible.builtin.set_fact:
-        _user_files: "{{ _user_files | selectattr('path', 'in', _layout.user_paths) | list }}"
-
     # Each node read: what the roles would write with the inventory's variables
     # (read back from the files about to be written, over the roles' defaults,
-    # with the node's facts), against the node's files, setting by setting
+    # with the node's facts), against the node's files, setting by setting; your files with them, but one at a path
+    # the import writes (replaced, kept as <file>.<date>~: its values are not yours any more)
     - name: Say the self-check runs
       ansible.builtin.debug:
         msg: "Comparing with what the roles would write (self-check)..."
@@ -1613,10 +1605,12 @@
           no_log: "{{ not import_debug | default(false) | bool }}"
           ansible.builtin.set_fact:
             _self_check: >-
-              {{ (_user_files | default([]) + _files) | community.cassandra.cassandra_import_self_check_nodes(
+              {{ (_yours + _files) | community.cassandra.cassandra_import_self_check_nodes(
                    hosts=_layout.hosts, nodes=_nodes, names=_layout.names,
                    data=hostvars | community.cassandra.cassandra_import_host_vars(_nodes | selectattr('read') | map(attribute='host') | list),
                    inventory_dir=_dir) }}
+          vars:
+            _yours: "{{ _user_files | default([]) | selectattr('path', 'in', _layout.user_paths) | list }}"
       rescue:
         - name: Keep why for the report
           ansible.builtin.set_fact:
@@ -2034,7 +2028,7 @@
                inventory=_report_args.inventory, hosts=_report_args.hosts, cwd=_report_args.cwd,
                allow_unread=_report_args.allow_unread | bool,
                self_check_error=_self_check_error | default(''), changes=_changes, todo=_report_args.todo,
-               look=_report_args.look, run_time=_report_args.run_time | default(''), build=true,
+               run_notes=_report_args.run_notes, run_time=_report_args.run_time | default(''), build=true,
                screen=true, strict=import_strict | default(true) | bool,
                shareable=import_report_shareable | default(false) | bool) }}
       vars:

@@ -1,8 +1,8 @@
 from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
-# The settings that weaken the cluster, said by health_check (SETTINGS TO REVIEW) and the import report (a table: one row per
-# setting), two lines per finding, each silenced on a node by cassandra_settings_kept_on_purpose.
+# The settings that weaken the cluster, said by health_check (SETTINGS TO REVIEW) and drift (WORTH A LOOK), two lines
+# per finding, each silenced on a node by cassandra_settings_kept_on_purpose.
 
 import os
 
@@ -63,8 +63,23 @@ def test_an_unknown_id_is_said():
     lines = cassandra_suspicious_settings({"node4": {KEPT: ["auto_bootstrap", "heap_size"]}, "node5": {KEPT: "auto_bootstrap"}})
     assert lines == ["%s: no check is called auto_bootstrap (node4, node5); the ids are auto_bootstrap_false, replace_address,"
                      " heap_size, allow_all_authenticator, failure_policy_ignore, large_sizes, jmx_passwords_readable,"
-                     " medusa_secrets_readable, jvm_options" % KEPT]
+                     " medusa_secrets_readable, jvm_options, later_stock, thp, data_readahead, unit_restart, medusa_not_set_up" % KEPT]
     assert KEPT == "cassandra_settings_kept_on_purpose"
+    # drift's ids on what the nodes run are known too
+    assert cassandra_suspicious_settings({"node4": {KEPT: ["thp", "data_readahead"]}}) == []
+
+
+def test_set_twice_for_health_check_not_for_the_plans():
+    # (audit) health_check's rows say an option set again (the import's check); the plans' checks (twice false) do not
+    values = {"cassandra_version": "50x", "cassandra_java_version": "17", "cassandra_jvm_extra_options": ["-Xss1024M"],
+              "cassandra_jvm17_extra_options": ["-Xss256k"]}
+    lines = cassandra_suspicious_settings({"node4": values})
+    assert lines[0].startswith("node4: -Xss1024M (cassandra_jvm_extra_options, Java 17): set again by -Xss256k")
+    assert lines[0].endswith("(unable to create native thread)") and lines[1].startswith("  remove it from")
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_jvm_options import cassandra_jvm_option_checks
+    options = dict((k, v) for k, v in values.items() if k.endswith("_options"))
+    assert not [m for m in cassandra_jvm_option_checks(options, "50x", "17") if "set again" in m]
+    assert [m for m in cassandra_jvm_option_checks(options, "50x", "17", twice=True) if "set again" in m]
 
 
 @pytest.mark.parametrize("values, found", [
@@ -79,14 +94,10 @@ def test_an_unknown_id_is_said():
      [("replace flag -Dcassandra.replace_address_first_boot=10.0.0.9 in cassandra_service_environment.JVM_EXTRA_OPTS on"
        " node4: " + WIPED,
        "remove -Dcassandra.replace_address_first_boot=10.0.0.9 from cassandra_service_environment.JVM_EXTRA_OPTS")]),
-    # a line of cassandra-env.sh no variable covers (the import's hand edits): the line, its quote out of the flag
-    ({"_cassandra_suspicious_lines": ['JVM_OPTS="$JVM_OPTS -Dcassandra.replace_address=10.0.0.9"']},
-     [("replace flag -Dcassandra.replace_address=10.0.0.9 in the node's config on node4: " + BOOTSTRAPPED,
-       'remove the line JVM_OPTS="$JVM_OPTS -Dcassandra.replace_address=10.0.0.9"')]),
     # commented out: sets nothing
-    ({"_cassandra_suspicious_lines": ['#JVM_OPTS="$JVM_OPTS -Dcassandra.replace_address=10.0.0.9"',
-                                      "#-Dcassandra.replace_address=listen_address or broadcast_address of dead node"],
-      "cassandra_jvm_extra_options": ["# -Dcassandra.replace_address_first_boot=10.0.0.9"]}, []),
+    ({"cassandra_jvm_extra_options": ["# -Dcassandra.replace_address_first_boot=10.0.0.9",
+                                      "#-Dcassandra.replace_address=listen_address or broadcast_address of dead node"]},
+     []),
     ({"cassandra_jvm_extra_options": ["-Dcassandra.ring_delay_ms=1000"]}, []),
     # quoted: shown without its quotes
     ({"cassandra_jvm_extra_options": ['-Dcassandra.replace_address="10.0.0.9"']},
@@ -287,11 +298,11 @@ def test_medusa_secrets_readable(values, found):
 
 
 def test_a_jvm_option_worth_a_look_moved_from_the_plans():
-    # (owner, 2026-11-26: what deserves a look on a running cluster is health_check's, drift says it no more)
+    # (owner, 2026-11-26: health_check's; 2026-11-30: drift's WORTH A LOOK too; no capital, as the other rows)
     biased = {"cassandra_jvm_extra_options": ["-XX:-UseBiasedLocking"], "cassandra_java_version": "17"}
     lines = cassandra_suspicious_settings({"n1": dict(biased), "n2": dict(biased), "n3": {}})
     assert lines[0].startswith("n1, n2: -XX:-UseBiasedLocking (cassandra_jvm_extra_options, Java 17): biased locking")
-    assert lines[1] == ("  Fix or remove it in cassandra_jvm_extra_options: it is kept as it is until then; kept on"
+    assert lines[1] == ("  fix or remove it in cassandra_jvm_extra_options: it is kept as it is until then; kept on"
                         " purpose: list jvm_options in cassandra_settings_kept_on_purpose")
     kept = dict(biased, cassandra_settings_kept_on_purpose=["jvm_options"])
     assert cassandra_suspicious_settings({"n1": kept}) == []

@@ -198,7 +198,7 @@ def test_the_node_does_not_keep_a_file_its_java_does_not_read():
     assert entry["keep"]["cassandra_config_keep_files"] == ["cassandra.yaml"]
 
 
-def test_the_warnings_to_review_once_for_all_the_nodes():
+def test_a_jvm_option_worth_a_look_is_drifts_not_the_reports():
     config = cassandra_config_import(node_files("50x", cassandra_jvm_extra_options=["-Xss1024M"]), "50x", FACTS,
                                      java="17")
     nodes = []
@@ -209,9 +209,12 @@ def test_the_warnings_to_review_once_for_all_the_nodes():
     assert not [n for n in nodes[0]["notes"] if "WARNING" in n]  # in the TODO only, as the rejected keys
     layout = cassandra_inventory_layout(nodes, "c")
     lines = cassandra_import_report(layout, ["c.yml", "."], "report.txt", {}, True, width=400, in_git=False)
-    option, dummy, why = config["jvm_warnings"][0].partition("): ")
-    at = lines.index("    %s)   all (2 nodes)" % option)  # (under WORTH A LOOK, once for both)
-    assert lines[at + 1] == "      " + why and next(i for i, line in enumerate(lines) if line.startswith("==== WORTH A LOOK =")) < at
+    option = config["jvm_warnings"][0].partition(" (")[0]
+    assert option == "-Xss1024M" and not [line for line in lines if "1 GiB of stack" in line]
+    # (2026-11-30) drift's WORTH A LOOK says it, from the inventory the import wrote
+    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_worth_a_look import findings
+    found = findings(dict((n["name"], n["vars"]) for n in nodes))
+    assert [f.nodes for f in found if f.what.startswith("-Xss1024M")] == [["node1", "node2"]]
 
 
 def test_self_check_names_the_file_a_41_on_java_17_reads():

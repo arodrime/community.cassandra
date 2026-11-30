@@ -61,7 +61,9 @@ Conventions
     Add node4, node5 into dc1? Answer yes or no:
 
   The cluster's posture (no authentication on a reachable address, the heap, a failure policy ``ignore``...) is not
-  the operation's business: ``health_check`` says it, in its ``SETTINGS TO REVIEW`` block.
+  the operation's business: ``health_check`` says it, in its ``SETTINGS TO REVIEW`` block, and ``drift`` in its
+  ``WORTH A LOOK`` section (with what the nodes run beside their settings: THP, the read-ahead...). Nor is it
+  ``import_cluster``'s: the import says what it imported.
 - **Warnings**: one style, ``WARNING  what`` (the keyword first, two spaces, as the verdict words), two lines at
   most, the second under the text with the way out; each one said once per run, where it is decided (a plan's
   warnings not again in its recap, which says how many are above: ``3 warnings in the plan above (node2, node3).``).
@@ -446,8 +448,7 @@ Task variables the callback reads, each a literal ``true`` in the task's own ``v
 
 Colours (Ansible's, so ``ANSIBLE_NOCOLOR``, ``ANSIBLE_FORCE_COLOR`` and an output that is not a terminal apply):
 
-- **green** (ok): ``DONE``, ``HEALTHY``, ``NOTHING TO DO``, ``READY``, ``IMPORT ...`` with ``nothing to act on``
-  on the line under it (and its rows), a ``CHECK`` with
+- **green** (ok): ``DONE``, ``HEALTHY``, ``NOTHING TO DO``, ``READY``, a ``CHECK`` with
   nothing left to do, ``ALL 5 NODES UP``, the help's operation names;
 - **yellow** (change): a ``CHECK`` that says what a real run would do, ``← differs``, ``will be reset``,
   ``DELETED``, what a node would get, will get or got (``node1  would apply, then restart``, ``node1  will apply``,

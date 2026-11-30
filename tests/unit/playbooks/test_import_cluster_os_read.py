@@ -27,7 +27,9 @@ def tasks():
 
 
 def script():
-    return shell_script(next(t for t in tasks() if t.get("name") == "Read the OS tuning"))
+    """The read as the import runs it: whole (the guards of drift's brief read left out)."""
+    return re.sub(r"(?m)^\{% (if not _os_brief.*|endif) %\}\n", "",
+                  shell_script(next(t for t in tasks() if t.get("name") == "Read the OS tuning")))
 
 
 def test_every_record_kind_read_is_printed():

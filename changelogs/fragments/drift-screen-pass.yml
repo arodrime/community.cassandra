@@ -6,9 +6,7 @@ minor_changes:
     no longer says what going back to the default costs nor counts the settings by area. BETWEEN NODES no longer
     says what giving the nodes one value costs (whether ``apply_config`` restarts is its ``--check``'s to say): the
     report and ``drift_details`` show the same table as the screen, every setting. NEXT names ``drift_fix --check``
-    when it can align a setting, and ``health_check``. WORTH A LOOK and the JVM
-    option warning are no longer drift's: ``health_check``'s SETTINGS TO REVIEW says them (FIXES stays in the
-    report).
+    when it can align a setting, and ``health_check`` (FIXES stays in the report).
   - >-
     ``health_check`` - SETTINGS TO REVIEW also says a JVM option worth a look for the node's Java (``jvm_options``:
     ``-XX:-UseBiasedLocking`` on Java 17, a ``-Xss`` far from the usual range), as the plans of the operations do.

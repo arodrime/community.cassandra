@@ -20,10 +20,11 @@ cassandra_jmx_username: ""
 cassandra_jmx_password: ""
 cassandra_jmx_password_file: ""
 
-# The settings that weaken the cluster (health_check's SETTINGS TO REVIEW, the import
-# report) a node keeps on purpose, by the id of their check, e.g. [heap_size]:
+# The settings that weaken the cluster (health_check's SETTINGS TO REVIEW, drift's
+# WORTH A LOOK) a node keeps on purpose, by the id of their check, e.g. [heap_size]:
 # auto_bootstrap_false, replace_address, heap_size, allow_all_authenticator,
-# failure_policy_ignore, large_sizes, jmx_passwords_readable, medusa_secrets_readable
+# failure_policy_ignore, large_sizes, jmx_passwords_readable, medusa_secrets_readable,
+# jvm_options, later_stock; drift's only: thp, data_readahead, unit_restart, medusa_not_set_up
 cassandra_settings_kept_on_purpose: []
 # add_node and replace_node check the new hosts before installing anything
 # (root access, directories and their mounts, Pythons, packages and their

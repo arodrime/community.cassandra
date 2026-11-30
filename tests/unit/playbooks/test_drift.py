@@ -98,7 +98,8 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
                  "NOT CHECKED  the nodes", "  -e drift_nodes=false: the inventory alone, no node contacted",
                  "BETWEEN NODES  prod  2 settings differ in the inventory",
                  "OFF STOCK  prod  7 inventory settings not at the default (in the report)",
-                 "NEXT", "  settings to review (what could weaken the cluster):",
+                 "NEXT", "  the cluster's health, live:",
+                 "  the settings only: the nodes were not read (-e drift_nodes=false)",
                  "  kept by hand (cassandra_config_keep_files): logback.xml on db1 (1 node)"]:
         assert line in shown, (line, output)
     # (the heap, sized for the machine, and the data dir, a data move: by hand, no drift_fix named)
@@ -218,15 +219,34 @@ def test_the_compare_summed_up_in_sync():
         "  the settings themselves, before and after (changing nothing):", "    CMD"]
     # the head: how many nodes are not in sync (the OS-only one too)
     verdict = render(play["vars"]["_verdict"], dict(variables, _compared=True,
-                                                    _cassandra_drift_report={"counts": {"stock": 2, "between": 0, "kept": 1}}))
+                                                    _cassandra_drift_report={"counts": {"stock": 2, "between": 0, "kept": 1, "look": 0}}))
     assert verdict == "2 settings off stock, nodes alike, 1 file kept by hand, 2 nodes differ from the inventory"
     alike = dict((n, {"cassandra_apply_config_todo": False, "_cassandra_apply_config_stops": []}) for n in HOSTVARS)
     verdict = render(play["vars"]["_verdict"], dict(variables, hostvars=alike, _compared=True,
-                                                    _cassandra_drift_report={"counts": {"stock": 0, "between": 1, "kept": 0}}))
+                                                    _cassandra_drift_report={"counts": {"stock": 0, "between": 1, "kept": 0, "look": 0}}))
     assert verdict == "at stock, 1 differs between nodes, in sync"
     verdict = render(play["vars"]["_verdict"], dict(variables, _compared=False,
-                                                    _cassandra_drift_report={"counts": {"stock": 1, "between": 0, "kept": 0}}))
+                                                    _cassandra_drift_report={"counts": {"stock": 1, "between": 0, "kept": 0, "look": 0}}))
     assert verdict == "1 setting off stock, nodes alike, nodes not checked"
+    verdict = render(play["vars"]["_verdict"], dict(variables, _compared=False, _cassandra_drift_report={
+        "counts": {"stock": 1, "between": 0, "kept": 0, "look": 2}}))
+    assert verdict == "1 setting off stock, nodes alike, 2 worth a look, nodes not checked"
+
+
+def test_what_worth_a_look_reads_on_the_nodes():
+    # import_cluster's OS script and the unit's Restart= line, read on each node; a node not read: left out
+    play = find_play(load("drift.yml"), "Drift")
+    hostvars = {"db1": {"cassandra_drift_os": {"rc": 0, "stdout_lines": [
+        "thp|enabled|[always] madvise never", "thp|defrag|always defer defer+madvise [madvise] never",
+        "unit_restart=on-failure"]}}, "db2": {"cassandra_drift_os": {"unreachable": True}}, "db3": {}}
+    reads = render(play["vars"]["_reads"], dict(trusted(play["vars"]), hostvars=hostvars, _nodes=["db1", "db2", "db3"]))
+    assert reads == {"db1": hostvars["db1"]["cassandra_drift_os"]["stdout_lines"]}  # (plugin_utils parses them)
+    # the play that reads them: read only, on the nodes only when they are compared
+    read = find_play(load("drift.yml"), "Read the OS tuning")
+    task = read["tasks"][1]  # (after the own facts)
+    assert task["check_mode"] is False and task["changed_when"] is False and task["failed_when"] is False
+    assert task["timeout"] and task["ignore_errors"] is True and task["vars"]["_os_brief"] is True
+    assert "drift_nodes | default(true) | bool else []" in read["hosts"]
 
 
 def test_a_node_the_compare_did_not_reach_is_not_in_sync():
@@ -241,7 +261,7 @@ def test_a_node_the_compare_did_not_reach_is_not_in_sync():
         "NOT ALL COMPARED  1 node not compared", "  db1  not compared: the compare gave no result for it",
         "  db2, db3  in sync", "  WAY OUT  run drift again, then look at the run's output above for it"]
     verdict = render(play["vars"]["_verdict"], dict(variables, _compared=True,
-                                                    _cassandra_drift_report={"counts": {"stock": 0, "between": 0, "kept": 0}}))
+                                                    _cassandra_drift_report={"counts": {"stock": 0, "between": 0, "kept": 0, "look": 0}}))
     assert verdict == "at stock, nodes alike, 1 node not compared"
 
 
@@ -265,7 +285,7 @@ def test_a_stop_ends_the_compare_and_is_said_not_in_sync():
         "  db1, db2  not compared (apply_config stops first)",
         "  apply_config would stop before any change (a procedure of its own first):", "    " + stops[0]]
     verdict = render(play["vars"]["_verdict"], dict(variables, _compared=True,
-                                                    _cassandra_drift_report={"counts": {"stock": 0, "between": 0, "kept": 0}}))
+                                                    _cassandra_drift_report={"counts": {"stock": 0, "between": 0, "kept": 0, "look": 0}}))
     assert verdict == "at stock, nodes alike, apply_config would stop before any change, 2 nodes not compared"
 
 

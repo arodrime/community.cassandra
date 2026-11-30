@@ -37,11 +37,31 @@ BETWEEN NODES  uat  3 settings differ in the inventory
   after an inventory edit:
     ansible-playbook -i inventories/prod.yml community.cassandra.apply_config --check --diff
 
+WORTH A LOOK  uat  2 findings
+ 
+  batch_size_fail_threshold 6400KiB (Cassandra's default: 50KiB)
+    nodes:   all (24 nodes)
+    why:     a batch this big is accepted, and a big batch weighs on the memory
+             of the node that coordinates it
+    to do:   lower cassandra_batch_size_fail_threshold, once the applications
+             are known not to need it, then apply_config (nodes added later get
+             it too)
+    id:      large_sizes
+ 
+  medusa.ini is set to mode 0644 in the inventory
+    nodes:   all (24 nodes)
+    why:     users other than their owner can read Medusa's secrets
+    to do:   remove cassandra_medusa_config_mode (the default is 0600), then
+             apply_config
+    id:      medusa_secrets_readable
+ 
+  to keep a finding as it is: add its id to cassandra_settings_kept_on_purpose
+
 OFF STOCK  uat  135 inventory settings not at the default (in the report)
 
 NEXT
   give the nodes one value, in the inventory (what it would write):
     ansible-playbook -i inventories/prod.yml community.cassandra.drift_fix --check
-  settings to review (what could weaken the cluster):
+  the cluster's health, live:
     ansible-playbook -i inventories/prod.yml community.cassandra.health_check
 

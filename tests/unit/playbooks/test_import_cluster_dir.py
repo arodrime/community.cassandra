@@ -316,8 +316,10 @@ def test_next_commands_without_i_on_the_default_inventory():
 
 def test_user_files_counted_are_the_layouts():
     # the user's files at a path the import writes are replaced: left out of the self-check too
-    keep = TASKS["Keep your files the import does not write over"]["ansible.builtin.set_fact"]["_user_files"]
-    assert render(keep, _user_files=[{"path": "group_vars/c/main.yml"}, {"path": "group_vars/all/x.yml"}],
+    kept = "_user_files | default([]) | selectattr('path', 'in', _layout.user_paths) | list"
+    check = TASKS["Render what the roles would write, and compare with the nodes' files"]
+    assert check["vars"]["_yours"] == "{{ %s }}" % kept and "(_yours + _files)" in check["ansible.builtin.set_fact"]["_self_check"]
+    assert render("{{ %s }}" % kept, _user_files=[{"path": "group_vars/c/main.yml"}, {"path": "group_vars/all/x.yml"}],
                   _layout={"user_paths": ["group_vars/all/x.yml"]}) == [{"path": "group_vars/all/x.yml"}]
 
 
@@ -913,8 +915,8 @@ def test_dirs_there_left_alone(stat, created):
     assert render("{{ %s }}" % task["when"], item=item) is created
 
 
-def test_a_configured_inventory_not_read_is_worth_a_look(tmp_path):
-    # -i <node>, while ansible.cfg names an inventory on disk: its variables did not apply, the report says so
+def test_a_configured_inventory_not_read_is_said(tmp_path):
+    # -i <node>, while ansible.cfg names an inventory on disk: its variables did not apply, the report's head says so
     configured = tmp_path / "inventories"
     (configured / "group_vars" / "all").mkdir(parents=True)
 
@@ -922,16 +924,16 @@ def test_a_configured_inventory_not_read_is_worth_a_look(tmp_path):
         variables = dict(_layout={"cluster_group": "prod"}, ansible_inventory_sources=sources, default_list=default_list)
         variables["_inventory_unread"] = render(WRITE_VARS["_inventory_unread"].replace(
             "lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST')", "default_list"), **variables)
-        return render(WRITE_VARS["_look"], **variables)
+        return render(WRITE_VARS["_run_notes"], **variables)
 
     found = look(["node1,"], [str(configured)])
-    assert found == [["the inventory of ansible.cfg (%s) was not read: this run had -i node1," % configured.resolve(),
-                      "its variables did not apply to this run (e.g. cassandra_cqlsh_command in its group_vars); to"
-                      " import with them: run without -i, with -e cassandra_hosts=prod"]]
+    assert found == [["the inventory of ansible.cfg (%s) was not read: this run had -i" % configured.resolve(),
+                      "to import with its variables: run without -i, with -e cassandra_hosts=prod"]]
     assert look([str(configured)], [str(configured)]) == []  # read: nothing to say
     assert look([str(configured), "node1,"], [str(configured)]) == []
     assert look(["node1,"], [str(tmp_path / "absent")]) == []  # none on disk
     assert look(["node1,"], ["/etc/ansible/hosts"]) == []  # the stock default
     assert look([str(tmp_path)], [str(configured)]) == []  # another inventory of files: your choice
-    assert WRITE_VARS["_report_args"]["look"] == "{{ _look }}"
-    assert all(t.count("look=_report_args.look") for t in [WRITE_VARS["_report"], WRITE_VARS["_report_details"]])
+    assert WRITE_VARS["_report_args"]["run_notes"] == "{{ _run_notes }}"
+    assert all(t.count("run_notes=_report_args.run_notes") for t in [WRITE_VARS["_report"],
+                                                                     WRITE_VARS["_report_details"]])

@@ -2,7 +2,7 @@
 # GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
 """cassandra_suspicious_settings: {node: its variables} -> the findings of
 SUSPICIOUS on some nodes (the health_check playbook's SETTINGS TO REVIEW block and the
-import_cluster report say them; nothing is refused), two lines each: the
+drift playbook's WORTH A LOOK say them; nothing is refused), two lines each: the
 setting, its value, the nodes and why it matters; what to do, and how to keep
 it on purpose (cassandra_settings_kept_on_purpose)."""
 
@@ -13,14 +13,15 @@ import re
 
 from ansible.module_utils.parsing.convert_bool import boolean
 
-from ansible_collections.community.cassandra.plugins.filter.cassandra_jvm_options import cassandra_jvm_option_checks
+from ansible_collections.community.cassandra.plugins.filter.cassandra_jvm_options import (
+    DEFAULT_JAVA, _template_options, cassandra_jvm_option_checks)
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_jvm_options as jvm
+from ansible_collections.community.cassandra.plugins.filter.cassandra_settings import LATER_STOCK
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import as_bool
 
 KEPT = "cassandra_settings_kept_on_purpose"
-# lines a node has that no variable covers (the import's hand edits), checked as its extra JVM options are
-LINES = "_cassandra_suspicious_lines"
 GIB = 1024 ** 3
 LOCAL = re.compile(r"^\[?(localhost(\.localdomain)?|ip6-localhost|(::ffff:)?127\.[0-9.]+|::1|0:0:0:0:0:0:0:1)\]?$")
 REPLACE = re.compile(r"-Dcassandra\.replace_address(_first_boot)?=([\"']?)([^\s\"']*)\2")
@@ -48,11 +49,11 @@ def _replace(values, node):
     if not node["member"]:
         return []
     found = []
-    places = [(var, values.get(var), False) for var in JVM_OPTIONS] + [("the node's config", values.get(LINES), True)]
+    places = [(var, values.get(var)) for var in JVM_OPTIONS]
     environment = values.get("cassandra_service_environment")
     if isinstance(environment, dict):
-        places += [("cassandra_service_environment.%s" % k, [v], False) for k, v in sorted(environment.items())]
-    for where, lines, whole in places:
+        places += [("cassandra_service_environment.%s" % k, [v]) for k, v in sorted(environment.items())]
+    for where, lines in places:
         for line in lines if isinstance(lines, (list, tuple)) else []:
             if str(line).lstrip().startswith("#"):
                 continue  # commented out: set nothing
@@ -62,8 +63,8 @@ def _replace(values, node):
                        if not m.group(1) else
                        "the node is a member of the ring: ignored now, it would replace a node again once its data is"
                        " wiped")
-                remove = ("remove the line %s" % str(line).strip()) if whole else ("remove %s from %s" % (flag, where))
-                found.append(("replace flag %s in %s on {nodes}: %s" % (flag, where, why), remove))
+                found.append(("replace flag %s in %s on {nodes}: %s" % (flag, where, why),
+                              "remove %s from %s" % (flag, where)))
     return found
 
 
@@ -227,9 +228,8 @@ def _shown(mode):
 
 
 def _where(values, plural=False):
-    """How a finding says where a mode comes from: the node's file as the import read it, else the inventory."""
-    verb = "are" if plural else "is"
-    return verb + (" mode %s on {nodes}" if LINES in values else " set to mode %s in the inventory for {nodes}")
+    """How a finding says where a mode comes from: the inventory."""
+    return ("are" if plural else "is") + " set to mode %s in the inventory for {nodes}"
 
 
 def _jmx_passwords_readable(values, node):
@@ -274,8 +274,9 @@ def _medusa_secrets_readable(values, node):
 
 
 # the JVM options a node's Java reads that are worth a look (-XX:-UseBiasedLocking on Java 17, a -Xss far off): the
-# checks the plans of the operations warn about (preflight's), said here as the other findings
-_WAY_OUT = re.compile(r"\s+(?=(?:Fix or remove it|The role writes it) )")
+# checks the plans of the operations warn about (preflight's), said here as the other findings; and an option of the
+# extra options set again further on (the earlier one never used), as import_cluster found them
+_WAY_OUT = re.compile(r"\s+(?=(?:Fix or remove it|The role writes it|Remove it from) )")
 
 
 def _jvm_options(values, node):
@@ -284,9 +285,28 @@ def _jvm_options(values, node):
     options = dict((name, values.get(name) or []) for name in JVM_OPTIONS)
     found = []
     for text in cassandra_jvm_option_checks(options, series, java if str(java).isdigit() else "",
-                                            kept=values.get("cassandra_config_keep_files") or []):
-        finding, fix = (_WAY_OUT.split(text, 1) + [""])[:2]
-        found.append(("{nodes}: " + finding, fix.rstrip(".")))
+                                            kept=values.get("cassandra_config_keep_files") or [], twice=True):
+        finding, fix = (_WAY_OUT.split(text, 1) + [""])[:2]  # (as the other findings: no full stop, no capital)
+        found.append(("{nodes}: " + finding.rstrip("."), fix[:1].lower() + fix[1:].rstrip(".")))
+    return found
+
+
+def _later_stock(values, node):
+    """A stock line of a later release switched off (import_cluster keeps it so on a node whose file predates it):
+    in a file the node's Java reads, not kept by hand, whose template has the line."""
+    series = str(values.get("cassandra_version") or role_file("cassandra_install")["cassandra_version"])
+    java = str(values.get("cassandra_java_version") or (values.get("cassandra_java_versions") or {}).get(series, ""))
+    java = java if java.isdigit() else DEFAULT_JAVA.get(series, "")
+    kept = values.get("cassandra_config_keep_files") or []
+    found = []
+    for name, lines in sorted(LATER_STOCK.items()):
+        if name in kept or name not in jvm.read_files(series, java):
+            continue
+        removed = "cassandra_%s_removed_options" % name.split("-")[0]
+        stock = set(line for dummy, line in _template_options(series, name) if line)
+        for line in [line for line in lines if line in (values.get(removed) or []) and line in stock]:
+            found.append(("{nodes}: %s not in %s (switched off in %s): %s" % (line, name, removed, lines[line][0]),
+                          "to have it: take it out of %s, then apply_config" % removed))
     return found
 
 
@@ -302,10 +322,16 @@ SUSPICIOUS = [
     ("jmx_passwords_readable", _jmx_passwords_readable),
     ("medusa_secrets_readable", _medusa_secrets_readable),
     ("jvm_options", _jvm_options),
+    ("later_stock", _later_stock),
 ]
 
 
-def _kept(values):
+# the ids of drift's WORTH A LOOK findings on what the nodes run (plugin_utils/cassandra_worth_a_look.py), kept on
+# purpose as the settings' ones
+OS_IDS = ("thp", "data_readahead", "unit_restart", "medusa_not_set_up")
+
+
+def kept_ids(values):
     """The ids of cassandra_settings_kept_on_purpose: a list, or a comma-separated string (anything else: none)."""
     kept = values.get(KEPT)
     if isinstance(kept, str):
@@ -324,7 +350,7 @@ def suspicious(nodes, members=None):
         texts = {}
         for name, values in (nodes or {}).items():
             values = values or {}
-            if row in _kept(values):
+            if row in kept_ids(values):
                 continue
             node = {"name": str(name), "member": members is not None and str(name) in members}
             for text, fix in check(values, node):
@@ -346,10 +372,10 @@ def finding_lines(row, names, text, fix, who=None):
 
 def unknown_kept(nodes):
     """[(an id of cassandra_settings_kept_on_purpose no row has, the nodes)]: a typo silences nothing."""
-    ids = set(row for row, dummy in SUSPICIOUS)
+    ids = set(row for row, dummy in SUSPICIOUS) | set(OS_IDS)
     found = {}
     for name, values in (nodes or {}).items():
-        for a in sorted(_kept(values or {}) - ids - set([""])):
+        for a in sorted(kept_ids(values or {}) - ids - set([""])):
             found.setdefault(a, []).append(str(name))
     return sorted(found.items())
 
@@ -358,7 +384,8 @@ def unknown_lines(nodes, who=None):
     """A line per id of cassandra_settings_kept_on_purpose no check has: "cassandra_settings_kept_on_purpose: no
     check is called X (node4); the ids are ..."."""
     return ["%s: no check is called %s (%s); the ids are %s" % (
-        KEPT, a, (who or out.nodes)(names), ", ".join(row for row, dummy in SUSPICIOUS)) for a, names in unknown_kept(nodes)]
+        KEPT, a, (who or out.nodes)(names), ", ".join([row for row, dummy in SUSPICIOUS] + list(OS_IDS)))
+        for a, names in unknown_kept(nodes)]
 
 
 def cassandra_suspicious_settings(nodes, members=None):

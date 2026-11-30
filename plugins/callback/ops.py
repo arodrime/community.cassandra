@@ -205,7 +205,7 @@ _COLOURS = (
     (re.compile(r"ALL \d+ NODES? UP$"), "COLOR_OK"),
     (re.compile(r"CHECK\b.*\bwould\b"), "COLOR_CHANGED"),  # something left to do
     (re.compile(r"(NOT IN SYNC|NOT ALL COMPARED|NONE COMPARED)  "), "COLOR_CHANGED"),  # (drift's: not all in sync)
-    (re.compile(r"(DONE|HEALTHY|NOTHING TO DO|READY|CHECK)\b|IMPORT \S+ .*\b(PASSED|nothing to act on)\b|IN SYNC$"),
+    (re.compile(r"(DONE|HEALTHY|NOTHING TO DO|READY|CHECK)\b|IN SYNC$"),
      "COLOR_OK"),
     (re.compile(r"NOTE\b|\[\d+/\d+\] |%s|%s" % (_PHASE.pattern, _BANNER.pattern)), "PROGRESS"),
     (_WAIT, "PROGRESS"),
@@ -345,8 +345,8 @@ def colour(line, above=None, progress=PROGRESS_COLOR, warning=None):
 
 
 def _import_head(texts, top):
-    """import_cluster's head, its first paragraph as one line, to colour its IMPORT line (texts[top]) by the
-    verdict under it: "IMPORT c1  3 nodes", "  nothing to act on" -> "IMPORT c1  3 nodes  nothing to act on"."""
+    """import_cluster's head, its first paragraph as one line, to colour its IMPORT line (texts[top]) by what is
+    under it: "IMPORT c1  3 nodes", "  1 TODO" -> "IMPORT c1  3 nodes  1 TODO"."""
     end = next((i for i in range(top + 1, len(texts)) if not texts[i].strip()), len(texts))
     return "  ".join([texts[top]] + [line.strip() for line in texts[top + 1:end]])
 

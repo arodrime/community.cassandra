@@ -1247,7 +1247,8 @@ compared``), then within 79 columns: IN SYNC (or NOT IN SYNC, NOT CHECKED with `
 nodes differ from the inventory, each node with what differs), BETWEEN NODES (in the change format of every screen:
 the variable and the line of the file it writes, a column per group of nodes when the nodes split into a few groups,
 else a row per value; each group of nodes once, by DC/rack; ten settings at most), the ``grep -Rnw`` that finds where
-the inventory's files set each one and the ``apply_config --check --diff`` to run after an edit, OFF STOCK in a line
+the inventory's files set each one and the ``apply_config --check --diff`` to run after an edit, WORTH A LOOK (below),
+OFF STOCK in a line
 (how many settings), and NEXT (``drift_fix --check`` when it can align a setting, ``health_check``). Every line is in ``reports/<cluster group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (where
 ``apply_config``'s reports are; ``cassandra_run_report_dir`` gives another dir); ``-e
 drift_details=true`` shows BETWEEN NODES and OFF STOCK whole on the screen too. They come in these sections:
@@ -1276,8 +1277,18 @@ drift_details=true`` shows BETWEEN NODES and OFF STOCK whole on the screen too. 
   options of the runs). The files kept as edited by hand (``cassandra_config_keep_files``, which
   ``import_keep_hand_edits`` sets) come last: Ansible does not manage them, their settings are the file's on the node.
 
-What deserves a look on a running cluster (a setting that could weaken it, a JVM option worth a look) is
-``health_check``'s SETTINGS TO REVIEW, not drift's. drift writes nothing and names no file anywhere: which file gives a
+- **WORTH A LOOK**: what works but deserves a look, each finding with its nodes, why, what to do and the id that
+  keeps it on purpose (``cassandra_settings_kept_on_purpose``), one fact a line: the settings ``health_check``'s
+  SETTINGS TO REVIEW finds too (a heap too small for the RAM, no authentication on a reachable address, a size far
+  over Cassandra's default, a JVM option set twice or worth a look, a later release's stock line switched off...),
+  and what the nodes run beside their settings, read on them with the brief part of ``import_cluster``'s OS script
+  (no kernel settings, limits, swap, time sync nor firewall; 120 seconds at most a node): transparent huge pages on,
+  a large read-ahead on the data SSDs (and tuned setting it again), the unit's ``Restart=`` other than
+  ``cassandra_service_restart``, Medusa installed without its ``medusa.ini``; what to do compares what the node has
+  with what the inventory gives it (kept as the node has it, or set by the next ``apply_config``). Their ids:
+  ``thp``, ``data_readahead``, ``unit_restart``, ``medusa_not_set_up``. ``-e drift_nodes=false``: the settings only.
+
+drift writes nothing and names no file anywhere: which file gives a
 node its value is Ansible's precedence. A node the compare gave no result for is said "not compared", with the way
 out; when every node compared is in sync, the verdict is ``not all compared`` (``none compared`` when no node was).
 
@@ -1646,7 +1657,7 @@ with the same effect on every node: ``--check --diff`` shows them leaving the ra
 arriving in the cluster's.
 
 The report's
-``TO REVIEW`` lists the settings that differ between nodes, each with its values and the nodes, DC or rack that
+``DIFFERENT ON SOME NODES`` lists the settings that differ between nodes, each with its values and the nodes, DC or rack that
 have them. A node's own address or hostname is written as the fact that gives it, not as a difference.
 
 Each node's ``cassandra_dc`` and ``cassandra_rack`` are the ring's. Of Cassandra's snitches, only
@@ -1704,7 +1715,7 @@ that is not a mapping or an empty one, a value that is itself a list or a mappin
 write plain (``on``, ``yes``, ``null``, a number, a key with ``:`` or ``#``) are not imported: a hand edit in the
 report.
 
-The report's TO REVIEW, then every ``health_check`` run (its SETTINGS TO REVIEW block, after the nodes' state), say the settings
+``drift`` (its WORTH A LOOK section) and every ``health_check`` run (its SETTINGS TO REVIEW block, after the nodes' state) say the settings
 that weaken the cluster, two lines per finding: the setting, its value, the nodes and why it matters, then what to
 do and how to keep it on purpose; nothing is refused, and the operation playbooks' plans do not repeat them (a
 setting ``apply_config`` writes shows in its differences table, as any other change):
@@ -1992,7 +2003,7 @@ running JVM's (then ``MOVED``, its own ``JVM_OPTS`` lines moved as above). 5.0's
 set them, and works the heap out with another formula when ``MAX_HEAP_SIZE`` is not set; any of these makes the
 file one hand edit, with the reason (set them in the options, ``cassandra_heap_size``, or keep the file with
 ``import_keep_hand_edits``). 5.0's always sets ``-XX:HeapDumpPath`` (``cassandra_heap_dump_dir``, the log dir by
-default), 4.x's only with ``CASSANDRA_HEAPDUMP_DIR``: said under WORTH A LOOK, not a difference. ``apply_config``
+default), 4.x's only with ``CASSANDRA_HEAPDUMP_DIR``: not a difference. ``apply_config``
 writes 5.0's file with no restart and says under the node what the JVM gets at its next restart
 (``next restart: -XX:HeapDumpPath=<dir>/cassandra-<start>-pid<pid>.hprof added (no effect now)``).
 A ``JVM_OPTS`` line of ``cassandra-env.sh`` only in the branch of its ``LOCAL_JMX`` test the running JVM did not take
@@ -2049,7 +2060,7 @@ one ``jvm<N>-server.options`` (4.x: ``jvm8`` on Java 8, else ``jvm11``; 5.0: ``j
 The extra options of another one (a heap in ``jvm11-server.options`` on Java 17) are imported as they are: the role
 writes that file the same, and the JVM keeps not reading it. An option worth a look (``-Xss``
 far from the usual 256k to 1m, ``-XX:-UseBiasedLocking`` on Java 17, an option set twice with another value: the
-JVM takes the last one, the other is never used) is imported as it is, under the report's TO REVIEW saying why and
+JVM takes the last one, the other is never used) is imported as it is; ``drift`` (WORTH A LOOK) and ``health_check`` say why and
 which variable to change; ``preflight`` warns the same way, and a Java change
 (``update_java``, ``upgrade``) is refused while the options that Java reads hold one it does not start with;
 ``update_java`` and an ``upgrade`` to another series also while the options file the node then reads is in
@@ -2233,44 +2244,45 @@ Your own variables files in the inventory directory (``group_vars/all/*.yml``, a
 and hosts) apply to the hosts too: the import takes them into account, for the variables it reads from the nodes
 (not the ones it cannot read, listed under ``FOR INFO``, nor confirmations and restart switches). Each node gets
 its live value: written where yours would change it, not written again where yours already gives it; the self-check
-reads them too. Every node whose live value differs from yours is listed under ``TO REVIEW``
+reads them too. Every node whose live value differs from yours is listed in ``report.details.txt`` (FOR INFO)
 (kept as found: delete the line the import wrote to apply your standard). A template of yours is compared node by
 node when the import can work it out, as Ansible would render it for that node: the address and host name facts the
 import writes itself, the node's name, and the variables your files and the node give (a list of JMX users whose
 passwords are ``"{{ vault_... }}"`` of your own vaulted file, ``cassandra_{{ cassandra_cluster_name }}``); what it
 can't compare (a fact, a filter, an inline vaulted value of yours, a vaulted file without the vault password, a
-default made of facts) is listed under ``TO REVIEW``. Not read: the groups your own hosts files give these hosts, and the variables written in
+default made of facts) is said in the head, under ``in sync with Ansible``. Not read: the groups your own hosts files give these hosts, and the variables written in
 hosts files; keep your settings in ``group_vars/all``. Then ``apply_config --check --diff`` changes nothing.
 
 The import writes two files, for a reader who may be new to Cassandra and to the collection. ``report.txt`` says
-what to do and what is worth a look, by urgency, always in the same order, each section under its title in a rule
-(``==== TODO ====``). Its head is the ``IMPORT orders  12 nodes`` line, then the verdict on the line under it with its
-counts below (``4 entries to act on``, then ``1 TODO``, ``2 hand-edit entries``, ``1 file left as is``; ``3 entries to
-review`` when there is nothing to do; ``nothing to act on``), the
-self-check (``passed``, or ``not passed yet: TODO step 2``), the files written and where the report is; then:
+what was imported and what to do, by urgency, always in the same order, each section under its title in a rule
+(``==== TODO ====``). Its head is the ``IMPORT orders  12 nodes`` line (``--check: inventory not written`` on it
+under ``--check`` when it fits in the line, else under it), how many TODO steps there are (``1 TODO``, none when there is nothing to do), in sync with
+Ansible (``yes``, ``no``, or ``not all verified`` with what was not: nodes not read, files kept by hand; values not
+compared, vaulted files not read and the settings of your files the nodes' values were kept over whatever the
+answer), the self-check (``passed``, or ``not passed yet: TODO step 2``), the files written
+and where the report is; then:
 
 - ``TODO``: what to do before using the inventory, one numbered step each, with why, the command to copy (paths
   from the current directory; the import command again with ``-e import_force=true``) and what to check
   after: nodes not read (what importing without them means), settings their Cassandra rejects, a self-check that failed (its ``SELF-CHECK``
-  right under it), your files that still win over the import, passwords written in clear,
-  files of an earlier import of unknown origin, the CQL login;
-- ``WORTH A LOOK``: what was seen that weakens the cluster or deserves a look, each with what to do: the settings of
-  the checks ``health_check`` makes too (``cassandra_settings_kept_on_purpose``), what the import saw on the nodes
-  (transparent huge pages on, a large read-ahead on the data SSDs and tuned setting it again, ``Restart=no`` in
-  Cassandra's unit, Medusa installed without its ``medusa.ini``), the Java options worth a look, your values the nodes
-  do not have, what could not be compared;
+  right under it), your files that still win over the import, a snippet of yours no longer read, a replace flag in
+  a file kept by hand, passwords written in clear, files of an earlier import of unknown origin, the CQL login (the
+  inventory of ``ansible.cfg`` a ``-i`` run did not read: a paragraph of the head, with its way out);
 - ``HAND EDITS``: the lines changed by hand that ``apply_config`` would put back (keep a file with
   ``-e import_keep_hand_edits=<its file>``), the ones moved to variables;
 - ``DIFFERENT ON SOME NODES``: a table per setting, every value with its nodes, where each is set, and how to give
   every node one value: the files to edit, what then happens on the nodes (restart or not) and the command to check it
   first;
-- ``LEFT AS THE NODES HAVE THEM``: each file kept by hand with the steps to give it back to Ansible (the variables
-  that carry its edits and where to set them, a node's own address said so, the variables already given; the line to
-  remove from ``cassandra_config_keep_files``; the check; the run), and what the roles leave as it is (the
-  ``*_manage: false``);
+- ``APPLY_CONFIG WILL REWRITE (no effect)``: what the next ``apply_config`` writes with no effect on the nodes;
 - ``WHAT TO DO NEXT``: the next steps, numbered (review and commit, the git step only when the inventory directory
-  is in a git work tree; the read-only checks, without ``-i`` on the inventory of ``ansible.cfg``, without
-  ``-e cassandra_hosts`` when it holds this cluster alone).
+  is in a git work tree; the read-only checks and what each should show, without ``-i`` on the inventory of
+  ``ansible.cfg``, without ``-e cassandra_hosts`` when it holds this cluster alone).
+
+What works but deserves a look (a heap too small, no authentication on a reachable address, a JVM option set twice,
+transparent huge pages on, a large read-ahead set by tuned, Medusa without its ``medusa.ini``...) is not the import's
+to say: ``drift`` says it, in its ``WORTH A LOOK`` section, and ``health_check`` the settings of it. The values the
+import kept as the nodes have them stay written in the inventory (``report.details.txt``, FOR INFO, lists them, and
+the values of your files the nodes do not have).
 
 ``report.details.txt`` (``report.check.details.txt`` under ``--check``) holds the rest, for reference: what the
 report is and the words it uses (inventory, data center and rack, self-check, ``apply_config``, ``-e``), where the

@@ -1,8 +1,8 @@
 from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
-# The import's report and the screen that ends the run: by urgency (a head with the verdict and its counts, TODO,
-# TO REVIEW, FOR INFO, what to do next), for a reader who may be new to Cassandra and to the collection.
+# The import's report and the screen that ends the run: what was imported, by urgency (a head, TODO, HAND EDITS,
+# DIFFERENT ON SOME NODES, FOR INFO, what to do next), for a reader who may be new to Cassandra and to the collection.
 
 import json
 import os
@@ -94,9 +94,9 @@ def test_node_lists_in_their_shortest_exact_form():
     assert node_list(["n1", "n2", "n3", "n5"], every, full=False) == "n1..n3, n5 (4 nodes)"
 
 
-def test_clean_import_nothing_to_act_on():
+def test_clean_import():
     lines = report([node(i) for i in range(1, 6)])
-    assert lines[:13] == ["IMPORT my_cluster  5 nodes", "  nothing to act on", "",
+    assert lines[:12] == ["IMPORT my_cluster  5 nodes", "",
                           "  in sync with Ansible: yes", "",
                           "  self-check passed",
                           "    every node read: its settings are in the inventory", "",
@@ -105,7 +105,7 @@ def test_clean_import_nothing_to_act_on():
                           "    group_vars/my_cluster*/", "",
                           "  report:  reports/my_cluster/report.txt"]
     # each section: two blank lines, its title in a rule, a blank line; what the report is: in the details
-    assert lines[13:17] == ["", "", "==== WHAT TO DO NEXT " + "=" * 79, ""]  # (the widest line: the expected one)
+    assert lines[12:16] == ["", "", "==== WHAT TO DO NEXT " + "=" * 76, ""]  # (the widest line: the details' path)
     assert lines[heading(lines, "WORDS") - 2:heading(lines, "WORDS") + 2] == ["", "", "==== WORDS " + "=" * 89, ""]
     assert not has(lines, "TODO") and not has(lines, "WORTH A LOOK") and not has(lines, "DIFFERENT ON SOME NODES")
     assert has(report([node(1)], details=True), "WHAT THIS REPORT IS")
@@ -124,9 +124,7 @@ def test_clean_import_nothing_to_act_on():
     assert after[1:] == [
         "  2. Check that the inventory changes nothing on the nodes (both commands only look):",
         "       ansible-playbook community.cassandra.apply_config --check --diff",
-        "     expected:  every node up to date in its config files (other roles' items, e.g. Medusa, packages, the"
-        " JMX users, the unit's changes since Cassandra started:",
-        "                apply_config --check shows them)",
+        "     expected:  every node up to date in its config files",
         "       ansible-playbook community.cassandra.topology --check",
         "     expected:  nothing to do"]
     lines = report([node(1)], inventory="/p/inventories", hosts="my_cluster", width=300)
@@ -144,13 +142,12 @@ def test_sections_by_urgency_and_the_counts_in_the_head():
     nodes = [node(1, hand=["cassandra.yaml, line 10:", "  - concurrent_writes: 32", "  + concurrent_writes: 48"]),
              node(2, "16G"), node(3, keep={"cassandra_config_keep_files": ["logback.xml"]}), node(4, read=False)]
     lines = report(nodes, secrets_clear=["group_vars/my_cluster/secrets.yml"])
-    assert paragraph(lines, "IMPORT") == ["IMPORT my_cluster  4 nodes (3 read)", "  5 entries to act on", "  2 TODO",
-                                          "  1 hand-edit entry", "  1 file left as is",
-                                          "  1 setting that differs between nodes"]
+    assert paragraph(lines, "IMPORT") == ["IMPORT my_cluster  4 nodes (3 read)", "  2 TODO"]
     order = [heading(lines, title) for title in ("TODO", "HAND EDITS", "DIFFERENT ON SOME NODES",
-                                                 "LEFT AS THE NODES HAVE THEM", "WHAT TO DO NEXT", "WHAT THIS REPORT IS",
-                                                 "FOR INFO", "DETAILS")]
+                                                 "WHAT TO DO NEXT", "WHAT THIS REPORT IS", "FOR INFO", "DETAILS")]
     assert order == sorted(order)
+    # what the import leaves as the nodes have it: no section of its own (in sync's rows say it)
+    assert not has(lines, "LEFT AS THE NODES HAVE THEM") and not has(lines, "WORTH A LOOK")
     # each TODO a numbered step: what, why, the command to copy, what to check after
     todo = section(lines, "TODO")
     flat = [" ".join(x.split()) for x in todo]
@@ -232,8 +229,7 @@ def test_things_to_do_and_hand_edits():
                    leftovers={"unsure": ["host_vars/old/main.yml"]},
                    self_check={"node1": {"differences": ["cassandra.yaml: concurrent_writes"], "notes": []}})
     # (a self-check not passed: a step to do, said calmly, not in red)
-    assert lines[:4] == ["IMPORT my_cluster  4 nodes (3 read)", "  6 entries to act on", "  4 TODO",
-                         "  2 hand-edit entries"]
+    assert lines[:3] == ["IMPORT my_cluster  4 nodes (3 read)", "  4 TODO", ""]
     # (a difference found: not in sync, whatever else is not verified)
     assert sync(lines) == ["  in sync with Ansible: no", "    apply_config would change 1 setting on 1 node"]
     assert paragraph(lines, "  self-check") == ["  self-check not passed yet: TODO step 2"]
@@ -277,13 +273,14 @@ def test_left_as_it_is_grouped_by_nodes():
 
 
 def test_left_alone_apart_from_installs_holds_and_values():
-    # a *_install: false, a hold, a value as the node has it: not said as *_manage: false (screen and details)
+    # a *_install: false, a hold, a value as the node has it: not said as *_manage: false (the details; the screen:
+    # the part not managed, in sync's rows, the values written in the inventory)
     keep = {"cassandra_linux_manage": False, "cassandra_install_tools": False, "cassandra_package_hold": False,
             "cassandra_log_dir": "/srv/log"}
     nodes = [node(i, keep=dict(keep)) for i in range(1, 4)]
-    left = section(report(nodes, screen=True), "LEFT AS THE NODES HAVE THEM")
-    assert "    not managed by Ansible here: OS settings   all (3 nodes)" in left
-    assert "    set to what these nodes have: cassandra_log_dir: /srv/log   all (3 nodes)" in left
+    screen = report(nodes, screen=True)
+    assert sync(screen) == ["  in sync with Ansible: not all verified", "    OS settings not managed by Ansible on 3 nodes"]
+    assert not has(screen, "LEFT AS THE NODES HAVE THEM")
     details = report(nodes, details=True)
     at = details.index("  Parts Ansible leaves as each node has them (*_manage: false)")
     assert details[at + 1:at + 8] == [
@@ -309,7 +306,10 @@ def test_check_says_the_secrets_are_not_written_yet():
 def test_screen_and_check():
     lines = report([node(i) for i in range(1, 4)], check=True, screen=True, report_file=REPORT_CHECK,
                    leftovers={"stale": ["host_vars/gone/main.yml"]})
-    assert lines[:3] == ["IMPORT my_cluster  3 nodes", "  nothing to act on", "  --check: inventory not written"]
+    assert lines[:2] == ["IMPORT my_cluster  3 nodes  --check: inventory not written", " "]
+    # too long for the head line: under it, never cut
+    narrow = report([node(i) for i in range(1, 4)], check=True, screen=True, report_file=REPORT_CHECK, width=50)
+    assert narrow[:2] == ["IMPORT my_cluster  3 nodes", "  --check: inventory not written"]
     assert paragraph(lines, "  would write:")[1:] == ["    inventories/my_cluster.yml", "    group_vars/my_cluster*/"]
     assert " " in lines[:12] and "" not in lines[:12]  # (the head's blank lines: " ", blank on the screen)
     assert "  1. Write the inventory: the same command without --check." in lines
@@ -358,20 +358,20 @@ def test_differs_from_your_group_vars_all():
         "path": "group_vars/all/standard.yml",
         "content": "cassandra_config_user: cassandra\ncassandra_config_group: cassandraops\n"}])
     lines = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=160)
-    review = section(lines, "WORTH A LOOK")
-    assert review[0:5] == [
+    assert lines[:2] == ["IMPORT my_cluster  5 nodes", ""] and not has(lines, "WORTH A LOOK")
+    # what the import kept over your values: report.details.txt, FOR INFO (not again as settings that differ)
+    details = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=160, details=True)
+    at = details.index("  Values of your files the nodes do not have, kept as the nodes have them (to apply yours, delete it"
+                       " where it is kept, then apply_config)")
+    assert details[at + 1:at + 6] == [
         "    cassandra_config_group (the group of the config files): cassandra, yours: cassandraops"
         " (group_vars/all/standard.yml)   node1, node2 (2 nodes)",
-        "      kept as the nodes have it (in host_vars/<node>/main.yml); to apply yours, delete it there, then apply_config",
+        "      kept as the nodes have it, in host_vars/<node>/main.yml",
         "",
         "    cassandra_config_user (the owner of the config files): root, yours: cassandra (group_vars/all/standard.yml)"
         "   node1, node2 (2 nodes)",
-        "      kept as the nodes have it (in host_vars/<node>/main.yml); to apply yours, delete it there, then apply_config"]
-    assert lines[:4] == ["IMPORT my_cluster  5 nodes", "  2 entries to review", "  2 things worth a look", ""]
-    # (not again as settings that differ)
-    # the screen has it too
-    screen = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, screen=True, width=160)
-    assert review[0] in screen and screen[-3:] == ["", "details: reports/my_cluster/report.details.txt", "report: reports/my_cluster/report.txt"]
+        "      kept as the nodes have it, in host_vars/<node>/main.yml"]
+    assert not has(lines, "DIFFERENT ON SOME NODES")
 
 
 def test_differs_one_line_per_file_of_yours():
@@ -383,7 +383,7 @@ def test_differs_one_line_per_file_of_yours():
     layout = cassandra_inventory_layout_over(nodes, "My Cluster", [
         {"path": "group_vars/all/s.yml", "content": "cassandra_config_user: zz\n"},
         {"path": "host_vars/node1/mine.yml", "content": "cassandra_config_user: yy\n"}])
-    text = "\n".join(cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True))
+    text = "\n".join(cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, details=True))
     assert "yours: zz (group_vars/all/s.yml)" in text and "yours: yy (host_vars/node1/mine.yml)" in text
 
 
@@ -391,8 +391,8 @@ def test_reimport_check_with_nothing_to_change():
     # the whole screen: the head, what to do next, the report's path; nothing else
     unchanged = {"changed": [], "removed": [], "existed": ["my_cluster.yml", "group_vars/my_cluster/main.yml"]}
     screen = report([node(i) for i in range(1, 4)], check=True, screen=True, changes=unchanged)
-    assert screen[:13] == [
-        "IMPORT my_cluster  3 nodes", "  nothing to act on", "  --check: inventory not written", " ",
+    assert screen[:11] == [
+        "IMPORT my_cluster  3 nodes  --check: inventory not written", " ",
         "  in sync with Ansible: yes", " ",
         "  self-check passed",
         "    every node read: its settings are in the inventory", " ",
@@ -511,7 +511,7 @@ def test_hand_edits_by_file_counted():
         "    logback.xml (the logging settings)    all - node5",
         "      3 edits   node1, node2, node4 (3 nodes)", "      1 edit   node3 (1 node)", "",
         "    jvm11-server.options (Java's options, Java 11 only)    node4", "      1 edit", ""]
-    assert lines[:3] == ["IMPORT my_cluster  5 nodes", "  3 entries to review", "  3 hand-edit entries"]  # (no TODO)
+    assert lines[:2] == ["IMPORT my_cluster  5 nodes", ""]  # (no TODO; the entries not counted)
     # the ways out once: keep the files as the nodes have them, carry the edits, drop them
     assert "    to keep them as the nodes have them  -e import_keep_hand_edits=cassandra.yaml,logback.xml," \
            "jvm11-server.options" in hand
@@ -600,16 +600,12 @@ def test_a_secret_value_on_several_lines_of_a_hand_edit_is_never_shown():
     assert "c2VjcmV0" not in cassandra_inventory_layout([node(1, hand=[head])], "c")["report"]
 
 
-def test_kept_files_left_as_is_to_review():
-    # a file with hand edits kept (import_keep_hand_edits): an entry of its own, its nodes
+def test_kept_files_left_as_is_said_in_sync():
+    # a file with hand edits kept (import_keep_hand_edits): in sync's rows, no section of its own
     hand = ["jmxremote.access: auditRole=readonly", "  + auditRole=readonly"]
     lines = report([node(1, hand=hand, keep={"cassandra_config_keep_files": ["jmxremote.access"]}), node(2)])
-    review = section(lines, "LEFT AS THE NODES HAVE THEM")
-    assert review[:2] == [
-        "    jmxremote.access   node1 (1 node)",
-        "      1 edit that no variable carries (each under DETAILS): Ansible leaves the file as each node has it; nothing"
-        " to do while they are wanted"]
-    assert "  1 file left as is" in paragraph(lines, "IMPORT")
+    assert sync(lines) == ["  in sync with Ansible: not all verified", "    jmxremote.access left as is on 1 node"]
+    assert not has(lines, "LEFT AS THE NODES HAVE THEM")
 
 
 def test_the_screen_width_is_ansibles(monkeypatch):
@@ -665,17 +661,6 @@ def test_versions_for_info():
     assert lines[at + 1:at + 3] == [
         "    Cassandra 5.0.9, Java 17.0.12, Debian 12   all - node3 (2 nodes)",
         "    Cassandra 5.0.9, Java 17.0.8, Debian 12   node3 (1 node)"]
-
-
-def test_a_jvm_warning_to_review_in_two_lines():
-    warning = ("-Xss1024M (cassandra_jvm_extra_options, from jvm-server.options, Java 17): 1 GiB of stack for every"
-               " thread. Fix or remove it in cassandra_jvm_extra_options: it is kept as it is until then.")
-    lines = report([node(1, jvm_warnings=[warning]), node(2, jvm_warnings=[warning])])
-    review = section(lines, "WORTH A LOOK")
-    assert review[0:2] == [
-        "    -Xss1024M (cassandra_jvm_extra_options, from jvm-server.options, Java 17)   all (2 nodes)",
-        "      1 GiB of stack for every thread. Fix or remove it in cassandra_jvm_extra_options: it is kept as it is until"
-        " then."]
 
 
 LOGBACK = ["logback.xml, line 5:", "  + <logger name=\"x\" level=\"DEBUG\"/>"]
@@ -1068,11 +1053,8 @@ def test_auto_bootstrap_false_kept_on_its_nodes_with_a_warning():
     layout = cassandra_inventory_layout(nodes, "My Cluster")
     assert [h for h, v in layout["host_vars"].items() if v.get("cassandra_auto_bootstrap") is False] == ["node1", "node2"]
     assert not [g for g, v in layout["group_vars"].items() if "cassandra_auto_bootstrap" in v]
-    text = "\n".join(report(nodes))
-    # an entry of two lines to review: the finding, then what to do and how to keep it
-    assert ("    auto_bootstrap false: a node that loses its data would restart empty, without streaming it back   all -"
-            " node3 (2 nodes)\n      remove cassandra_auto_bootstrap (the default is true); these nodes change at their"
-            " next apply_config; kept on purpose: list auto_bootstrap_false in\n      cassandra_settings_kept_on_purpose") in text
+    # what it weakens: drift's and health_check's to say (WORTH A LOOK, SETTINGS TO REVIEW), not the import's
+    assert "auto_bootstrap false" not in "\n".join(report(nodes))
     every = [node(i) for i in range(1, 4)]
     for n in every:
         n["vars"]["cassandra_auto_bootstrap"] = False
@@ -1084,12 +1066,18 @@ def test_replace_flag_in_a_hand_edit_warned_with_its_line():
     nodes = [node(1, hand=["cassandra-env.sh, line 290:", '  + JVM_OPTS="$JVM_OPTS -Dcassandra.replace_address=10.0.0.9"']),
              node(2)]
     text = "\n".join(report(nodes))
-    assert ("    replace flag -Dcassandra.replace_address=10.0.0.9 in the node's config: the node is bootstrapped already:"
-            " Cassandra refuses its next start with this flag\n      node1 (1 node)\n      remove the line"
-            ' JVM_OPTS="$JVM_OPTS -Dcassandra.replace_address=10.0.0.9"; kept on purpose: list replace_address in'
-            " cassandra_settings_kept_on_purpose") in text
-    # never offered to keep as a hand edit
-    assert "      a replace flag: remove it, see Settings to review" in text
+    # a hand edit never offered to keep: why and what to do, under HAND EDITS (drift does not read the nodes' lines)
+    assert "      a replace flag: remove it before the node's next restart, which it would make fail or replace a node" \
+        " again" in text
+
+
+def test_replace_flag_in_a_file_kept_by_hand_said_too():
+    # (audit) drift and health_check read the inventory only: a flag in a file the import keeps as it is, said here
+    hand = ["cassandra-env.sh, line 290:", '  + JVM_OPTS="$JVM_OPTS -Dcassandra.replace_address=10.0.0.9"']
+    nodes = [node(1, hand=hand, keep={"cassandra_config_keep_files": ["cassandra-env.sh"]}), node(2)]
+    todo = section(report(nodes, details=False), "TODO")
+    assert todo[0] == "  1. Remove the replace flag from cassandra-env.sh on node1 (1 node)"
+    assert 'the line JVM_OPTS="$JVM_OPTS -Dcassandra.replace_address=10.0.0.9": the next start' in todo[1]
 
 
 def test_a_suspicious_setting_does_not_change_whom_the_other_settings_are_for():
@@ -1123,49 +1111,11 @@ def taken_over(i):
     return n
 
 
-def test_worth_a_look_what_was_seen_on_the_nodes():
-    review = section(report([taken_over(i) for i in range(1, 4)], details=False), "WORTH A LOOK")
-    entries = [line.strip() for line in review if line.startswith("    ") and not line.startswith("     ")]
-    assert entries == [
-        "transparent huge pages enabled always, set by /etc/rc.d/rc.local, which is not executable   all (3 nodes)",
-        "read-ahead 4096 KB on the data SSDs (cassandra_linux: 4), and tuned (profile virtual-guest) sets"
-        " readahead=>4096 at each start   all (3 nodes)",
-        "Medusa installed, no /etc/medusa/medusa.ini: it is not set up there   all (3 nodes)"]
-    # a node with them right: nothing said (its Restart= carried into cassandra_service_restart, as the import does)
-    calm = node(1, os={"lines": ["THP now: enabled never, defrag never (same as cassandra_linux)",
-                                 "device sda (/var/lib/cassandra, SSD): read_ahead_kb 8 (cassandra_linux: 4)"]},
-                unit={"restart": "on-failure"}, medusa={"install": True, "ini": True})
-    calm["vars"]["cassandra_service_restart"] = "on-failure"
-    assert not has(report([calm], details=False), "WORTH A LOOK")
-
-
-def test_restart_no_the_collections_default_is_not_worth_a_look():
-    # Restart=no is cassandra_service_restart's default too: the inventory gives the node what it has, nothing said
-    # (it was said "worth a look", with "cassandra_service's own unit restarts it": its default is no)
-    nodes = [node(i, unit={"restart": "no"}) for i in range(1, 4)]
-    lines = report(nodes)
-    assert not has(lines, "WORTH A LOOK")
-    assert not [line for line in lines if "unit restarts it" in line]
-
-
-def test_restart_other_than_the_inventorys_says_who_restarts():
-    # a node's Restart= other than the inventory's cassandra_service_restart: systemd's doing, both values said
-    nodes = [node(1, unit={"restart": "no"}), node(2, unit={"restart": "no"})]
-    for n in nodes:
-        n["vars"]["cassandra_service_restart"] = "on-failure"
-    review = [" ".join(line.split()) for line in section(report(nodes, details=False), "WORTH A LOOK")]
-    text = " ".join(review)
-    assert review[0] == ("Restart=no in Cassandra's systemd unit, cassandra_service_restart: on-failure in the"
-                         " inventory all (2 nodes)")
-    assert "systemd, not Ansible, restarts Cassandra, by the unit's Restart=" in text
-    assert "Restart=no: systemd leaves a Cassandra that stops down until someone starts it" in text
-    assert "Restart=on-failure: systemd starts Cassandra again when it dies on an error, a signal or a timeout" in text
-    assert "the next run of cassandra_service writes Restart=on-failure in the unit" in text
-    # a node keeping its own unit: the variable does not change it
-    kept = node(1, unit={"restart": "always"}, keep={"cassandra_service_unit_manage": False})
-    text = " ".join(" ".join(line.split()) for line in section(report([kept], details=False), "WORTH A LOOK"))
-    assert "Restart=always in Cassandra's systemd unit, cassandra_service_restart: no in the inventory" in text
-    assert "(cassandra_service_unit_manage: false): cassandra_service_restart does not change it" in text
+def test_what_the_nodes_run_is_drifts_to_say():
+    # THP, the read-ahead and tuned, Medusa without its medusa.ini (in the details, as a note of the import): drift's
+    # WORTH A LOOK (plugin_utils cassandra_worth_a_look), not the import's
+    lines = report([taken_over(i) for i in range(1, 4)], details=False)
+    assert not has(lines, "WORTH A LOOK") and not [line for line in lines if "transparent huge pages" in line]
 
 
 def _java11_node(i, keep_file="jvm8-server.options", java="11.0.22"):
@@ -1182,26 +1132,9 @@ def test_a_kept_options_file_its_java_does_not_read_carries_nothing():
     other = node(2)
     other["vars"]["cassandra_version"] = "41x"
     lines = report([_java11_node(4), other], details=False)
-    left = [" ".join(line.split()) for line in section(lines, "LEFT AS THE NODES HAVE THEM")]
-    at = left.index("jvm8-server.options (Java's options, Java 8 only) node4 (1 node)")
-    entry = left[at:]
-    assert entry[:7] == [
-        "jvm8-server.options (Java's options, Java 8 only) node4 (1 node)",
-        "not read by the Java node4 runs (observed: Java 11)",
-        "its edits have no effect on the running JVM: no variable carries them",
-        "to give it back to Ansible:",
-        "1. in host_vars/node4/main.yml: remove jvm8-server.options from cassandra_config_keep_files",
-        "2. check: ansible-playbook community.cassandra.apply_config --limit node4 --check --diff → what its diff still"
-        " shows, Ansible would undo",
-        "3. the same without --check: it writes jvm8-server.options (the same Java options: their Java does not read"
-        " it); the restarts: its WHAT HAPPENS"]
+    assert sync(lines) == ["  in sync with Ansible: not all verified", "    jvm8-server.options left as is on 1 node"]
     text = "\n".join(lines)
     assert "cassandra_heap_size" not in text and "cassandra_jvm8_extra_options" not in text
-    # the Java that reads it (Java 8): its heap and options carried as before
-    lines = report([_java11_node(4, java="1.8.0_402"), other], details=False)
-    text = " ".join(" ".join(line.split()) for line in section(lines, "LEFT AS THE NODES HAVE THEM"))
-    assert "cassandra_heap_size: 4G, cassandra_jvm8_extra_options: [-XX:+UseParNewGC]" in text
-    assert "not read by the Java" not in text
 
 
 def test_a_kept_options_file_its_java_does_not_read_in_the_convergence():
@@ -1216,24 +1149,6 @@ def test_a_kept_options_file_its_java_does_not_read_in_the_convergence():
     assert "its edits have no effect on the running JVM: no variable carries them" in text
     assert "take jvm8-server.options out of cassandra_config_keep_files (host_vars/node4/)" in text
     assert "cassandra_heap_size" not in text and "cassandra_jvm8_extra_options" not in text
-
-
-def test_a_kept_file_given_back_step_by_step():
-    lines = report([taken_over(i) for i in range(1, 4)], details=False)
-    left = section(lines, "LEFT AS THE NODES HAVE THEM")
-    flat = [" ".join(line.split()) for line in left]
-    at = flat.index("cassandra-env.sh (the script that sets Java's options when Cassandra starts) all (3 nodes)")
-    steps = " ".join(flat[at + 1:flat.index("", at)])
-    # the password file the collection writes already: said given; the address each node's own, in its host_vars
-    assert "to give it back to Ansible (cassandra_jmx_remote_password_file: already given):" in steps
-    assert "1. in host_vars/<node>/main.yml of 3 nodes: cassandra_jmx_rmi_hostname: <each node's own address>" in steps
-    assert "2. in host_vars/<node>/main.yml of 3 nodes: remove cassandra-env.sh from cassandra_config_keep_files" in steps
-    assert "3. check: ansible-playbook community.cassandra.apply_config --limit node1,node2,node3 --check --diff" in steps
-    assert "4. the same without --check: it writes cassandra-env.sh; the restarts: its WHAT HAPPENS" in steps
-    # edits no variable carries: nothing to do while wanted
-    assert "1 edit that no variable carries (each under DETAILS): Ansible leaves the file as each node has it; nothing" \
-        " to do while they are wanted" in " ".join(flat[flat.index("logback.xml (the logging settings) all (3 nodes)"):])
-    assert "    not managed by Ansible here: OS settings   all (3 nodes)" in left
 
 
 def test_details_said_once_for_every_node():
@@ -1262,19 +1177,16 @@ def report_over(nodes, yours):
     return cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=160), layout
 
 
-def test_your_files_values_count_for_the_series_and_the_restart_policy():
-    # a file of yours giving the same cassandra_version and cassandra_service_restart as the nodes: they
-    # leave the nodes' variables, the report reads them from yours
-    nodes = [_java11_node(4), node(2, unit={"restart": "always"})]
-    nodes[1]["vars"].update(cassandra_version="41x", cassandra_service_restart="always")
-    nodes[0]["vars"]["cassandra_service_restart"] = "always"
-    nodes[0]["unit"] = {"restart": "always"}
-    lines, layout = report_over(nodes, "cassandra_version: 41x\ncassandra_service_restart: always\n")
+def test_your_files_value_counts_for_the_series():
+    # a file of yours giving the same cassandra_version as the nodes: it leaves the nodes' variables, the report
+    # reads it from yours (the Java 11 node's jvm8 file: not read, its heap never carried)
+    nodes = [_java11_node(4), node(2)]
+    nodes[1]["vars"].update(cassandra_version="41x")
+    lines, layout = report_over(nodes, "cassandra_version: 41x\n")
     assert "cassandra_version" in layout["from_yours"]["node4"]  # (else the test proves nothing)
     text = "\n".join(lines)
-    assert "not read by the Java node4 runs (observed: Java 11)" in text
+    assert "jvm8-server.options left as is on 1 node" in text
     assert "cassandra_heap_size: 4G" not in text
-    assert not has(lines, "WORTH A LOOK")
 
 
 def test_the_check_details_say_check_and_name_its_own_report():
@@ -1283,28 +1195,16 @@ def test_the_check_details_say_check_and_name_its_own_report():
     text = "\n".join(lines)
     assert "IMPORT my_cluster (--check, inventory not written)  the details of report.check.txt" in lines
     assert "worked out (--check: not written) an Ansible inventory" in text and "and wrote an" not in text
-    assert "report.check.txt says what to do" in text and "report.txt says" not in text
+    assert "report.check.txt says what was imported and what to do" in text and "report.txt says" not in text
 
 
 def test_packages_not_installed_apart_from_what_ansible_leaves():
     # (owner list) *_install: false is a package the nodes have none of, not a part Ansible leaves as it is
     keep = {"cassandra_linux_manage": False, "cassandra_install_jemalloc": False, "cassandra_dsbulk_install": False}
-    left = section(report([node(1, keep=keep), node(2, keep=keep)], details=False), "LEFT AS THE NODES HAVE THEM")
-    assert [" ".join(line.split()) for line in left] == [
-        "not managed by Ansible here: OS settings all (2 nodes)",
-        "not installed by Ansible here, as these nodes have none (true installs it): DSBulk, jemalloc all (2 nodes)"]
-
-
-def test_worth_a_look_says_which_nodes_get_the_change():
-    # (owner list) existing nodes or nodes added later: said with each change to make
-    review = " ".join(" ".join(line.split()) for line in section(
-        report([taken_over(i) for i in range(1, 4)], details=False), "WORTH A LOOK"))
-    assert "these nodes: Ansible leaves their OS settings (cassandra_linux_manage: false), change it on them by hand;" \
-           " nodes added later: cassandra_linux sets it" in review
-    small = node(1)
-    small["vars"]["cassandra_heap_size"] = "1G"
-    review = " ".join(" ".join(line.split()) for line in section(report([small], details=False), "WORTH A LOOK"))
-    assert "these nodes get it at their next apply_config, nodes added later too" in review
+    lines = report([node(1, keep=keep), node(2, keep=keep)])
+    assert sync(lines) == ["  in sync with Ansible: not all verified", "    OS settings not managed by Ansible on 2 nodes"]
+    at = lines.index("  Packages Ansible does not install, as these nodes have none (*_install: false)")
+    assert lines[at + 1] == "    cassandra_dsbulk_install: False, cassandra_install_jemalloc: False   all (2 nodes)"
 
 
 def test_os_tuning_and_what_this_report_is_wrap_never_cut():
@@ -1392,7 +1292,7 @@ def test_files_written_with_no_effect_listed_apart_once_with_their_nodes():
     assert "something else" not in " ".join(lines)
     # the next step does not promise "nothing to apply": apply_config --check shows them
     steps = " ".join(" ".join(line.split()) for line in section(lines, "WHAT TO DO NEXT"))
-    assert "expected: only the rewrites under APPLY_CONFIG WILL REWRITE (no effect)" in steps
+    assert "expected: only the rewrites above" in steps
     assert "expected: every node up to date" not in steps
     # none: no such section, nothing to apply
     lines = report([node(1)], details=False)
@@ -1408,9 +1308,7 @@ def test_next_step_with_files_moved_and_rewrites_names_the_section():
                    details=False)
     assert "APPLY_CONFIG WILL REWRITE (no effect)" in lines
     steps = " ".join(" ".join(line.split()) for line in section(lines, "WHAT TO DO NEXT"))
-    assert ("expected: WOULD CHANGE: the 1 config file listed above, and the rewrites under APPLY_CONFIG WILL REWRITE"
-            " (no effect) (other roles' items, e.g. Medusa, packages, the JMX users, the unit's changes since Cassandra started: not listed,"
-            " apply_config --check shows them); whether a node restarts: apply_config --check says it (WHAT HAPPENS) ansible-playbook") in steps
+    assert "expected: only the rewrites above ansible-playbook" in steps
 
 
 def test_parts_kept_said_in_one_sentence():
@@ -1447,17 +1345,51 @@ def test_one_merged_keep_option_in_every_way_out():
     assert _keep_option({}, "os").replace(u" ", " ") == "-e import_keep_hand_edits=os"
 
 
-def test_an_entry_of_the_run_worth_a_look():
-    # the playbook's own (the inventory of ansible.cfg a -i <node>, run did not read): an entry as the others
-    look = [("the inventory of ansible.cfg (/p/inventories) was not read: this run had -i node1,",
-             "its variables did not apply to this run")]
-    lines = report([node(i) for i in range(1, 4)], details=False, look=look)
-    assert section(lines, "WORTH A LOOK") == [
-        "    the inventory of ansible.cfg (/p/inventories) was not read: this run had -i node1,",
-        "      its variables did not apply to this run"]
-    assert lines[:3] == ["IMPORT my_cluster  3 nodes", "  1 entry to review", "  1 thing worth a look"]
-    assert section(report([node(i) for i in range(1, 4)], screen=True, look=look), "WORTH A LOOK")[0] == lines[
-        heading(lines, "WORTH A LOOK") + 2]
+def test_an_inventory_the_run_did_not_read_said_in_the_head():
+    # the playbook's own (the inventory of ansible.cfg a -i <node>, run did not read): a paragraph of the head, with
+    # its way out; not a TODO step (audit: on a first import its way out cannot be taken yet)
+    run_notes = [("the inventory of ansible.cfg (/p/inventories) was not read: this run had -i",
+                  "to import with its variables: run without -i, with -e cassandra_hosts=my_cluster")]
+    lines = report([node(i) for i in range(1, 4)], details=False, run_notes=run_notes)
+    assert lines[:5] == ["IMPORT my_cluster  3 nodes", "", "  in sync with Ansible: yes", "",
+                         "  the inventory of ansible.cfg (/p/inventories) was not read: this run had -i"]
+    assert lines[5].startswith("    to import with its variables: run without -i") and not has(lines, "TODO")
+
+
+def test_your_snippet_no_longer_read_a_todo_step():
+    lines = report([node(1)], details=False, layout_extra={"removed_in_yours": [("group_vars/all/mine.yml", "x_lines")]})
+    assert section(lines, "TODO") == [
+        "  1. Remove x_lines from group_vars/all/mine.yml (yours)",
+        "     it is no longer read: the import wrote these lines in snippets (cassandra_config_template_snippets); the"
+        " playbooks refuse it until then",
+        "     check:  the next import no longer lists it"]
+
+
+def test_your_settings_not_taken_said_in_the_head():
+    # (audit) the nodes' values written over yours: a row of in sync, the list in the details
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_import import cassandra_inventory_layout_over
+    nodes = [node(i) for i in range(1, 3)]
+    for n in nodes:
+        n["vars"].update(cassandra_config_user="root")
+    yours = [{"path": "group_vars/all/s.yml", "content": "cassandra_config_user: zz\n"}]
+    layout = cassandra_inventory_layout_over(nodes, "My Cluster", yours)
+    lines = cassandra_import_report(layout, WRITTEN, REPORT, {}, True, cwd="/p", in_git=True, width=160)
+    assert sync(lines)[1:] == ["    1 setting of your files not taken, the nodes' values kept:",
+                               "      reports/my_cluster/report.details.txt, FOR INFO"]
+
+
+def test_values_not_compared_and_vaulted_files_not_read_not_all_verified():
+    extra = {"not_compared": ["cassandra_x"], "unread_files": ["group_vars/all/vault.yml"]}
+    rows = ["    not compared with the nodes: cassandra_x (a template, a vaulted value of",
+            "      yours, a default not known here: check them on the nodes)",
+            "    your vaulted files not read: group_vars/all/vault.yml (import again with",
+            "      --ask-vault-pass)"]
+    assert sync(report([node(1)], details=False, layout_extra=extra)) == [
+        "  in sync with Ansible: not all verified"] + rows
+    # (audit) said under "no" too: what was not compared stays not compared
+    check = {"node1": {"differences": ["cassandra.yaml: concurrent_reads: 8 -> 16"]}}
+    assert sync(report([node(1)], ok=False, self_check=check, details=False, layout_extra=extra)) == [
+        "  in sync with Ansible: no", "    apply_config would change 1 setting on 1 node"] + rows
 
 
 def test_the_run_time_with_its_zone_heads_every_report(monkeypatch):
@@ -1510,14 +1442,13 @@ def test_import_cluster_notes_the_run_time_once():
     assert "_import_run_time" in write["vars"]["_report_args"]["run_time"]
 
 
-def test_what_to_do_next_never_says_nothing_stops_you_on_a_failed_self_check():
-    # (self-check pass) a failed self-check: the inventory is not to be used yet
+def test_what_to_do_next_never_asks_to_read_the_sections_above():
+    # (2026-11-30, owner) the sections say what was imported; no step to read them
     edits = ["cassandra.yaml, line 12:", "  + concurrent_writes: 48"]
     checks = {"node1": {"differences": ["cassandra.yaml: concurrent_writes: node has '48', import would write '32'"]}}
-    failed = report([node(1, hand=edits), node(2)], ok=False, self_check=checks, details=False)
-    passed = report([node(1, hand=edits), node(2)], details=False)
-    assert "none of it stops you" not in "\n".join(failed)
-    assert "none of it stops you" in "\n".join(section(passed, "WHAT TO DO NEXT")[0:1])
+    for lines in (report([node(1, hand=edits), node(2)], ok=False, self_check=checks, details=False),
+                  report([node(1, hand=edits), node(2)], details=False)):
+        assert not [line for line in section(lines, "WHAT TO DO NEXT") if "Read the sections" in line]
 
 
 SYNC = "  in sync with Ansible: "
@@ -1571,9 +1502,7 @@ def test_in_sync_yes_lists_the_next_apply_config_s_writes_a_row_each():
                            "      their diffs: reports/my_cluster/report.details.txt",
                            "      rewrites 1 other item with no effect"]
     said = " ".join(" ".join(line.split()) for line in lines)
-    assert "expected: WOULD CHANGE: the 5 config files listed above, and the rewrites under APPLY_CONFIG WILL REWRITE" \
-        " (no effect) (other roles' items, e.g. Medusa, packages, the JMX users, the unit's changes since Cassandra started: not listed," \
-        " apply_config --check shows them); whether a node restarts: apply_config --check says it (WHAT HAPPENS)" in said, said
+    assert "expected: only the rewrites above" in said, said
     # the diffs in the details, once per group of nodes with the same one
     details = report([node(i) for i in range(1, 4)], self_check=checks, details=True)
     at = details.index("REWRITES OF THE NEXT APPLY_CONFIG  (their diffs)")
@@ -1616,18 +1545,19 @@ def test_the_head_a_paragraph_per_subject_one_fact_per_row():
     assert all(len(line) <= 79 for line in head), head
     paragraphs = [p.split("\n") for p in "\n".join(head).strip().split("\n \n")]
     assert paragraphs[:4] == [
-        ["IMPORT my_cluster  3 nodes (2 read)", "  2 entries to review", "  1 setting that differs between nodes",
-         "  1 node not read", "  --check: inventory not written"],
+        ["IMPORT my_cluster  3 nodes (2 read)  --check: inventory not written"],
         ["  in sync with Ansible: not all verified", "    1 node not read (node3)"],
         ["  self-check not passed yet", "    the inventory does not reproduce the nodes"],
         ["  would write:", "    inventories/my_cluster.yml", "    group_vars/my_cluster*/", "    host_vars/node2/"]]
     assert paragraphs[4][0].startswith("  made by:  community.cassandra ") and len(paragraphs) == 5
 
 
-def test_the_head_says_the_counts_a_row_each():
+def test_the_head_counts_the_todo_steps_only():
+    # (2026-11-30, owner) no count of entries to review: the TODO steps only, when there are
     lines = report([node(1), node(2, "16G"), node(3, read=False)], ok=False, allow_unread=True, details=False)
-    assert lines[:2] == ["IMPORT my_cluster  3 nodes (2 read)", "  2 entries to review"]
-    assert all(re.match(r"  \d+ \w", row) for row in lines[2:4]) and lines[4] == "", lines[:5]
+    assert lines[:2] == ["IMPORT my_cluster  3 nodes (2 read)", ""]
+    lines = report([node(1), node(2, "16G"), node(3, read=False)], details=False)
+    assert lines[:3] == ["IMPORT my_cluster  3 nodes (2 read)", "  1 TODO", ""]
 
 
 def test_a_dict_key_most_nodes_do_not_set_is_given_as_the_collections_default():
@@ -1779,10 +1709,7 @@ def test_the_head_says_what_is_written_never_a_restart():
         "                             rejects it)",
         "                             on node1"]
     said = " ".join(" ".join(line.split()) for line in lines)
-    assert "expected: WOULD CHANGE: the 3 config files listed above (other roles' items, e.g. Medusa, packages," \
-        " the JMX users, the unit's changes since Cassandra started: not listed," \
-        " apply_config --check shows them); whether a node restarts: apply_config --check says it (WHAT HAPPENS)" \
-        in said, said
+    assert "expected: only the rewrites above" in said, said
     for text in (report([node(1), node(2)], self_check=checks, details=False),
                  report([node(1), node(2)], self_check=checks, details=True), lines):
         assert not [line for line in text if re.search(r"\b(no restart|a restart)\b", line)
@@ -1803,7 +1730,7 @@ def test_the_head_says_what_is_written_never_a_restart():
     assert "      on the nodes read: node1" in sync(lines), sync(lines)
     said = " ".join(" ".join(line.split()) for line in lines)
     assert "apply_config --limit node1 --check --diff" in said and \
-        "expected: on the nodes read (the others not covered): WOULD CHANGE" in said, said
+        "expected: on the nodes read (the others not covered): only the rewrites above" in said, said
     # the self-check found differences: no diffs of rewrites "with no effect" in the details
     checks["node2"] = dict(checks["node2"], differences=["cassandra.yaml: x: node has 1, import would write 2"])
     details = report([node(1), node(2)], self_check=checks, ok=False, details=True)
@@ -1816,13 +1743,10 @@ def test_the_next_step_expects_the_writes_then_every_node_up_to_date():
     checks = {"node1": {"differences": [], "notes": [], "writes": PROD_WRITES[:1]},
               "node2": {"differences": [], "notes": [], "writes": []}}
     said = " ".join(" ".join(line.split()) for line in report([node(1), node(2)], self_check=checks, details=False))
-    assert "expected: WOULD CHANGE: the 1 config file listed above (other roles' items, e.g. Medusa, packages," \
-        " the JMX users, the unit's changes since Cassandra started: not listed," \
-        " apply_config --check shows them); whether a node restarts: apply_config --check says it (WHAT HAPPENS)" \
-        in said, said
+    assert "expected: only the rewrites above" in said, said
     checks["node1"]["writes"] = []
     said = " ".join(" ".join(line.split()) for line in report([node(1), node(2)], self_check=checks, details=False))
-    assert "expected: every node up to date" in said and "WOULD CHANGE" not in said
+    assert "expected: every node up to date" in said and "only the rewrites" not in said
 
 
 def test_a_sub_key_of_a_dict_not_merged_with_its_default_is_advised_as_written():
@@ -1999,9 +1923,8 @@ def test_the_unit_is_listed_apart_out_of_the_count():
     assert rows[:3] == ["cassandra-env.sh", "cassandra.yaml", "cassandra.service"], sync(lines)
     assert "      cassandra.service   written at its next restart (apply_config's note)" in sync(lines), sync(lines)
     said = " ".join(" ".join(line.split()) for line in lines)
-    assert "WOULD CHANGE: the 2 config files listed above" in said, said  # (cassandra-env.sh, cassandra.yaml)
+    assert "expected: only the rewrites above" in said, said  # (cassandra-env.sh, cassandra.yaml)
+    # the unit alone: written at its next restart, not by --check: every config file up to date
     checks = {"node%d" % i: {"differences": [], "notes": [], "writes": unit} for i in (1, 2)}
     said = " ".join(" ".join(line.split()) for line in report([node(1), node(2)], self_check=checks, screen=True))
-    assert "expected: every node up to date in its config files (cassandra.service: written at its next restart" \
-        " (apply_config's note)) (other roles' items, e.g. Medusa, packages, the JMX users, the unit's changes since Cassandra started:" \
-        " apply_config --check shows them)" in said, said
+    assert "expected: every node up to date in its config files ansible-playbook" in said, said

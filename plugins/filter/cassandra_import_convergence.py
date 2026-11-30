@@ -30,7 +30,6 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_import_rep
     fill_text, plain_default, report_sections, unbreakable, unread_by, who_text)
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import mask
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
 
 # the files cassandra_config writes from its series' templates: a change in one is a restart (apply_config's rule);
 # the JMX files' templates are not a series' (cassandra_jmx_users: setting_kind)
@@ -590,54 +589,6 @@ def _kept_lines(kept, layout, read, who, width, inventory, hosts, cwd):
                                                          unbreakable(check_command(nodes, "restart", inventory, hosts, cwd))),
                            width, "    ", "  ")
     return lines
-
-
-def kept_plan(layout, inventory="", hosts="", cwd=None):
-    """How to give each file kept by hand back to the roles, as steps an operator follows (the short report) ->
-    [{file, nodes, set: [(variable, its value: the same on every node, or "<each node's own address>"), the
-    variables that would write the edits], per_node: [(variable, {node: value})], already: [the variables the
-    inventory or the collection's default already give these values], loose: the edits no variable carries, check:
-    the apply_config --check --diff of these nodes, unread: the major of the Java these nodes run when it does not
-    read the file (its edits carried by no variable: they have no effect), else ""}]."""
-    read = [n for n in layout.get("nodes") or [] if boolean(n.get("read", False), strict=False)]
-    by_name = dict((n["name"], n) for n in read)
-    defaults = {}
-    for role in ("cassandra_config", "cassandra_service"):
-        defaults.update(role_file(role) or {})
-    plans = []
-    for name, variants, java in _kept_parts(_kept_files(_with_yours(read, layout))):
-        nodes = [m for dummy, members in variants for m in members]
-        if java:
-            plans.append({"file": name, "nodes": nodes, "set": [], "per_node": [], "already": [], "loose": 0,
-                          "unread": java, "check": check_command(nodes, "restart", inventory, hosts, cwd)})
-            continue
-        values, loose = {}, 0  # {variable: {node: value}}
-        for edits, members in variants:
-            for dummy, removed, added in _blocks(edits):
-                for line in added:
-                    variable, value = _carry(name, line)
-                    if variable and value is not None and " or " not in variable:
-                        for m in members:
-                            values.setdefault(variable, {})[m] = value
-                    elif not variable and not line.strip().startswith(("#", "<!--")):
-                        loose += 1
-                if removed and not added:
-                    loose += 1
-        same, per_node, already = [], [], []
-        for variable, found in sorted(values.items()):
-            given = [str((by_name[m].get("vars") or {}).get(variable, defaults.get(variable, ""))) for m in found]
-            if all(g == str(v).replace(OWN_ADDRESS, str(by_name[m].get("address") or ""))
-                   for g, (m, v) in zip(given, found.items())):
-                already.append(variable)
-            elif all(str(v) == OWN_ADDRESS for v in found.values()):
-                per_node.append((variable, "<each node's own address>"))
-            elif len(set(found.values())) == 1 and len(found) == len(nodes):
-                same.append((variable, list(found.values())[0]))
-            else:
-                per_node.append((variable, ", ".join("%s on %s" % (v, m) for m, v in sorted(found.items()))))
-        plans.append({"file": name, "nodes": nodes, "set": same, "per_node": per_node, "already": already,
-                      "loose": loose, "unread": "", "check": check_command(nodes, "restart", inventory, hosts, cwd)})
-    return plans
 
 
 def cassandra_import_convergence(layout, self_check=None, inventory="", hosts="", cwd=None, width=None,

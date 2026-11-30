@@ -422,7 +422,7 @@ def test_the_report_says_the_heap_moves_to_jvm_server_options(tmp_path):
                                     width=400, in_git=False)
     assert [line for line in lines if re.match(r"^      jvm-server.options +rewritten: heap placement$", line)]
     assert [line for line in lines if re.match(r"^      jvm17-server.options +rewritten: heap placement$", line)]
-    assert [line for line in lines if "expected:  WOULD CHANGE: the" in line]
+    assert [line for line in lines if "expected:  only the rewrites above" in line]
     assert not [line for line in lines if "see HAND EDITS" in line]
     # the heap already in jvm-server.options, a JVM_OPTS line moved: it does not move
     files = node_files("50x", both(add_to("jvm-server.options", "-Xms16G\n-Xmx16G"),
@@ -1217,7 +1217,7 @@ def test_report_moved_cleanup_and_next(tmp_path):
     at = lines.index("  Java options the running Java does not use (left out of the lines moved, else left as they are)")
     assert re.match(r"^    jvm11-server.options line \d+: -Xmx4G   all \(2 nodes\)$", lines[at + 1])
     assert lines[at + 2] == "      not read, Java 17 reads jvm17-server.options"
-    assert lines[2] == "  1 hand edit moved"  # (the head's count, a row of its own, under the verdict)
+    assert lines[1] == ""  # (2026-11-30: no count of the entries in the head)
 
 
 # --- what the JVM gets from its arguments ----------------------------------------

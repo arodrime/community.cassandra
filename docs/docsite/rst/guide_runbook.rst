@@ -33,9 +33,6 @@ needed to go on. Nothing on the nodes changes before step 6.
 It reads every node (its packages, the running Cassandra, its config files) and writes nothing::
 
    IMPORT demo_cluster  2026-11-30 00:43 CET  3 nodes
-     5 entries to review
-     3 things worth a look
-     2 settings that differ between nodes
      --check: inventory not written
 
      in sync with Ansible: yes
@@ -44,8 +41,8 @@ It reads every node (its packages, the running Cassandra, its config files) and 
        every node read: its settings are in the inventory
 
 **Read:** ``in sync with Ansible: yes`` and ``self-check passed``: the inventory it would write describes the nodes as
-they are. WORTH A LOOK is advice on the cluster itself (it changes nothing). DIFFERENT ON SOME NODES lists the
-settings the nodes do not share: step 4 deals with them.
+they are. DIFFERENT ON SOME NODES lists the settings the nodes do not share: step 4 deals with them. The import
+says what it imported, nothing more: what deserves a look on the cluster itself is drift's (step 3).
 
 **If it stops:** the screen says on which node and why; run its ``WAY OUT`` (a node to reach, a login to give), then
 this step again.
@@ -104,13 +101,34 @@ drift changes nothing. It compares the nodes with the inventory, then the nodes 
        grep -Rnw cassandra_log_pattern inventories
      (...)
 
+   WORTH A LOOK  demo_cluster  3 findings
+
+     heap 512M (cassandra_heap_size)
+       nodes:   all (3 nodes)
+       why:     too small, Cassandra needs 2G to 31G (at most half the RAM, under
+                32G)
+       to do:   set cassandra_heap_size, then apply_config (nodes added later get
+                it too)
+       id:      heap_size
+     (...)
+     transparent huge pages enabled madvise
+       nodes:   all (3 nodes)
+       why:     Cassandra wants them off (never), as cassandra_linux sets them
+       to do:   the inventory leaves it to the kernel
+                (cassandra_linux_thp_enabled: kernel)
+                to change it: cassandra_linux_thp_enabled: never, then
+                apply_config
+       id:      thp
+
+     to keep a finding as it is: add its id to cassandra_settings_kept_on_purpose
+
    OFF STOCK  demo_cluster
      19 inventory settings not at the default (in the report)
 
    NEXT
      give the nodes one value, in the inventory (what it would write):
        ansible-playbook community.cassandra.drift_fix --check
-     settings to review (what could weaken the cluster):
+     the cluster's health, live:
        ansible-playbook community.cassandra.health_check
 
 **Read:**
@@ -120,6 +138,9 @@ drift changes nothing. It compares the nodes with the inventory, then the nodes 
 - BETWEEN NODES: one row per setting, one column per group of nodes; the groups are listed under the table, by DC
   and rack. A value too long for its column is ``(below)``: in full under its row, after its group.
   ``(default)``: the collection's default.
+- WORTH A LOOK: what works but deserves a look, on the settings and on what the nodes run (THP, the data disks'
+  read-ahead, the unit's restart policy, Medusa). Each finding says why and what to do; one kept on purpose goes in
+  ``cassandra_settings_kept_on_purpose`` by its id. The import does not say these: it says what it imported.
 - NEXT names ``drift_fix`` when a setting that differs is one it may align.
 
 **Not every difference is a mistake.** A heap sized for a bigger machine, a node being upgraded: leave them as they

@@ -63,13 +63,14 @@ def _removed_variable(name):
     return re.sub(r"_extra_options$", "_removed_options", jvm.options_variable(name))
 
 
-def cassandra_jvm_option_checks(variables, series, java="", refusals=False, kept=None):
+def cassandra_jvm_option_checks(variables, series, java="", refusals=False, kept=None, twice=False):
     """variables: {cassandra_jvm_extra_options: [...], cassandra_jvm<N>_extra_options: [...]}; java: the Java
     major the node runs or moves to ('': the series' default); kept: cassandra_config_keep_files, the files
-    the role leaves as they are (neither its lines nor the variable's in them) -> [message]."""
+    the role leaves as they are (neither its lines nor the variable's in them); twice: also an option of the
+    variables set again further on with another value (-Xss1024M, then -Xss256k: the earlier never used) -> [message]."""
     series = str(series)
     java = str(java or DEFAULT_JAVA.get(series, ""))
-    options = []
+    options, extra = [], []
     for name in jvm.read_files(series, java):  # each file's own lines, then its extra options
         var = jvm.options_variable(name)
         if name in (kept or []):  # the node's own file, which the role leaves as it is: not known here
@@ -79,9 +80,11 @@ def cassandra_jvm_option_checks(variables, series, java="", refusals=False, kept
                  " of them, or switch it off (%s)" % (SERIES.get(series, series),
                                                       " or ".join(cassandra_java_supported(series)), _removed_variable(name)))
         options += [(o, "the role's %s" % name, stock) for o, line in _template_options(series, name) if line not in removed]
-        options += [(o, var, jvm.remove_it(var) if refusals else jvm.fix_it(var))
-                    for o in jvm.words((variables or {}).get(var) or [])]
-    return jvm.check(options, java, refusals=bool(refusals))
+        mine = [(o, var, jvm.remove_it(var) if refusals else jvm.fix_it(var))
+                for o in jvm.words((variables or {}).get(var) or [])]
+        options += mine
+        extra += mine
+    return jvm.check(options, java, refusals=bool(refusals)) + (jvm.set_twice(extra, java) if twice else [])
 
 
 def cassandra_jvm_options_file(series, java):

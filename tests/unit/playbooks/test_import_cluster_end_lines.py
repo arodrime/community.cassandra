@@ -598,8 +598,10 @@ def test_a_reimport_drops_and_names_the_variables_no_longer_read():
     assert "cassandra_env_extra_lines" not in text and "export A=1" in text  # (in its snippet)
     report = " ".join(" ".join(line.split()) for line in cassandra_import_report(
         layout, ["/p/c.yml", "/p"], "/p/reports/c/report.txt", {}, True, cwd="/p", in_git=True, width=200))
-    assert "cassandra_env_extra_lines in group_vars/all/local.yml (yours): no longer read" in report
-    assert "remove cassandra_env_extra_lines from group_vars/all/local.yml; the playbooks refuse it until then" in report
+    # (a TODO step: the playbooks refuse it)
+    assert "1. Remove cassandra_env_extra_lines from group_vars/all/local.yml (yours)" in report
+    assert "it is no longer read: the import wrote these lines in snippets (cassandra_config_template_snippets); the" \
+        " playbooks refuse it until then" in report
 
 
 @pytest.mark.parametrize("marker", [True, False])

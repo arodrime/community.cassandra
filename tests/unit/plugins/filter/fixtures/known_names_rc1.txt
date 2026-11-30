@@ -409,6 +409,7 @@ cassandra_disk_udev_rules	both
 cassandra_disks	help
 cassandra_drain	both
 cassandra_drift_dirs	both
+cassandra_drift_os	both
 cassandra_drift_paths	both
 cassandra_drift_sections	both
 cassandra_drift_shared	both

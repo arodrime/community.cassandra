@@ -51,8 +51,8 @@ argument_specs:
         default: []
         description:
           - The settings that weaken the cluster a node keeps on purpose, by the id of their check, whose finding the
-            C(health_check) playbook (its SETTINGS TO REVIEW block) and the C(import_cluster) report leave out for it (per host
-            or group).
+            C(health_check) playbook (its SETTINGS TO REVIEW block) and the C(drift) playbook (its WORTH A LOOK section)
+            leave out for it (per host or group).
           - V(auto_bootstrap_false), V(replace_address) (a replace flag left on a member of the ring), V(heap_size)
             (not set on a 4.x host with 64G of RAM, whose auto-sizing stops at 8G; under 2G, 32G or more, over half
             the RAM), V(allow_all_authenticator) (with an rpc address other hosts reach), V(failure_policy_ignore),
@@ -60,9 +60,15 @@ argument_specs:
             V(jmx_passwords_readable) (C(jmxremote.password) readable by other users than its owner),
             V(medusa_secrets_readable) (C(medusa.ini) or Medusa's storage key file readable by other users than its
             owner), V(jvm_options) (a JVM option worth a look for the node's Java, C(-XX:-UseBiasedLocking) on Java
-            17, a C(-Xss) far from the usual range).
+            17, a C(-Xss) far from the usual range, an option set again further on), V(later_stock) (a later
+            release's stock line switched off in C(cassandra_jvm*_removed_options), as C(import_cluster) keeps it on
+            a node whose file predates it).
+          - What C(drift) reads on the nodes, its WORTH A LOOK only, V(thp) (transparent huge pages not never),
+            V(data_readahead) (a read-ahead over 64 KB on the data SSDs), V(unit_restart) (the unit's C(Restart=)
+            other than C(cassandra_service_restart)), V(medusa_not_set_up) (Medusa installed without its
+            C(medusa.ini)).
           - Each finding says how to keep it on purpose; an id no check has gets a line of its own.
-          - The RAM-based heap checks need the host's facts, read by C(health_check), not by C(import_cluster).
+          - The RAM-based heap checks need the host's facts, read by C(health_check) and C(drift) (its nodes read).
       cassandra_add_node_cleanup:
         type: str
         default: none

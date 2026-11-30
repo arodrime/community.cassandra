@@ -40,6 +40,7 @@ from ansible_collections.community.cassandra.plugins.plugin_utils import cassand
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_drift_fix as fix
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_worth_a_look as look
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK, mask, mask_lines
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_apply_config_coverage import (
     IMPOSSIBLE, NOT_A_SETTING, category)
@@ -382,16 +383,17 @@ def cassandra_drift_differ(values, nodes, cluster="", facts=None):
 
 
 def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=None, default_inventory=None, hosts="",
-                             cwd=None, width=None):
+                             cwd=None, width=None, reads=None):
     """values: cassandra_drift_values' (Ansible's values of each node); nodes: [{name, dc, rack}] in the inventory's
     order; cluster: the cluster's group; facts: {node: its facts} when the nodes were read (a default made of them
     resolved); inventory, default_inventory, hosts, cwd: the commands' (cassandra_command's; the inventory's dirs:
     the grep's); width: the lines' ("terminal": the screen's, SCREEN_WIDTH at most, the values cut; default the
-    report's) -> {stock: [OFF STOCK's lines: the table setting, inventory, default, nodes], between: [BETWEEN NODES'
-    lines], fixes: [FIXES' lines: the hand edits of each setting that differs], differ: [BETWEEN NODES' settings,
-    cassandra_drift_differ's], screen: {nodes, between, stock, next: the screen's blocks (cassandra_drift_screen)},
-    counts: {stock, between, kept}}. Secrets shown ****. No file is named: where a value is set is Ansible's
-    precedence, the grep finds the files."""
+    report's); reads: {node: the lines drift's OS read printed on it} (None: the nodes not read) ->
+    {stock: [OFF STOCK's lines: the table setting, inventory, default, nodes], between: [BETWEEN NODES' lines],
+    look: [WORTH A LOOK's lines], fixes: [FIXES' lines: the hand edits of each setting that differs], differ:
+    [BETWEEN NODES' settings, cassandra_drift_differ's], screen: {nodes, between, stock, next: the screen's blocks
+    (cassandra_drift_screen)}, counts: {stock, between, kept, look}}. Secrets shown ****. No file is named: where a
+    value is set is Ansible's precedence, the grep finds the files."""
     width = min(SCREEN_WIDTH, terminal_width()) if width == "terminal" else int(width) if width else REPORT_WIDTH
     values, by_name, everyone, rows, dummy, other, per_node, items = _read(values, nodes, cluster, facts)
     commands = _commands(inventory, default_inventory, hosts, cwd)
@@ -404,13 +406,29 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     stock = _stock_lines(rows, other, per_node, kept, who, by_name, everyone, width, cluster)
     table = min(width, SCREEN_WIDTH)  # (the change format's tables: SCREEN_WIDTH at most, in the report too)
     between = _between_block(items, by_name, everyone, table, commands, cluster)
+    found = look.findings(values, facts, None if reads is None else [
+        look.node_read(n, reads[n]) for n in everyone if n in reads])
+    worth = _look_block(found, everyone, reads, who, cluster)  # (WORTH A LOOK)
     screen = {"nodes": len(everyone), "stock": _stock_screen(rows, kept, who, width, cluster),
               "between": _between_block(items, by_name, everyone, table, commands, cluster, BETWEEN_SHOWN),
               "next": _next(items, commands)}
     # (a blank line inside a section: a space, as on the screen; an empty one is a rule there)
     return {"stock": [line.rstrip() or " " for line in stock], "between": [line.rstrip() or " " for line in between],
-            "fixes": _fix_guide(items, commands, width), "screen": screen, "differ": items,
-            "counts": {"stock": len(rows), "between": len(items), "kept": len(kept)}}
+            "look": worth, "fixes": _fix_guide(items, commands, width), "screen": screen, "differ": items,
+            "counts": {"stock": len(rows), "between": len(items), "kept": len(kept), "look": len(found)}}
+
+
+def _look_block(found, everyone, reads, who, cluster=""):
+    """WORTH A LOOK (plugin_utils/cassandra_worth_a_look.py): what works but deserves a look, on the screen and in
+    the report alike (SCREEN_WIDTH); reads None: the nodes not read, the settings only."""
+    said = out.plural(len(found), "finding") if found else "none"
+    lines = _heading("WORTH A LOOK", cluster, said)
+    if reads is None:
+        lines += ["  the settings only: the nodes were not read (-e drift_nodes=false)"]
+    elif len(reads) < len(everyone):
+        lines += fill_text("the settings only on %s: not read (the run's output says why)" % out.nodes(
+            [n for n in everyone if n not in reads]), SCREEN_WIDTH, "  ", "  ")
+    return [line.rstrip() or " " for line in lines + look.lines(found, who, SCREEN_WIDTH)]
 
 
 def _sync_rows(nodes, stops):
@@ -555,12 +573,12 @@ def _command(commands, name, extra=None):
 
 def _next(items, commands):
     """NEXT: drift_fix --check when a setting that differs is one it may align (its --check says which it does:
-    the others by hand, BETWEEN NODES' grep); what deserves a look on a running cluster: health_check's."""
+    the others by hand, BETWEEN NODES' grep); the cluster's health: health_check's."""
     lines = ["NEXT"]
     if any(not fix.left_why(item) for item in items):
         lines += ["  give the nodes one value, in the inventory (what it would write):",
                   _command(commands, "drift_fix", ["--check"])]
-    return lines + ["  settings to review (what could weaken the cluster):", _command(commands, "health_check")]
+    return lines + ["  the cluster's health, live:", _command(commands, "health_check")]
 
 
 def _yaml_text(text):
@@ -664,7 +682,7 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
     """sections: cassandra_drift_sections' at the screen's width; nodes, stops, command: cassandra_drift_sync's;
     compared: false when no node was read (-e drift_nodes=false); details: BETWEEN NODES with what changing costs and
     OFF STOCK's table (the report's sections), else OFF STOCK in a line -> the screen's lines: DRIFT, the cluster, its
-    nodes and the verdict; IN SYNC (or NOT IN SYNC); BETWEEN NODES; OFF STOCK."""
+    nodes and the verdict; IN SYNC (or NOT IN SYNC); BETWEEN NODES; WORTH A LOOK; OFF STOCK."""
     screen = sections["screen"]
     compared = boolean(compared, strict=False)
     # (the state in a word or two: the block under it says how many nodes differ, how many were not compared)
@@ -679,7 +697,7 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
     # above the report's name)
     shown = [sections["between"], sections["stock"]] if boolean(details, strict=False) else [screen["between"],
                                                                                              screen["stock"]]
-    return lines + [""] + shown[0] + [""] + shown[1] + [""] + screen["next"] + [""]
+    return lines + [""] + shown[0] + [""] + sections["look"] + [""] + shown[1] + [""] + screen["next"] + [""]
 
 
 # --- drift_fix's screen (the change format: plugin_utils/cassandra_changes.py) ---------------------------------------

@@ -342,7 +342,7 @@ def test_a_guard_on_one_line_is_said_dropped(tmp_path):
 def test_the_moved_entries_name_their_file():
     """The exporter's agent moved from a JVM options file is said with that file, next to cassandra-env.sh's."""
     from ansible_collections.community.cassandra.plugins.filter import cassandra_import_report as rep
-    assert "jvm options file" in rep.MOVED[3]
+    assert "jvm options file" in rep.MOVED.about
     moved = ["jvm-server.options line 212: -javaagent:x -> cassandra_prometheus_exporter_*",
              "cassandra-env.sh line 3: -Dx=1 -> cassandra_jvm17_extra_options"]
     pairs = rep._by_value([("n1",) + tuple(line.split(" -> ", 1)) for line in moved])

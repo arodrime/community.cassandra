@@ -3,11 +3,12 @@
 """The report of an import (import_cluster), and the screen that ends it.
 
 cassandra_import_report: the import's outcome -> the lines of report.txt, with details true of
-    report.details.txt, with screen true the end of the run. report.txt by urgency: a head (the verdict and its
-    counts), TODO (numbered steps, each with the command to copy and what to check after), WORTH A LOOK, HAND
-    EDITS, DIFFERENT ON SOME NODES, LEFT AS THE NODES HAVE THEM (each entry: what and on which nodes, then what
-    to do, step by step), WHAT TO DO NEXT. report.details.txt: what the report is, its words, where the settings
-    go, FOR INFO (nothing to do), the DETAILS (the lines every node has once, then each node's own). Node lists
+    report.details.txt, with screen true the end of the run. report.txt says what was imported, by urgency: a head
+    (in sync with Ansible, the self-check, the files written), TODO (numbered steps, each with the command to copy
+    and what to check after), HAND EDITS, DIFFERENT ON SOME NODES (each entry: what and on which nodes, then what
+    to do), WHAT TO DO NEXT. What works but deserves a look (a heap too small, THP on...) is drift's to say (WORTH
+    A LOOK), not the import's. report.details.txt: what the report is, its words, where the settings go, FOR INFO
+    (nothing to do), the DETAILS (the lines every node has once, then each node's own). Node lists
     in their shortest exact form, with their count: "all (12 nodes)", "dc1 - n3 + n9 (6 nodes)". A long value
     summarised ("20 lines (first: ...)"), whole in the files written. Secrets never shown.
 cassandra_import_self_check_advice: the end of the run on a failed self-check: why the inventory does not reproduce
@@ -41,10 +42,9 @@ from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_impo
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_layout import (
     MISSING, group_chains, hand_edits_kept, NODE_LEVEL, NOT_READ, PER_NODE, resolved, roles_defaults, roles_vars, templated,
     vars_sort_key)
-from ansible_collections.community.cassandra.plugins.filter.cassandra_import_nodes import CONFIG_FILE, RESTART_DOES
+from ansible_collections.community.cassandra.plugins.filter.cassandra_import_nodes import CONFIG_FILE
 from ansible_collections.community.cassandra.plugins.filter.cassandra_os import NO_EFFECT_NOTE
-from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious import (
-    LINES as SUSPICIOUS_LINES, REPLACE, finding_lines, suspicious)
+from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious import REPLACE
 from ansible_collections.community.cassandra.plugins.filter.cassandra_output import terminal_width
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
@@ -52,7 +52,6 @@ from ansible_collections.community.cassandra.plugins.plugin_utils import cassand
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_differences as differences
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK, file_mode, hidden, mask
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
 
 # shown in the head, or the ring's (dc and rack): not among the settings
 _NOT_SETTINGS = ("cassandra_cluster_name", "cassandra_dc", "cassandra_rack", KEPT_PARTS_VAR)
@@ -349,20 +348,6 @@ def _not_settings(read):
             if entry is None:
                 groups.append((what, [n["name"]]))
             else:
-                entry[1].append(n["name"])
-    return groups
-
-
-def _jvm_warnings(read):
-    """[(warning, [nodes])]: the JVM options worth a look (cassandra_config_import's jvm_warnings), the nodes with
-    the same one together."""
-    groups = []
-    for n in read:
-        for text in n.get("jvm_warnings") or []:
-            entry = next((g for g in groups if g[0] == text), None)
-            if entry is None:
-                groups.append((text, [n["name"]]))
-            elif n["name"] not in entry[1]:
                 entry[1].append(n["name"])
     return groups
 
@@ -1055,9 +1040,9 @@ _Step = namedtuple("_Step", "title why run then")
 def _todo_steps(report, allow_unread, self_check_ok, self_check_error, check_items, secrets_clear, leftovers,
                 inventory_dir, more, in_git, strict=False):
     """The TODO steps, the most urgent first: the nodes not read, the settings their Cassandra rejects, the self-check
-    that failed, your files that still win, the secrets written in clear, the files of an earlier import of an
-    unknown cluster, the playbook's own (more: the CQL login) -> [_Step]. Paths from the current dir; the import
-    command again with the report's inventory and hosts (as the next playbooks are run)."""
+    that failed, your files that still win, your snippets no longer read, the secrets written in clear, the files of
+    an earlier import of an unknown cluster, the playbook's own (more: the CQL login) -> [_Step]. Paths from the current dir; the import command again
+    with the report's inventory and hosts (as the next playbooks are run)."""
     again = unbreakable(out.command("import_cluster", inventory=report.inventory or None, hosts=report.hosts or None,
                                     extra=["-e import_force=true"], cwd=report.cwd))
     steps = _unread_step(report, again) if report.unread and not allow_unread else []
@@ -1070,6 +1055,12 @@ def _todo_steps(report, allow_unread, self_check_ok, self_check_error, check_ite
             "Ansible would apply their value, not the node's: %s" % ", ".join(sorted(
                 {"%s: %s (%s)" % (w["node"], w["key"], w["path"]) for w in report.layout["theirs_win"]})),
             "rename or fix them, then import again: %s" % again, "the next import no longer lists them"))
+    for path, name in report.layout.get("removed_in_yours") or []:
+        steps.append(_Step(
+            "Remove %s from %s (yours)" % (name, path),
+            "it is no longer read: the import wrote these lines in snippets (cassandra_config_template_snippets); the"
+            " playbooks refuse it until then", "", "the next import no longer lists it"))
+    steps += _kept_replace_steps(report)
     if secrets_clear:
         steps.append(_secrets_step(report, secrets_clear, inventory_dir))
     if leftovers.get("unsure"):
@@ -1082,6 +1073,25 @@ def _todo_steps(report, allow_unread, self_check_ok, self_check_error, check_ite
             unbreakable("%s %s" % ("git rm" if git else "rm", paths)),
             "the next import no longer lists it"))
     return steps + [_playbook_step(report, text) for text in more]
+
+
+def _kept_replace_steps(report):
+    """A TODO step per replace flag left in a file kept by hand (cassandra_config_keep_files): its line, its file,
+    its nodes (a file Ansible writes: under HAND EDITS) -> [_Step]."""
+    found = {}
+    for n in report.read:
+        kept, current = (n.get("keep") or {}).get("cassandra_config_keep_files") or [], ""
+        for line in n.get("hand_edits") or []:
+            if not line.startswith(" "):
+                current = line.split(",")[0].split(":")[0]
+            elif line.startswith("  + ") and current in kept and not line[4:].lstrip().startswith("#") \
+                    and REPLACE.search(line):
+                found.setdefault((current, line[4:].strip()), []).append(n["name"])
+    return [_Step("Remove the replace flag from %s on %s" % (f, _who(report, members)),
+                  "the line %s: the next start of these nodes, members of the ring already, would fail or replace a"
+                  " node again; Ansible leaves the file as it is (cassandra_config_keep_files)" % line,
+                  "on each of these nodes, delete the line from %s" % f, "the next import no longer lists it")
+            for (f, line), members in sorted(found.items())]
 
 
 def _unread_step(report, again):
@@ -1266,29 +1276,23 @@ def _step_lines(number, step, width):
     return lines
 
 
-# --- TO REVIEW: entries of two lines ---------------------------------------------------------------------------
+# --- the sections of entries: entries of two lines --------------------------------------------------------------
 
-# a kind of TO REVIEW entries: its name in the head's counts (singular, plural), its title, what it means
-_Kind = namedtuple("_Kind", "one many title about")
-HAND = _Kind("hand-edit entry", "hand-edit entries", "Hand edits",  # (an entry may count several edits: "10 edits")
+# a kind of entries: its title, what it means
+_Kind = namedtuple("_Kind", "title about")
+HAND = _Kind("Hand edits",
              "lines changed by hand in a config file that no inventory variable carries; apply_config (the playbook"
              " that writes the config files) would put the file back as the collection writes it (nothing changes on"
              " the nodes until it runs)")
-KEPT = _Kind("file left as is", "files left as is", "Files left as is",
-             "config files Ansible leaves as each node has them (cassandra_config_keep_files); their hand edits stay,"
-             " and a change of the inventory does not reach them")
-MOVED = _Kind("hand edit moved", "hand edits moved", "Hand edits moved to variables",
+MOVED = _Kind("Hand edits moved to variables",
               "lines added by hand to cassandra-env.sh or a jvm options file that now come from variables; Java gets the"
               " same options, but"
               " the next apply_config rewrites the file (whether the node restarts: apply_config --check, WHAT"
               " HAPPENS)")
-TO_CHECK = _Kind("thing worth a look", "things worth a look", "Worth a look",
-                 "values that work but deserve a look; each says why and what to do")
-DIFFERS = _Kind("setting that differs between nodes", "settings that differ between nodes",
-                "Settings that differ between nodes",
+DIFFERS = _Kind("Settings that differ between nodes",
                 "the nodes do not all have the same value; often on purpose (machines of other sizes), sometimes a"
                 " leftover")
-UNREAD = _Kind("node not read", "nodes not read", "Nodes not read",
+UNREAD = _Kind("Nodes not read",
                "accepted as they are (import_allow_unread): their settings are not in the inventory")
 
 
@@ -1311,7 +1315,8 @@ def _hand_entries(report, edits, check_items, below):
     files, replace = _hand_by_file(report, edits)
     lines = []
     for what, members in replace:
-        lines += _entry(report, what, members, "a replace flag: remove it, see Settings to review")
+        lines += _entry(report, what, members, "a replace flag: remove it before the node's next restart, which"
+                        " it would make fail or replace a node again")
     where = "SELF-CHECK, under TODO" if not report.screen else "the SELF-CHECK FAILED block, at the end of the run"
     for f, members, texts in files:
         found = [i for i in check_items if i["kind"] in (_HAND, _UNREAD_FILE) and _real(i["file"]) == f]
@@ -1335,12 +1340,12 @@ def _hand_entries(report, edits, check_items, below):
 
 def _hand_by_file(report, edits):
     """The hand edits by file: [(file, its nodes, [(setting: value, its nodes)])], and the replace flags apart
-    (never to keep: under Settings to review) [(what, its nodes)]."""
+    (never to keep) [(what, its nodes)]."""
     files, replace = [], []
     for name, values in edits:
         f, dummy, setting = name.partition(" ")
         for text, members in values:
-            if REPLACE.search(text):  # (never to keep: under Settings to review)
+            if REPLACE.search(text):  # (never to keep)
                 replace.append(("%s %s: %s" % (_say(report, f), setting, _short(text)) if setting else
                                 "%s: %s" % (_say(report, f), _short(text)), members))
                 continue
@@ -1398,55 +1403,6 @@ def _hand_extra(report):
     return lines
 
 
-def _kept_entries(report, kept):
-    """Files left as is: one entry per file, its nodes, then how to give it back to Ansible, step by step (the
-    variables that carry its edits and where they go; the line to remove; the check; the run) -> [line]."""
-    from ansible_collections.community.cassandra.plugins.filter.cassandra_import_convergence import kept_plan
-    cluster = report.layout["cluster_group"]
-    entries = []
-    for plan in kept_plan(report.layout, report.inventory, report.hosts, report.cwd):
-        nodes, name = plan["nodes"], plan["file"]
-        entries += fill_text("%s   %s" % (_say(report, name), unbreakable(_who(report, nodes))), report.width, "    ",
-                             "  ")
-        if report.screen:  # (the steps in report.txt)
-            continue
-        everyone = sorted(nodes) == sorted(report.names)
-        hosts = "host_vars/%s/main.yml" % nodes[0] if len(nodes) == 1 else \
-            "host_vars/<node>/main.yml of %s" % out.plural(len(nodes), "node")
-        if plan.get("unread"):
-            # (bin/cassandra passes on the options of its Java's file only)
-            entries += fill_text("not read by the Java %s runs (observed: Java %s)" % (
-                nodes[0] if len(nodes) == 1 else "these nodes", plan["unread"]), report.width, "      ", "  ")
-            entries += fill_text("its edits have no effect on the running JVM: no variable carries them", report.width,
-                                 "      ", "  ")
-        elif plan["loose"] and not plan["set"] and not plan["per_node"]:
-            entries += fill_text("%s that no variable carries (each under DETAILS): Ansible leaves the file as each"
-                                 " node has it; nothing to do while they are wanted" % out.plural(plan["loose"], "edit"),
-                                 report.width, "      ", "  ")
-            entries += [""]
-            continue
-        steps = []
-        if plan["loose"]:
-            steps.append("undo on the nodes the %s no variable carries (each under DETAILS), or keep the file as it is"
-                         % out.plural(plan["loose"], "edit"))
-        if plan["set"]:
-            steps.append("in %s: %s" % ("group_vars/%s/main.yml" % cluster if everyone else hosts,
-                                        ", ".join("%s: %s" % (k, v) for k, v in plan["set"])))
-        for variable, value in plan["per_node"]:
-            steps.append("in %s: %s: %s" % (hosts, variable, value))
-        steps.append("in %s: remove %s from cassandra_config_keep_files" % (hosts, name))
-        steps.append("check: %s %s what its diff still shows, Ansible would undo"
-                     % (unbreakable(plan["check"]), ARROW_RIGHT))
-        steps.append("the same without --check: it writes %s%s; the restarts: its WHAT HAPPENS" % (
-            name, " (the same Java options: their Java does not read it)" if plan.get("unread") else ""))
-        entries += fill_text("to give it back to Ansible%s:" % (
-            " (%s: already given)" % ", ".join(plan["already"]) if plan["already"] else ""), report.width, "      ", "  ")
-        for i, step in enumerate(steps):
-            entries += fill_text("%d. %s" % (i + 1, step), report.width, "        ", "   ")
-        entries += [""]
-    return entries
-
-
 # what the import's *_install: false (and the hold) mean: a package the nodes do not have, not a part Ansible leaves
 INSTALLED = {"cassandra_install_tools: False": "cassandra-tools", "cassandra_install_jemalloc: False": "jemalloc",
              "cassandra_dsbulk_install: False": "DSBulk"}
@@ -1498,23 +1454,6 @@ def _no_effect_lines(report, self_check):
             for line in fill_text(text, width, "    ", "  ") + fill_text(_who(report, members), width, "      ", "  ")]
 
 
-def _left_alone_lines(report):
-    """What Ansible leaves as each node has it (the *_manage: false the import wrote), one line per set of nodes;
-    apart, the packages it does not install there because the nodes have none (*_install: false), and a hold."""
-    by_nodes = {}
-    for label, members in report_sections(report.layout, {})["left_groups"].items():
-        if not label.startswith("cassandra_config_keep_files"):
-            by_nodes.setdefault((_left_kind(label), tuple(sorted(members))), []).append(INSTALLED.get(label, label))
-    said = {"managed": "not managed by Ansible here: %s",
-            "installed": "not installed by Ansible here, as these nodes have none (true installs it): %s",
-            "hold": "the packages not held by Ansible here (apt): %s",
-            "value": "set to what these nodes have: %s"}
-    order = ["managed", "installed", "hold", "value"]
-    return [line for (kind, members), labels in sorted(by_nodes.items(), key=lambda kv: order.index(kv[0][0]))
-            for line in fill_text("%s   %s" % (said[kind] % ", ".join(labels), unbreakable(_who(report, list(members)))),
-                                  report.width, "    ", "  ")]
-
-
 def _moved_entries(report):
     moved = _by_value([(n["name"],) + tuple(line.split(" -> ", 1)) for n in report.read
                        for line in n.get("moved") or [] if " -> " in line])
@@ -1534,142 +1473,6 @@ def _moved_entries(report):
     return entries
 
 
-# a finding's fix made in the inventory, which apply_config writes to the nodes
-_BY_APPLY_CONFIG = re.compile(r"^(set |remove cassandra_|lower cassandra_|change -Xmx in cassandra_jvm)")
-
-
-def _to_check_entries(report):
-    """Settings to review: the suspicious ones, the JVM options worth a look, the values of yours kept as found, what
-    was not compared -> (how many, [entry lines])."""
-    layout, read = report.layout, report.read
-    entries, count = [], 0
-    found = suspicious(dict((n["name"], dict(n.get("vars") or {}, **{SUSPICIOUS_LINES: [
-        e[4:] for e in n.get("hand_edits") or [] if e.startswith("  + ")]})) for n in read), [n["name"] for n in read])
-    for row, names, text, fix in found:  # (an entry as the others: what, its nodes after it, then what to do)
-        count += 1
-        dummy, todo = finding_lines(row, names, text, fix)
-        if report.screen:  # (how to keep it on purpose: report.txt)
-            todo = todo.split("; kept on purpose: ")[0]
-        todo = todo.strip()
-        if _BY_APPLY_CONFIG.match(todo) and "cassandra_authenticator" not in todo:  # (who gets the change: these nodes too, not only the ones added later)
-            who = "these nodes change at their next apply_config" if todo.startswith("remove ") \
-                else "these nodes get it at their next apply_config, nodes added later too"
-            todo = todo.replace("; kept on purpose: ", "; %s; kept on purpose: " % who, 1) \
-                if "; kept on purpose: " in todo else todo + "; " + who
-        entries += _entry(report, text.replace(" on {nodes}", "").replace("{nodes}", "these nodes"), names,
-                          todo.strip())
-    for text, members, todo in _os_findings(report):
-        count += 1
-        entries += _entry(report, text, members, todo)
-    for text, members in _jvm_warnings(read):
-        count += 1
-        option, sep, rest = text.partition("): ")
-        entries += _entry(report, option + ")" if sep else text, members, rest)
-    for (key, yours), values in _yours_rows(report):
-        for value, members in values:
-            count += 1
-            entries += _entry(report, "%s: %s, yours: %s" % (_say(report, key), value, yours), members,
-                              "kept as the nodes have it (in %s); to apply yours, delete it there, then apply_config"
-                              % (_placed(report, key, members) or "?"))
-    for path, name in layout.get("removed_in_yours") or []:
-        count += 1
-        entries += _entry(report, "%s in %s (yours): no longer read" % (name, path), None,
-                          "the import wrote these lines in snippets (cassandra_config_template_snippets): remove %s"
-                          " from %s; the playbooks refuse it until then" % (name, path))
-    if layout.get("not_compared"):
-        count += 1
-        entries += _entry(report, "not compared with the nodes: %s" % ", ".join(layout["not_compared"]), None,
-                          "your files set them with a template the import cannot work out, or a vaulted value, or"
-                          " their default is not known here: check them on the nodes yourself")
-    if layout.get("unread_files"):
-        count += 1
-        entries += _entry(report, "your vaulted files not read: %s" % ", ".join(layout["unread_files"]), None,
-                          "no vault password was given, so their values are not compared with the nodes: import"
-                          " again with --ask-vault-pass")
-    return count, entries
-
-
-_THP_ON = re.compile(r"^THP now: enabled (always|madvise)\b")
-_THP_BY = re.compile(r"^THP set by (.+) \(not executable\)$")
-_READAHEAD = re.compile(r"^(?:device|disk) .*, SSD\): read_ahead_kb (\d+)")  # (a label may hold parentheses)
-_TUNED_DISK = re.compile(r"^tuned (\S+) \[disk\]: readahead=>?(\d+)")
-_TUNED_PROFILE = re.compile(r"^tuned: profile (\S+)")
-READAHEAD_MOST = 64  # KB: more on a data SSD is said (cassandra_linux writes 4)
-
-
-def _restart_finding(n, from_yours=None):
-    """A node whose unit's Restart= is not the one the inventory gives cassandra_service_restart -> (finding, what
-    to do); None when they are the same (the import carries the node's), or the unit was not read. from_yours: the
-    layout's (a value one of your files gives as the node has it: not in its variables)."""
-    restart = str((n.get("unit") or {}).get("restart") or "")
-    default = role_file("cassandra_service").get("cassandra_service_restart", "no")
-    yours = ((from_yours or {}).get(n["name"]) or {}).get("cassandra_service_restart") or {}
-    ours = str((n.get("vars") or {}).get("cassandra_service_restart", yours.get("value", default)))
-    if not restart or restart == ours:
-        return None
-    does = "; ".join("Restart=%s: %s" % (v, RESTART_DOES.get(v, "see systemd.service(5)")) for v in (restart, ours))
-    kept = "cassandra_service_unit_manage" in (n.get("keep") or {})
-    return ("Restart=%s in Cassandra's systemd unit, cassandra_service_restart: %s in the inventory" % (restart, ours),
-            "systemd, not Ansible, restarts Cassandra, by the unit's Restart=; %s; %s" % (
-                does, "this node keeps its own unit (cassandra_service_unit_manage: false): cassandra_service_restart"
-                      " does not change it" if kept else
-                "the next run of cassandra_service writes Restart=%s in the unit" % ours))
-
-
-def _os_findings(report):
-    """What the import observed on the nodes that is worth a look, beyond their settings: transparent huge pages
-    on, a large read-ahead on the data SSDs, a unit's Restart= other than the inventory's, Medusa installed and not
-    set up -> [(finding, [nodes], what to do)], the same finding on several nodes once."""
-    found = {}
-
-    def add(text, todo, name):
-        found.setdefault((text, todo), []).append(name)
-
-    for n in report.read:
-        lines = (n.get("os") or {}).get("lines") or []
-        # (cassandra_linux_manage: false, a node not read or kept by you: Ansible leaves its OS settings; else the
-        # import wrote what the node has, kept by cassandra_linux)
-        left = "cassandra_linux_manage" in (n.get("keep") or {})
-        node_vars = n.get("vars") or {}
-
-        def who(variable, value):
-            if left:
-                return ("; these nodes: Ansible leaves their OS settings (cassandra_linux_manage: false), change it on"
-                        " them by hand; nodes added later: cassandra_linux sets it")
-            if variable in node_vars or variable in (n.get("keep") or {}):
-                return ("; the inventory keeps it as these nodes have it (%s), nodes added later too; to change it:"
-                        " %s, then apply_config" % (variable, value))
-            return "; these nodes get it at their next run of cassandra_linux, nodes added later too"
-        thp = next((m.group(1) for m in map(_THP_ON.match, lines) if m), "")
-        if thp:
-            script = next((m.group(1) for m in map(_THP_BY.match, lines) if m), "")
-            add("transparent huge pages enabled %s%s" % (
-                thp, ", set by %s, which is not executable" % script if script else ""),
-                "Cassandra wants them off (never), as cassandra_linux sets them"
-                + who("cassandra_linux_thp_enabled", "cassandra_linux_thp_enabled: never"), n["name"])
-        ahead = sorted(set(int(m.group(1)) for m in map(_READAHEAD.match, lines) if m and int(m.group(1)) > READAHEAD_MOST))
-        if ahead:
-            tuned = next((m for m in map(_TUNED_DISK.match, lines) if m), None)
-            profile = next((m.group(1) for m in map(_TUNED_PROFILE.match, lines) if m), "")
-            add("read-ahead %s KB on the data SSDs (cassandra_linux: 4)%s" % (
-                "/".join(str(a) for a in ahead),
-                ", and tuned (profile %s) sets readahead=>%s at each start" % (profile, tuned.group(2))
-                if tuned and profile else ""),
-                "a large read-ahead fills the page cache with data no read asked for" + (
-                    "; tuned would set it again: a tuned profile of your own without it" if tuned else "")
-                + who("cassandra_data_readahead_kb" if "cassandra_data_readahead_kb" in node_vars
-                      else "cassandra_data_disk_tuning", "cassandra_data_readahead_kb: 4"),
-                n["name"])
-        restart = _restart_finding(n, report.layout.get("from_yours"))
-        if restart:
-            add(restart[0], restart[1], n["name"])
-        medusa = n.get("medusa") or {}
-        if medusa.get("install") and not medusa.get("ini"):
-            add("Medusa installed, no /etc/medusa/medusa.ini: it is not set up there",
-                "nothing to do if the backups are made another way; cassandra_medusa sets it up", n["name"])
-    return [(text, members, todo) for (text, todo), members in found.items()]
-
-
 def _yours_rows(report):
     """The values of yours a node does not have -> [((key, "value (file)"), [(the node's value, [nodes])])]."""
     def yours_text(y):
@@ -1681,7 +1484,7 @@ def _yours_rows(report):
 
 def _differs(report, settings):
     """The settings whose value differs between the nodes read (not one per node by nature, nor one of yours: under
-    Settings to review) -> [(setting, [(value, [nodes])])], most nodes first."""
+    report.details.txt, FOR INFO) -> [(setting, [(value, [nodes])])], most nodes first."""
     yours = set(y["key"] for y in report.yours)
     return [(path, sorted(values, key=lambda v: (-len(v[1]), v[0]))) for path, values in settings
             if len(values) > 1 and _variable(path) not in PER_NODE_KEYS + tuple(yours)]
@@ -1893,26 +1696,19 @@ def _where_lines(report, settings):
     return [line for a, b in rows for line in fill_text(a.ljust(room) + b, report.width, "", " " * (room + 2))]
 
 
-def _review_blocks(report, data, differs, allow_unread, look=None, below=False):
-    """TO REVIEW: [(kind, how many, its entry lines)], the kinds with entries only; look: more things worth a look,
-    [(what, what to do)] (the run's own: an inventory not read); below: the self-check's differences are shown in this
-    output (report.txt's SELF-CHECK, the stop at the end of the run)."""
+def _review_blocks(report, data, differs, allow_unread, below=False):
+    """The sections of entries: {kind: its entry lines}, the kinds with entries only; below: the
+    self-check's differences are shown in this output (report.txt's SELF-CHECK, the stop at the end of the run)."""
     count, hand = _hand_entries(report, data["edits"], data["check_items"], below)
     blocks = [(HAND, count, hand + _hand_extra(report)),
-              (KEPT, len(set(f for dummy, f in data["kept"])), _kept_entries(report, data["kept"])),
               (MOVED, len(_by_value([(n["name"], line, "") for n in report.read for line in n.get("moved") or []
                                      if " -> " in line])), _moved_entries(report))]
-    count, entries = _to_check_entries(report)
-    for what, todo in look or []:
-        count += 1
-        entries += _entry(report, what, None, todo)
-    blocks.append((TO_CHECK, count, entries))
     blocks.append((DIFFERS, len(differs), _differs_entries(report, differs)))
     if report.unread and allow_unread:
         blocks.append((UNREAD, len(report.unread), _entry(
             report, ", ".join("%s (%s)" % (n["name"], n.get("reason") or "reason not recorded") for n in report.unread),
             None, "to have them in the inventory: start Cassandra there (or fix the access), then import again")))
-    return [(kind, n, lines) for kind, n, lines in blocks if lines and n]
+    return dict((kind, lines) for kind, n, lines in blocks if lines and n)
 
 
 # --- FOR INFO --------------------------------------------------------------------------------------------------
@@ -1931,7 +1727,7 @@ def _value_rows(report, settings):
     entries = []
     for path, values in settings:
         if len(values) > 1 and _variable(path) not in PER_NODE_KEYS:
-            continue  # (under TO REVIEW)
+            continue  # (under HAND EDITS)
         if len(values) > 5 and all(len(m) == 1 for dummy, m in values):
             rows = [("(a value per node)", _who(report, [n for dummy, m in values for n in m]), "in host_vars")]
         else:  # (a template: each node gets its own value from it)
@@ -1949,6 +1745,11 @@ def _info_blocks(report, data, leftovers, convergence):
     """FOR INFO: [(title, lines)], the ones with lines only."""
     blocks = [("Settings that are not the collection's default (the same on every node, or one per node by nature;"
                " the ones that differ are in %s)" % os.path.basename(report.report_name), _value_rows(report, data["settings"]))]
+    blocks.append(("Values of your files the nodes do not have, kept as the nodes have them (to apply yours, delete"
+                   " it where it is kept, then apply_config)",
+                   [line for (key, yours), values in _yours_rows(report) for value, members in values
+                    for line in _entry(report, "%s: %s, yours: %s" % (_say(report, key), value, yours), members,
+                                       "kept as the nodes have it, in %s" % (_placed(report, key, members) or "?"))]))
     blocks.append(("Versions", _versions_lines(report)))
     if convergence:
         blocks.append(("Convergence: how close the nodes are to sharing every setting",
@@ -2080,7 +1881,8 @@ SYNC_WIDTH = 79
 def _sync_lines(report, data, self_check, self_check_error):
     """Whether applying the inventory changes the cluster: no (the self-check's differences: how many settings on
     how many nodes), not all verified (nodes not read, parts or files kept by hand, a self-check that did not run:
-    what, on how many nodes, a row each), else yes; with yes or not all verified, what the next apply_config
+    what, on how many nodes, a row each), else yes; under any answer, the values not compared and your vaulted files
+    not read; with yes or not all verified, what the next apply_config
     writes with no effect (_next_writes_lines) -> [line].
     e.g. ["  in sync with Ansible: yes", "    the next apply_config:",
           "      jvm-server.options     rewritten: heap placement", ...]."""
@@ -2093,10 +1895,21 @@ def _sync_lines(report, data, self_check, self_check_error):
         return lines
     differing = dict((name, len(check.get("differences") or [])) for name, check in (self_check or {}).items()
                      if check.get("differences"))
+    unseen = []  # (what the import could not compare: said whatever the answer)
+    if report.layout.get("not_compared"):  # (your files set them with a template, a vaulted value...)
+        unseen.append("not compared with the nodes: %s (a template, a vaulted value of yours, a default not known"
+                      " here: check them on the nodes)" % ", ".join(report.layout["not_compared"]))
+    overridden = len(_yours_rows(report))
+    if overridden:  # (the nodes' values written over yours: the details list them)
+        unseen.append("%s of your files not taken, the nodes' values kept: %s, FOR INFO" % (
+            out.plural(overridden, "setting"), unbreakable(re.sub(r"\.txt$", "", report.report_name) + ".details.txt")))
+    if report.layout.get("unread_files"):
+        unseen.append("your vaulted files not read: %s (import again with --ask-vault-pass)"
+                      % ", ".join(report.layout["unread_files"]))
     if differing:
         return said("no", ["apply_config would change %s on %s" % (
-            unbreakable(out.plural(sum(differing.values()), "setting")), unbreakable(out.plural(len(differing), "node")))]) \
-            + _outside_unit_lines(report, width)
+            unbreakable(out.plural(sum(differing.values()), "setting")), unbreakable(out.plural(len(differing), "node")))]
+            + unseen) + _outside_unit_lines(report, width)
     gaps = []
     if self_check_error:
         gaps.append("the self-check did not run")
@@ -2110,6 +1923,7 @@ def _sync_lines(report, data, self_check, self_check_error):
         kept.setdefault(f, set()).add(name)
     for f, members in sorted(kept.items()):
         gaps.append("%s left as is on %s" % (f, unbreakable(out.plural(len(members), "node"))))
+    gaps += unseen
     for label, members in sorted(data["left_groups"].items()):  # (*_manage: false: Ansible leaves it alone)
         if not label.startswith("cassandra_config_keep_files") and _left_kind(label) == "managed":
             gaps.append("%s not managed by Ansible on %s" % (INSTALLED.get(label, label),
@@ -2143,25 +1957,26 @@ def _next_writes_lines(report, self_check, width):
     return lines
 
 
-def _head_lines(report, cluster, hosts_file, report_file, self_check_ok, same, steps, reviews, sync=()):
-    """The head, a paragraph per subject, a short line then one fact per row: the verdict with its counts, in sync
-    with Ansible or not (sync), the self-check, the files written, where the report is and what made it -> [line].
-    e.g. ["IMPORT c1  3 nodes", "  2 entries to act on", "  1 TODO", "  1 thing worth a look", "",
-          "  in sync with Ansible: no", "    apply_config would change 1 setting on 1 node", "",
-          "  self-check not passed yet: TODO step 1", "", "  written:", "    inventories/c1.yml", "    group_vars/c1*/"]."""
-    acted = len(steps) + sum(n for dummy, n, dummy2 in reviews)
-    counts = (["%d TODO" % len(steps)] if steps else []) + [
-        "%d %s" % (n, kind.one if n == 1 else kind.many) for kind, n, dummy in reviews]
+def _head_lines(report, cluster, hosts_file, report_file, self_check_ok, same, steps, sync=(), notes=()):
+    """The head, a paragraph per subject, a short line then one fact per row: the TODO steps (when there are), in
+    sync with Ansible or not (sync), the self-check, the files written, where the report is and what made it ->
+    [line].
+    e.g. ["IMPORT c1  3 nodes", "  1 TODO", "", "  in sync with Ansible: no",
+          "    apply_config would change 1 setting on 1 node", "", "  self-check not passed yet: TODO step 1", "",
+          "  written:", "    inventories/c1.yml", "    group_vars/c1*/"]."""
     nodes = out.plural(len(report.read) + len(report.unread), "node") + (
         " (%d read)" % len(report.read) if report.unread else "")
-    verdict = "%s to %s" % (out.plural(acted, "entry", "entries"), "act on" if steps else "review") if acted \
-        else "nothing to act on"
-    lines = fill_text("IMPORT %s  %s%s" % (cluster, report.when + "  " if report.when else "", nodes), report.width,
-                      "", "  ")
-    lines += ["  " + count for count in [verdict] + counts]
-    if report.check:
-        lines.append("  --check: inventory not written")
+    head = "IMPORT %s  %s%s" % (cluster, report.when + "  " if report.when else "", nodes)
+    check = "--check: inventory not written" if report.check else ""
+    if check and len(head) + 2 + len(check) <= report.width:  # (on the head line when it fits, else under it)
+        head, check = head + "  " + check, ""
+    lines = fill_text(head, report.width, "", "  ") + (["  " + check] if check else [])
+    if steps:
+        lines.append("  %d TODO" % len(steps))
     lines += [""] + list(sync) + [""]
+    for what, way_out in notes or []:  # (what the run itself did not read: a paragraph each)
+        lines += fill_text(what, min(report.width, SYNC_WIDTH), "  ", "  ") + fill_text(
+            way_out, min(report.width, SYNC_WIDTH), "    ", "  ") + [""]
     check_step = next((i + 1 for i, step in enumerate(steps) if step.title == "Make the self-check pass"), None)
     lines += ["  self-check passed", "    every node read: its settings are in the inventory"] \
         if self_check_ok else ["  self-check not passed yet: TODO step %d" % check_step] if check_step \
@@ -2185,7 +2000,7 @@ def _about_lines(report, cluster):
         "  import_cluster read the nodes (the Cassandra servers) of %s and %s an Ansible inventory for them;"
         " nothing on the nodes was changed." % (cluster, "worked out (--check: not written)" if report.check
                                                 else "wrote"),
-        "  %s says what to do and what is worth a look; this file holds the rest: the settings, the convergence,"
+        "  %s says what was imported and what to do; this file holds the rest: the settings, the convergence,"
         " the OS, what was read on each node." % os.path.basename(report.report_name),
         "  The cluster keeps running as it is while you read: nothing here is urgent for it.")
         for line in fill_text(text.strip(), report.width, "  ")]
@@ -2214,38 +2029,26 @@ REWRITES = "APPLY_CONFIG WILL REWRITE (no effect)"
 
 # the nodes read the next step's check names (--limit), when some were not read
 LIMIT_READ = 10
-# what the files listed under "the next apply_config" leave out: apply_config --check shows them
-NOT_LISTED = "other roles' items, e.g. Medusa, packages, the JMX users, the unit's changes since Cassandra started"
 
 
 def _apply_config_expects(writes, rewrites, unread=False):
     """What apply_config --check --diff shows on the nodes imported (unread: on the nodes read, the others not
-    covered): the config files the head lists under "the next apply_config" (writes, _writes'), the rewrites with no
-    effect (rewrites); whether a node restarts is its own to say -> text."""
+    covered): the rewrites the head lists under "the next apply_config" (writes, _writes'; a unit's is written at
+    its next restart) and under REWRITES (rewrites), else nothing to write -> text."""
     on = "on the nodes read (the others not covered): " if unread else ""
-    unit = [w for w in writes if w[1] == "unit"]
-    writes = [w for w in writes if w[1] != "unit"]  # (written at a restart: apply_config's note, not WOULD CHANGE)
-    if not writes:  # (the same scope: the config files)
-        return on + ("only the rewrites under %s" % REWRITES if rewrites else "every node up to date in its config"
-                     " files") + (" (cassandra.service: %s)" % UNIT_AT_RESTART if unit else "") + (
-            " (%s: apply_config --check shows them)" % NOT_LISTED)
-    return on + "WOULD CHANGE: the %s listed above%s (%s: not listed, apply_config --check shows them); whether a" \
-        " node restarts: apply_config --check says it (WHAT HAPPENS)" % (
-            out.plural(len(set(w[0] for w in writes)), "config file"),
-            ", and the rewrites under %s" % REWRITES if rewrites else "", NOT_LISTED)
+    if [w for w in writes if w[1] != "unit"] or rewrites:
+        return on + "only the rewrites above"
+    return on + "every node up to date in its config files"
 
 
-def _next_lines(report, steps, reviews, self_check_ok, inventory_dir, in_git, changes, changed, removed, same, writes,
+def _next_lines(report, steps, self_check_ok, inventory_dir, in_git, changes, changed, removed, same, writes,
                 rewrites=False):
     """WHAT TO DO NEXT: the next steps, numbered, each command on a line of its own under its step, what it should
-    show under it -> [line]. "none of it stops you" only when the self-check passed."""
+    show under it -> [line]."""
     items = []  # (text, [(command, expected)])
     if steps:
-        items.append(("Do the TODO steps above, in their order, then import again: the head should say nothing to"
-                      " act on, or things to review only.", []))
-    if reviews:
-        items.append(("Read the sections above: each entry says what to do%s." % (
-            "; none of it stops you from using the inventory" if self_check_ok else ""), []))
+        items.append(("Do the TODO steps above, in their order, then import again: the head should list no TODO.",
+                      []))
     if report.check and not same:
         items.append(("Write the inventory: the same command without --check%s.%s"
                       % (_what_changes(changed, removed, changes),
@@ -2338,7 +2141,7 @@ SECTION = re.compile(r"^([A-Z][A-Z-]+(?: [A-Z-]+)*)(?:$|  \((.*)\)$|  (.*)$| —
 
 
 def _ruled(lines, width, screen):
-    """Each section after the first line: its title in a rule of = (==== TO REVIEW ====...), what it holds on the
+    """Each section after the first line: its title in a rule of = (==== HAND EDITS ====...), what it holds on the
     line under it, to tell the sections apart at a glance; the rule as wide as the longest line, 100 at most (never
     wider than the text). In the report two blank lines above it and one under it. On the screen, the ops callback
     draws it as its heavy rule, and the blank lines inside a section are " ": blank there, where an empty line is a
@@ -2365,7 +2168,7 @@ def _ruled(lines, width, screen):
 def cassandra_import_report(layout, written, report_file, self_check, self_check_ok, secrets_clear=None,
                             leftovers=None, check=False, inventory="", hosts="", allow_unread=False, screen=False,
                             self_check_error="", cwd=None, in_git=None, changes=None, todo=None, width=None,
-                            strict=False, convergence=None, shareable=False, details=False, look=None,
+                            strict=False, convergence=None, shareable=False, details=False, run_notes=None,
                             run_time=None, build=False):
     """layout: cassandra_inventory_layout's (its nodes); written: [the hosts file, the inventory dir];
     report_file: where report.txt goes (report.check.txt under --check); self_check: {node: {differences, notes}};
@@ -2380,13 +2183,14 @@ def cassandra_import_report(layout, written, report_file, self_check, self_check
     strict: import_strict (the run stops on a failed self-check, its ways out below the
     screen); convergence: the lines of the CONVERGENCE section (cassandra_import_convergence's), under FOR INFO;
     shareable: import_report_shareable (the screen names the copy too); details: the lines of
-    report.details.txt instead (the settings, versions, convergence, OS, what was read on each node); look: more
-    WORTH A LOOK entries, [(what, what to do)] (the configured inventory a -i <node>, run did not read); run_time:
+    report.details.txt instead (the settings, versions, convergence, OS, what was read on each node); run_notes: what the run
+    itself did not read, [(what, the way out)], a paragraph of the head each (the configured inventory a -i <node>,
+    run did not read); run_time:
     when the run started (epoch seconds), on the head line with its date and zone (a report rewritten by a run
     that found the same says so: its time is new); build: true for a line of the head with the collection's version
     and the git commit it was built from ("made by:", cassandra_build.label; the playbook's calls give it, false by
     default: no git or galaxy.yml read). Returns the lines.
-    e.g. -> ["IMPORT big_cluster  88 nodes", "  3 entries to review", "  3 hand-edit entries", "", ...]."""
+    e.g. -> ["IMPORT big_cluster  88 nodes", "", "  in sync with Ansible: yes", ...]."""
     cluster = layout["cluster_group"]
     nodes = layout.get("nodes") or []
     read = [n for n in nodes if boolean(n.get("read", False), strict=False)]
@@ -2411,19 +2215,16 @@ def cassandra_import_report(layout, written, report_file, self_check, self_check
     steps = _todo_steps(report, allow_unread, self_check_ok, self_check_error, data["check_items"], secrets_clear,
                         leftovers, inventory_dir, list(todo or []), in_git, boolean(strict, strict=False))
     differs = _differs(report, data["settings"])
-    reviews = _review_blocks(report, data, differs, allow_unread, look,
-                             below=not self_check_ok and (not screen or boolean(strict, strict=False)))
+    blocks = _review_blocks(report, data, differs, allow_unread,
+                            below=not self_check_ok and (not screen or boolean(strict, strict=False)))
     sync = _sync_lines(report, data, self_check, self_check_error)
-    lines = _head_lines(report, cluster, hosts_file, report_file, self_check_ok, same, steps, reviews, sync)
+    lines = _head_lines(report, cluster, hosts_file, report_file, self_check_ok, same, steps, sync, run_notes)
     if steps:
         lines += ["", "TODO"]
         for i, step in enumerate(steps):
             lines += _step_lines(i + 1, step, width)
         if not self_check_ok and not screen:
             lines += [""] + _self_check_section(report, self_check, report_file, self_check_error, allow_unread)
-    blocks = dict((kind, entries) for kind, dummy, entries in reviews)
-    if TO_CHECK in blocks:
-        lines += ["", "WORTH A LOOK"] + blocks[TO_CHECK]
     hand = [kind for kind in (HAND, MOVED) if kind in blocks]
     if hand:
         lines += ["", "HAND EDITS"]
@@ -2440,16 +2241,10 @@ def cassandra_import_report(layout, written, report_file, self_check, self_check
     rewrites = _no_effect_lines(report, self_check)
     if rewrites:
         lines += ["", REWRITES] + rewrites
-    left = _left_alone_lines(report)
-    if KEPT in blocks or left:
-        lines += ["", "LEFT AS THE NODES HAVE THEM"] + blocks.get(KEPT, []) + left
-        if screen and KEPT in blocks:
-            lines += [""] + fill_text("how to give a file back to Ansible, step by step: %s"
-                                      % out.path_from(report_file, cwd), width, "  ", "  ")
     if UNREAD in blocks:
         lines += ["", "NODES NOT READ"] + blocks[UNREAD]
-    lines += [""] + _next_lines(report, steps, reviews, self_check_ok, inventory_dir, in_git, changes, changed,
-                                removed, same, _writes(report, self_check), rewrites=bool(rewrites))
+    lines += [""] + _next_lines(report, steps, self_check_ok, inventory_dir, in_git, changes, changed, removed, same,
+                                _writes(report, self_check), rewrites=bool(rewrites))
     details_file = re.sub(r"\.txt$", "", report_file) + ".details.txt"
     if screen:
         lines += ["", "details: %s" % out.path_from(details_file, cwd),

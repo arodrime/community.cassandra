@@ -69,14 +69,14 @@ def test_what_helps_kept():
     nodes, lines, shared = site_report()
     text = shared["text"]
     assert text[0].startswith("SHAREABLE COPY of an import_cluster report") and text[1] == ""
-    # the sections, the hand edits with their lines, the versions, the warnings, the import's own notes
+    # the sections, the hand edits with their lines, the versions, the import's own notes
     for title in ("WHAT TO DO NEXT", "FOR INFO", "DETAILS"):  # (each in its rule; report.txt, then the details)
         assert [line for line in text if line.startswith("==== %s =" % title)], title
     assert "  What the import read on each node" in text
     joined = "\n".join(text)
     assert "        + hints_directory: /path" in joined and "        - hints_directory: /var/lib/cassandra/hints" in joined
     assert "    Cassandra 5.0.9, Java 17.0.12, Debian 12   all (6 nodes)" in text
-    assert "-Djava.rmi.server.hostname=n" in joined and "reached at IP" in joined
+    assert "reached at" not in joined  # (a JVM option worth a look: drift's, no longer the import's)
     assert "IMPORT c1  6 nodes" in text[2]
     # the node lists by the DCs, renamed too
     assert "dc1 (3 nodes)" in joined or "dc2 (3 nodes)" in joined
