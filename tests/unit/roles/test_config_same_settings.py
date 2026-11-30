@@ -296,19 +296,21 @@ def test_jmx_users_on_java_8_only_rights_and_names():
         "d e: no name, or one with a blank, = or :", "f=g: no name, or one with a blank, = or :"]
 
 
-@pytest.mark.parametrize("access", [
-    "readonly", "readwrite", "readwrite unregister", "readwrite create a.*, b.C", "readwrite\tunregister",
-    "readwrite create javax.management.monitor.*,javax.management.timer.* unregister", "readwrite unregister unregister",
-    "readonly unregister", "ReadOnly", "readwrite unregistr", "readwrite create", "readwrite create a..b",
-    "readwrite create a\\.b", "readwrite create a.,b", "readwrite create a-b",
+@pytest.mark.parametrize("access, refused", [
+    ("readonly", False), ("readwrite", False), ("readwrite unregister", False), ("readwrite create a.*, b.C", False),
+    ("readwrite\tunregister", False), ("readwrite unregister unregister", False),
+    ("readwrite create javax.management.monitor.*,javax.management.timer.* unregister", False),
+    ("readonly unregister", True), ("ReadOnly", True), ("readwrite unregistr", True), ("readwrite create", True),
+    ("readwrite create a..b", True), ("readwrite create a\\.b", True), ("readwrite create a.,b", True),
+    ("readwrite create a-b", True),
 ])
-def test_jmx_rights_the_import_carries_are_the_ones_the_role_takes(access):
+def test_jmx_rights_the_import_carries_are_the_ones_the_role_takes(access, refused):
+    # (one rule, cassandra_import_jvm.JMX_RIGHTS, for the role's check and the import's read: its verdicts pinned)
     from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_jvm import JMX_RIGHTS
     check = task("Check the JMX users' rights and passwords", "access_plan.yml")
-    refused = render(check["vars"]["_bad"], cassandra_jmx_users=[{"name": "x", "access": access}],
-                     _cassandra_config_java_major=17) == [
-        "x: rights the JVM refuses" + RIGHTS]
-    assert refused == (JMX_RIGHTS.match(access) is None)
+    assert (render(check["vars"]["_bad"], cassandra_jmx_users=[{"name": "x", "access": access}],
+                   _cassandra_config_java_major=17) == ["x: rights the JVM refuses" + RIGHTS]) == refused
+    assert (JMX_RIGHTS.match(access) is None) == refused
 
 
 @pytest.mark.parametrize("same, keep, kept", [

@@ -1081,26 +1081,36 @@ def _read_on(found, n, key):
             or key in _OS_READ and bool(n.get("os")))
 
 
+_SANDBOX = jinja2.sandbox.SandboxedEnvironment(undefined=jinja2.StrictUndefined)
+
+
+@functools.lru_cache(maxsize=4096)
+def _compiled(text):
+    """A template's text -> (its template, the names it uses), compiled once (the same text on every node)."""
+    return _SANDBOX.from_string(text), frozenset(jinja2.meta.find_undeclared_variables(_SANDBOX.parse(text)))
+
+
 def _render(text, variables):
     """text rendered in a sandbox with variables -> the text, MISSING when it cannot be: a name it uses that
     variables lack (a fact, a variable of a source the import does not read: even behind default() or is defined,
     Ansible could give it one), a filter of Ansible's."""
-    env = jinja2.sandbox.SandboxedEnvironment(undefined=jinja2.StrictUndefined)
     try:
-        if jinja2.meta.find_undeclared_variables(env.parse(text)) - set(variables):
+        template, names = _compiled(text)
+        if names - set(variables):
             return MISSING
-        return env.from_string(text).render(**variables)
+        return template.render(**variables)
     except Exception:  # pylint: disable=broad-except  # (facts, other variables, filters of Ansible's)
         return MISSING
 
 
 def _context(found, name, theirs):
-    """The variables a template of the user's is rendered with for the node name: the roles' defaults, the values
-    the user's files give it (theirs: {key: (value, path)}; a vaulted file's once decrypted), the node's as found
-    over them (the inventory written gives each node its own), the user's made of others rendered (3 levels); not a
-    default made of others, nor a value still a template then, nor a vaulted one. Made once per node, from the
-    first theirs given (the user's files, without the import's values: the node's are above them anyway), kept in
-    found.contexts."""
+    """The variables a template of the user's is rendered with for the node name, in this order:
+    - the roles' defaults that are plain values (not made of others);
+    - the values the user's files give it (theirs: {key: (value, path)}; a vaulted file's once decrypted), not an
+      inline vaulted one;
+    - the node's as found, over them (the inventory written gives each node its own).
+    A value made of others is rendered (3 levels); one still a template then is left out. Made once per node, from
+    the first theirs given (the user's files), kept in found.contexts."""
     if name not in found.contexts:
         variables = dict((k, v) for k, v in found.defaults.items() if _writable(v))
         variables.update((k, v) for k, (v, dummy) in (theirs or {}).items() if not _has_vaulted(v))

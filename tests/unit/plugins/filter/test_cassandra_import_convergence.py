@@ -136,7 +136,7 @@ def test_each_setting_its_values_action_and_check():
     # a sub-key: set in the files that keep another value of it only
     assert "streaming_connections_per_host: 2 in cassandra_extra_settings in host_vars of 6 nodes" in flat
     # a secret: by its number, the value most nodes have
-    assert "already in group_vars/big/secrets.yml: remove cassandra_jmx_password from host_vars of 30 nodes" in flat
+    assert "already in group_vars/big/main.yml: remove cassandra_jmx_password from host_vars of 30 nodes" in flat
 
 
 def test_the_files_kept_by_hand():

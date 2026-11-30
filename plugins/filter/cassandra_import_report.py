@@ -1733,8 +1733,6 @@ def _differs_entries(report, differs):
             for place in (_placed(report, _variable(path), members) or "").split(", "):
                 if place and place not in places:
                     places.append(place)
-        if any(v.startswith("(in secrets.yml") for v, dummy in values):  # (a secret: in secrets.yml, never main.yml)
-            places = [p.replace("/main.yml", "/secrets.yml") for p in places]
         moving = " Changing it moves data: a task for an experienced operator." if _variable(path) in DATA_DIRS else ""
         entries.append("    %s" % _say(report, path))
         entries += fill_text("set in %s.%s" % (", ".join(places) or "the collection's default", moving),

@@ -690,6 +690,35 @@ def _split_secrets(variables, trusted=(), taken=()):
     return public, secrets, owners
 
 
+def _chains(hosts):
+    """The hosts file's data -> {("group_vars", group) or ("host_vars", host): the groups above it, top down}."""
+    out = {}
+
+    def walk(group, chain):
+        for host in group.get("hosts") or {}:
+            out[("host_vars", host)] = chain
+        for child, sub in sorted((group.get("children") or {}).items()):
+            out[("group_vars", child)] = chain
+            walk(sub or {}, chain + [child])
+    walk(hosts.get("all") or {}, [])
+    return out
+
+
+def _only_other_secrets(public, secrets, owners, above, yours):
+    """A variable whose main.yml text (its references) is the one of the nearest group above that writes it
+    (above: (main.yml's, secrets.yml's) of each group, top down; None: none written), left to it: only its secrets
+    whose values differ stay, in this secrets.yml (the references resolve to them here), so the files show the
+    difference alone. Not for a variable your files set too (one of theirs between the two would win). In place."""
+    for key in [k for k in public if k not in yours and k in owners.values()]:
+        nearest = next((files for files in reversed(above) if files and key in files[0]), None)
+        if nearest is None or nearest[0][key] != public[key]:
+            continue
+        del public[key]
+        for name in [n for n, owner in owners.items() if owner == key]:
+            if nearest[1].get(name) == secrets[name]:
+                del secrets[name]
+
+
 @values_hidden
 def cassandra_inventory_files(layout):
     """layout: cassandra_inventory_layout's -> [{path, content, secret}] for group_vars/<group>/ and
@@ -699,15 +728,21 @@ def cassandra_inventory_files(layout):
     {"path": "group_vars/prod/secrets.yml", "content": "<its YAML>", "secret": True}, ...]."""
     layout = _plain(layout)
     trusted = frozenset(layout.get("trusted") or ())
+    yours = frozenset(layout.get("user_keys") or ())
+    chains = _chains(layout.get("hosts") or {})
+    written = {}  # {(kind, name): (main.yml's, secrets.yml's)}
     files = []
     for kind in ("group_vars", "host_vars"):
-        for name, variables in sorted(layout[kind].items()):
+        for name, variables in sorted(layout[kind].items(), key=lambda i: (len(chains.get((kind, i[0]), [])), i[0])):
             public, secrets, owners = _split_secrets(_written_values(variables, layout.get("templates"), trusted),
-                                                     trusted, frozenset(layout.get("user_keys") or ()))
+                                                     trusted, yours)
+            _only_other_secrets(public, secrets, owners, [written.get(("group_vars", g)) for g in
+                                                          chains.get((kind, name), [])], yours)
+            written[(kind, name)] = (public, secrets)
             for base, data, secret in (("main.yml", public, False), ("secrets.yml", secrets, True)):
                 if data:
                     files.append({"path": "%s/%s/%s" % (kind, name, base), "secret": secret,
-                                  "content": _as_is(_vars_yaml(data, layout.get("user_keys") or (), owners))})
+                                  "content": _as_is(_vars_yaml(data, yours, owners))})
     for path, text in sorted((layout.get("snippets") or {}).items()):
         files.append({"path": path, "secret": False, "content": _as_is(text)})
     return files
@@ -1154,7 +1189,7 @@ def cassandra_inventory_restyled(texts, files, password=""):
             data = yaml.load(text, Loader=TagsLoader) or {}  # nosec B506: the loader builds no object
         except yaml.YAMLError:
             continue
-        new = yaml.load(f["content"], Loader=TagsLoader) or {} if f["secret"] else {}  # nosec B506: (as above)
+        new = (yaml.load(f["content"], Loader=TagsLoader) or {}) if f["secret"] else {}  # nosec B506: (as above)
         if _OLD_LIST.search(text) or f["secret"] and isinstance(data, dict) and any(
                 not str(k).startswith(VAULT) and k not in new for k in data):
             out.append(f["path"])

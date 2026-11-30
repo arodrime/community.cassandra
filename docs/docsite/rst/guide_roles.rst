@@ -1445,7 +1445,7 @@ their names (the running JVM's arguments, else ``cassandra-env.sh``, else the JV
 ``main.yml``, each password in ``secrets.yml`` (``password: "{{ vault_cassandra_jmx_users_<user>_password }}"``, see
 `Taking over an existing cluster`_), their paths to these variables. The JVM reads each line of the password file as
 ``name password`` split at blanks (Java 11 and 17 alike): a password with a blank, or an empty one, cannot log in,
-and the role refuses it from Java 11 on (Java 8 reads the file another way: not checked); ``\ " ' $ #`` are read as they are (in YAML, write the password in single quotes). On the
+and the role refuses it from Java 11 on (Java 8 reads the file another way: not checked); ``\ " ' $ #`` are read as they are (in YAML, write the password in single quotes, a ``'`` in it doubled). On the
 command line, ``nodetool``'s script passes ``-pw`` through ``echo``: where ``/bin/sh`` is ``dash`` (Debian,
 Ubuntu) a ``\b`` or ``\n`` in it is changed (seen with the Debian-based ``cassandra:5.0`` image; not with Rocky 9's
 ``bash``). Give such a password with ``-pwf <file>`` (``cassandra_jmx_password_file`` for the playbooks), and quote

@@ -111,9 +111,9 @@ def test_report_of_88_nodes():
     details = next(i for i, line in enumerate(report) if line.startswith("==== DETAILS ="))
     text = "\n".join(report)
     assert "s3cret" not in text and "k-a" not in text and "k-b" not in text
-    # a secret is set in secrets.yml, never in main.yml
+    # a secret variable is set in main.yml, its value in secrets.yml (form B)
     at = [i for i, line in enumerate(report) if line.startswith("    cassandra_jmx_password (")][0]
-    assert "set in group_vars/big_cluster/secrets.yml, host_vars/<node>/secrets.yml" in " ".join(report[at:report.index("", at)])
+    assert "set in group_vars/big_cluster/main.yml, host_vars/<node>/main.yml" in " ".join(report[at:report.index("", at)])
     # DETAILS: the lines every node has once, under every node's name; then each node's own lines only
     shared = next(line for line in report[details:] if line.startswith("  == ") and "what every one has" in line)
     assert all(re.search(r" %s(,| \()" % n, shared) for n in PART_A + PART_B + PART_C)

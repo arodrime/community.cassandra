@@ -113,7 +113,10 @@ def test_the_files_give_every_node_its_values():
     nodes = [node("n1", **SECRETS), node("n2", **SECRETS), node("n3", **own)]
     layout = cassandra_inventory_layout(nodes, "Orders")
     files = cassandra_inventory_files(layout)
-    assert "host_vars/n3/secrets.yml" in [f["path"] for f in files]
+    # n3's list reads as the cluster's (the same references): only its own password, in its secrets.yml
+    by_path = dict((f["path"], f["content"]) for f in files)
+    assert "host_vars/n3/main.yml" not in by_path
+    assert by_path["host_vars/n3/secrets.yml"] == "# JMX\nvault_cassandra_jmx_users_jmxops_password: Other-Pw\n"
     for n in nodes:
         got = rendered(files, layout["hosts"], n["name"])
         for key, value in n["vars"].items():
@@ -134,13 +137,14 @@ def test_writing_again_gives_the_same_bytes():
     # an empty password is no secret: in main.yml as it is
     ({"cassandra_cql_password": ""}, "cassandra_cql_password: ''\n", None),
     # a number
-    # a number: by reference too (the template of one variable gives it back as it is)
+    # a number: by reference too (the template of one variable gives it back as it is: seen on 2.16 and 2.21)
     ({"cassandra_cql_password": 1234}, 'cassandra_cql_password: "{{ vault_cassandra_cql_password }}"\n',
      "vault_cassandra_cql_password: 1234\n"),
     # what a reference would not give back as it is on ansible-core 2.16 (a text True or False, one starting with [
     # or {): the variable whole in secrets.yml, under its own name, as before form B
     ({"cassandra_cql_password": "False"}, None, "cassandra_cql_password: 'False'\n"),
     ({"cassandra_jmx_users": [{"name": "a", "password": "[1,2]"}]}, None, "cassandra_jmx_users:\n  - name: a\n"),
+    ({"cassandra_cql_password": "{a"}, None, "cassandra_cql_password: '{a'\n"),
     # JMX users without a name each: by their place
     ({"cassandra_jmx_users": [{"password": "a"}, {"password": "b"}]},
      '  - password: "{{ vault_cassandra_jmx_users_1_password }}"\n', "vault_cassandra_jmx_users_2_password: b\n"),
@@ -166,6 +170,15 @@ def test_a_secret_the_split_would_leave_in_clear_goes_whole():
     assert public == {"my_passwords": "{{ vault_my_passwords }}"}
     assert secrets == {"vault_my_passwords": [{"name": "a", "x": "1"}, "c"]} and owners == {
         "vault_my_passwords": "my_passwords"}
+
+
+def test_a_secret_the_split_leaves_in_clear_goes_whole(monkeypatch):
+    """(the guard behind the split: never a secret in main.yml) a split that missed one: the variable whole."""
+    from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_import_files
+    monkeypatch.setattr(cassandra_import_files, "_vault_split", lambda key, value, *args: value)
+    public, secrets, owners = _split_secrets({"cassandra_cql_password": "Cql-Pw1"})
+    assert public == {"cassandra_cql_password": "{{ vault_cassandra_cql_password }}"}
+    assert secrets == {"vault_cassandra_cql_password": "Cql-Pw1"}
 
 
 def test_jmx_users_whose_names_read_the_same_by_their_places():
@@ -237,6 +250,12 @@ def test_files_of_an_earlier_layout_are_said_rewritten_once():
     # a main.yml with no list, next to a secrets.yml of whole variables: it takes them, said too
     old["group_vars/orders/main.yml"] = head + "# Cluster & topology\ncassandra_cluster_name: Orders\n"
     assert cassandra_inventory_restyled(old, files) == ["group_vars/orders/main.yml", "group_vars/orders/secrets.yml"]
+    # a main.yml alone with a list at its key's indent; a .j2 snippet of the import's: never
+    alone = {"group_vars/orders/main.yml": old["group_vars/orders/main.yml"].replace(
+        "cassandra_cluster_name: Orders\n", "cassandra_seeds:\n- 10.0.0.1\n")}
+    assert cassandra_inventory_restyled(alone, files) == ["group_vars/orders/main.yml"]
+    j2 = [{"path": "group_vars/orders/logback.xml.snippet.j2", "secret": False, "content": "x\n"}]
+    assert cassandra_inventory_restyled({j2[0]["path"]: head + "a:\n- 1\n"}, j2) == []
     # a file of yours at that path (no first line of the import's): not the import's, not said
     assert cassandra_inventory_restyled({"group_vars/orders/main.yml": "a:\n- 1\n"}, files) == []
 
@@ -301,6 +320,13 @@ def test_a_variable_of_yours_alone_keeps_its_type():
         "column_index_cache_size": 2}
     theirs[0]["content"] = theirs[0]["content"].replace('my_cis: "2"', "my_cis: 2")
     assert "cassandra_extra_settings" in cassandra_inventory_layout_over(nodes, "Orders", theirs)["from_yours"]["n1"]
+
+
+def test_a_value_of_yours_that_gives_a_template_is_not_compared():
+    theirs = [{"path": "group_vars/all/local.yml", "content":
+               'my_a: !unsafe "{{ b }}"\ncassandra_medusa_prefix: "{{ my_a }}-x"\n'}]
+    layout = cassandra_inventory_layout_over(_users_nodes(), "Orders", theirs)
+    assert layout["not_compared"] == ["cassandra_medusa_prefix"] and layout["yours"] == []
 
 
 def test_a_vault_name_of_yours_is_never_taken():

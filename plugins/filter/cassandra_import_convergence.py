@@ -473,13 +473,14 @@ def action_text(item, layout):
     target = item["target"]
     sub = item["name"][len(item["key"]) + 1:] if item["name"] != item["key"] else ""
     secret = target.startswith("(in secrets.yml")
-    where = "group_vars/%s/%s" % (cluster, "secrets.yml" if secret else "main.yml")
+    # (a secret too: main.yml sets the variable, its value is the vault_ variable of the secrets.yml next to it)
+    where = "group_vars/%s/main.yml" % cluster
     if layout.get("real"):  # (drift: the cluster group's file that sets it, else the one the layout names)
         where = (layout["real"]("group_vars", cluster, item["key"]) or [layout["where"]["secret" if secret else "main"]])[0]
     value = target
     if secret:
         source = _places(layout, item["key"], item["name"], item["raw"], same=True) or [where]
-        value = "%s (its value in %s)" % (named_value(target), source[0])
+        value = "%s (its value in %s)" % (named_value(target), re.sub(r"/main\.yml$", "/secrets.yml", source[0]))
     mine = layout.get("from_yours") or {}
     shared = sorted(set(mine[n][item["key"]]["path"] for n in item["changing"]
                         if item["key"] in mine.get(n, {}) and _shared(layout, mine[n][item["key"]]["path"])))
