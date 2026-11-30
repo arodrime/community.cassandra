@@ -74,7 +74,7 @@ def test_check_then_write_then_nothing_to_do(tmp_path):
 
     rc, output = run(tmp_path)
     assert rc == 0, output
-    assert "NOTHING TO DO  drift_fix  demo  every node has the same value of every setting" in output
+    assert "NOTHING TO DO  drift_fix  demo  no setting differs between nodes" in output
 
 
 @pytest.mark.playbook
@@ -85,4 +85,4 @@ def test_a_file_that_cannot_be_written_stops_before_any_write(tmp_path):
     assert rc != 0
     assert "REFUSED  drift_fix  demo  nothing was written" in output
     assert "    host_vars/db3/main.yml: not writable by this user" in output.splitlines(), output
-    assert "  WAY OUT  edit the inventory by hand where these find each setting, then run drift:" in output
+    assert "  WAY OUT  change that file (its rights, its layout) or edit by hand where" in output

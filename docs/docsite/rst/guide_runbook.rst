@@ -110,7 +110,7 @@ drift changes nothing. It compares the nodes with the inventory, then the nodes 
      19 inventory settings not at the default (in the report)
 
    NEXT
-     align 2 settings on the value most nodes have (inventory only):
+     give the nodes one value, in the inventory (what it would write):
        ansible-playbook community.cassandra.drift_fix --check
      settings to review (what could weaken the cluster):
        ansible-playbook community.cassandra.health_check
@@ -122,7 +122,7 @@ drift changes nothing. It compares the nodes with the inventory, then the nodes 
 - BETWEEN NODES: one row per setting, one column per group of nodes; the groups are listed under the table, by DC
   and rack. A long value is shown by a name (``log_pattern_1``) and in full below. ``(default)``: the collection's
   default.
-- NEXT names ``drift_fix`` when it can align a setting.
+- NEXT names ``drift_fix`` when a setting that differs is one it may align.
 
 **Not every difference is a mistake.** A heap sized for a bigger machine, a node being upgraded: leave them as they
 are. drift_fix leaves those to you anyway (step 4).

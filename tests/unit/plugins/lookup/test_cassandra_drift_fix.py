@@ -67,7 +67,7 @@ def test_a_node_s_own_value_taken_out_the_cluster_s_kept(tmp_path):
     assert result["refused"] == [] and result["left"] == []
     assert [f["path"] for f in result["files"]] == ["host_vars/n2/main.yml"]  # (the cluster's file has it already)
     assert after(result, "host_vars/n2/main.yml") == "%s: 64\n" % READS
-    assert result["aligned"] == [{"name": JMX, "key": JMX, "hosts": ["n2"]}]
+    assert result["aligned"] == [{"name": JMX, "key": JMX}]
     # (nothing written by the lookup: the playbook writes)
     assert (root / "host_vars/n2/main.yml").read_text() == "%s: false\n%s: 64\n" % (JMX, READS)
 
@@ -101,7 +101,7 @@ def test_a_value_set_in_the_hosts_file_is_left_by_hand(tmp_path):
                      hosts=HOSTS.replace("        n3: {}", "        n3: {%s: 64}" % READS))
     result = run(root, [JMX_SPLIT, item(READS, [("32 (default)", ["n1", "n2"]), ("64", ["n3"])])])
     assert result["refused"] == []
-    assert result["left"] == [(READS, "set where drift_fix edits nothing, for n3 (a hosts file, a vars plugin...)")]
+    assert result["left"] == [(READS, "Ansible would still give n3 another value: set where drift_fix edits nothing")]
     assert [f["path"] for f in result["files"]] == ["host_vars/n2.yml"]
 
 
@@ -111,7 +111,8 @@ def test_a_group_other_clusters_read_is_never_written(tmp_path):
     root = inventory(tmp_path, {"group_vars/demo.yml": "%s: true\n" % JMX,
                                 "group_vars/zz_shared.yml": "%s: false\n" % JMX}, hosts=hosts)
     result = run(root, [JMX_SPLIT])
-    assert result["files"] == [] and result["left"][0][0] == JMX and "for n2" in result["left"][0][1]
+    assert result["files"] == [] and result["left"] == [
+        (JMX, "Ansible would still give n2 another value: set where drift_fix edits nothing")]
 
 
 def test_a_secret_a_template_a_tie_a_version_a_machine_s_size_left_by_hand(tmp_path):
@@ -167,13 +168,15 @@ def test_an_inventory_of_two_dirs_is_refused(tmp_path):
     write(other, {"hosts.yml": "all:\n  hosts:\n    x1: {}\n"})
     result = run(root, [JMX_SPLIT], sources=[str(root / "hosts.yml"), str(other / "hosts.yml")])
     assert result["refused"] == ["the inventory: 2 inventory dirs: drift_fix edits one"] and result["files"] == []
+    assert result["stop"] == "layout"
     # (a host list: no file)
     assert run(root, [JMX_SPLIT], sources=["n1,n2"])["refused"] == ["the inventory: n1,n2: no file (a host list?)"]
 
 
 def test_nothing_to_align_reads_no_inventory(tmp_path):
     assert run(tmp_path, [item(READS, [("1", ["n1"]), ("2", ["n2"])], tie=True)], sources=["n1,"]) == {
-        "files": [], "aligned": [], "left": [(READS, "a tie: as many nodes on each value")], "refused": [], "dir": ""}
+        "files": [], "aligned": [], "left": [(READS, "a tie: as many nodes on each value")], "refused": [], "stop": "",
+        "dir": ""}
 
 
 @pytest.mark.parametrize("a, b, alike", [
@@ -204,3 +207,108 @@ def test_a_link_is_never_written(tmp_path):
     os.symlink(str(tmp_path / "real.yml"), str(tmp_path / "link.yml"))
     refused = fix.apply([{"path": "link.yml", "key": "x", "remove": True}], str(tmp_path))[1]
     assert refused == ["link.yml: a symbolic link (to %s): edit that file by hand" % (tmp_path / "real.yml")]
+
+
+def test_an_imported_inventory_edited_as_the_next_import_writes_it(tmp_path):
+    # (rig e2e: a re-import after drift_fix and apply_config moved the values into their block and removed the
+    # host_vars left with comments only: the import's --check must say nothing changes)
+    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import (
+        GENERATED, _vars_yaml)
+    pattern = "%-5level [%thread] %date{ISO8601} %F:%L - %msg%n"
+    cluster = {"cassandra_cluster_name": "Demo", "cassandra_heap_size": "512M", "cassandra_log_console": True,
+               "cassandra_dsbulk_version": "1.11.2"}
+    head = GENERATED % "demo" + "\n"
+    own = {JMX: True, "cassandra_log_pattern": pattern}
+    root = inventory(tmp_path, dict(
+        [("group_vars/demo/main.yml", head + _vars_yaml(cluster))] +
+        [("host_vars/%s/main.yml" % n, head + _vars_yaml(own)) for n in ("n1", "n3")]))
+    result = run(root, [item(JMX, [("true", ["n1", "n3"]), ("false (default)", ["n2"])], kind="logback"),
+                        item("cassandra_log_pattern", [("p1", ["n1", "n3"]), ("p2 (default)", ["n2"])],
+                             kind="logback")])
+    assert result["refused"] == [] and result["left"] == []
+    # (what the import would write for the cluster now: byte for byte)
+    assert after(result, "group_vars/demo/main.yml") == head + _vars_yaml(dict(cluster, **own))
+    gone = [f for f in result["files"] if f["gone"]]
+    assert sorted(f["path"] for f in gone) == ["host_vars/n1/main.yml", "host_vars/n3/main.yml"]
+    # (no Logging block yet: a new one where the import puts it, between two others)
+    del cluster["cassandra_log_console"]
+    root = inventory(tmp_path / "noblock", dict(
+        [("group_vars/demo/main.yml", head + _vars_yaml(cluster))] +
+        [("host_vars/%s/main.yml" % n, head + _vars_yaml(own)) for n in ("n1", "n3")]))
+    result = run(root, [item(JMX, [("true", ["n1", "n3"]), ("false (default)", ["n2"])], kind="logback")])
+    assert after(result, "group_vars/demo/main.yml") == head + _vars_yaml(dict(cluster, **{JMX: True}))
+    # (a file of your own, left with no variable: kept)
+    root = inventory(tmp_path / "own", {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX})
+    assert [f["gone"] for f in run(root, [JMX_SPLIT])["files"]] == [False]
+
+
+def test_the_value_most_nodes_have_written_two_ways_or_a_secret_is_left(tmp_path):
+    # (audit r1 A5: guards no test killed)
+    root = inventory(tmp_path, {"host_vars/n1.yml": "%s: 64\n" % READS, "host_vars/n2.yml": "%s: '64'\n" % READS,
+                                "host_vars/n3.yml": "%s: 128\n" % READS,
+                                "group_vars/demo.yml": "cassandra_ldap_admin_password: zorglub-a\n",
+                                "host_vars/n3/z.yml": "cassandra_ldap_admin_password: zorglub-b\n"})
+    result = run(root, [item(READS, [("64", ["n1", "n2"]), ("128", ["n3"])]),
+                        item("cassandra_ldap_admin_password", [("zorglub-a", ["n1", "n2"]), ("zorglub-b", ["n3"])])])
+    assert dict(result["left"]) == {READS: "the nodes with the value most have write it differently",
+                                    "cassandra_ldap_admin_password": "a secret"}
+    assert fix.left_why(item("cassandra_x", [("****", ["n1", "n2"]), ("**** (value 2)", ["n3"])])) == "a secret"
+
+
+def test_the_cluster_s_value_never_goes_in_a_secrets_file(tmp_path):
+    assert fix.cluster_file(["group_vars/demo/secrets.yml"], ["group_vars/demo/main.yml", "group_vars/demo/secrets.yml"],
+                            "demo") == "group_vars/demo/main.yml"
+    assert fix.cluster_file([], ["group_vars/demo/vault.yml"], "demo") == "group_vars/demo/main.yml"
+    # (a cluster named so that its group_vars/<cluster>.yml is a secrets' name: a new dir would hide that file)
+    assert fix.cluster_file([], ["group_vars/vault_demo.yml"], "vault_demo") is None
+
+
+def test_a_file_that_sets_it_twice_or_cannot_be_read_is_refused(tmp_path):
+    (tmp_path / "a.yml").write_text("x: 1\ny: 2\nx: 3\n")
+    assert fix.apply([{"path": "a.yml", "key": "x", "remove": True}], str(tmp_path))[1] == ["a.yml: x is there 2 times"]
+    (tmp_path / "b.yml").write_bytes(u"x: caf\u00e9\n".encode("latin-1"))
+    refused = fix.apply([{"path": "b.yml", "key": "x", "value": 1}], str(tmp_path))[1]
+    assert len(refused) == 1 and refused[0].startswith("b.yml: cannot be read as UTF-8 text"), refused
+
+
+def test_another_inventory_of_the_dir_keeps_its_values(tmp_path):
+    # (audit r1 A1: -i prod.yml, staging.yml in the same dir puts s1 in dc1: group_vars/dc1.yml is s1's too)
+    hosts = HOSTS.replace("        n3: {}\n", "        n3: {}\n      children:\n        dc1:\n          hosts:\n"
+                                              "            n3: {}\n")
+    root = inventory(tmp_path, {"group_vars/dc1.yml": "%s: 64\n" % READS,
+                                "staging.yml": "all:\n  children:\n    dc1:\n      hosts:\n        s1: {}\n"},
+                     hosts=hosts)
+    result = run(root, [item(READS, [("32 (default)", ["n1", "n2"]), ("64", ["n3"])])])
+    assert result["files"] == [] and result["left"] == [
+        (READS, "Ansible would still give n3 another value: set where drift_fix edits nothing")]
+
+
+def test_a_node_s_own_switches_are_left(tmp_path):
+    # (audit r1 B1: a node left out of the OS tuning or with another time source on purpose)
+    for key, kind in (("cassandra_linux_manage", "os"), ("cassandra_linux_tuned_manage", "os"),
+                      ("cassandra_linux_timesync", "timesync")):
+        assert fix.left_why(item(key, [("true", ["n1", "n2"]), ("false", ["n3"])], kind=kind)) == \
+            "a switch of the node's own (whether Ansible manages it there)"
+    assert fix.left_why(item("cassandra_num_tokens", [("16", ["n1", "n2"]), ("8", ["n3"])])) == "per node by nature"
+
+
+def test_a_dangling_link_in_the_dir_is_left_out_of_the_copy(tmp_path):
+    root = inventory(tmp_path, {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX})
+    os.symlink(str(tmp_path / "nowhere"), str(root / "junk"))
+    result = run(root, [JMX_SPLIT])
+    assert result["refused"] == [] and [f["path"] for f in result["files"]] == ["host_vars/n2.yml"]
+
+
+def test_a_file_whose_dir_cannot_be_written_is_refused(tmp_path):
+    # (audit r1 adversarial A3: the file writable, its dir not: the write (a new file, then renamed) fails half way)
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "a.yml").write_text("x: 1\n")
+    (tmp_path / "d").chmod(0o555)
+    try:
+        assert fix.apply([{"path": "d/a.yml", "key": "x", "remove": True}], str(tmp_path))[1] == [
+            "d/a.yml: its dir is not writable by this user"]
+    finally:
+        (tmp_path / "d").chmod(0o755)
+    (tmp_path / "c.yml").write_bytes(b"x: 1\r\ny: 2\r\n")
+    assert fix.apply([{"path": "c.yml", "key": "x", "remove": True}], str(tmp_path))[1] == [
+        "c.yml: a byte order mark (BOM) or CRLF line ends: save it without, with LF ends"]

@@ -4,9 +4,10 @@
 shows, in the inventory's vars files only (never a node).
 
 The edits are simple: the value in the cluster's group_vars (none when most nodes are on the default), the variable
-taken out of the cluster's host_vars and of the groups under the cluster. Where Ansible reads a value is never
-modelled: Ansible itself is the judge. The inventory is read again from a copy with the edits made, and nothing is
-written unless the only values that change are the aligned settings on the cluster's hosts, each to its one value.
+taken out of the cluster's host_vars and of the groups whose hosts are all the cluster's. Where Ansible reads a value
+is never modelled: Ansible itself is the judge. The inventory dir (each inventory in it) is read again from a copy
+with the edits made, and nothing is written unless the only values that change are the aligned settings on the
+cluster's hosts, each to its one value. "Most" is the value the most nodes have (no tie), not always more than half.
 
 left_why(item) -> why drift_fix leaves a setting to a hand edit ("" when it aligns it); plan(...) -> the edits;
 apply(...) -> each file's text before and after; changes(before, after, targets, hosts) -> what Ansible would give
@@ -22,6 +23,7 @@ import re
 
 import yaml
 
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_import_files as files
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK, hidden
 
 VAULT = "$ANSIBLE_VAULT"
@@ -34,6 +36,8 @@ KIND_WHY = {"version": "an upgrade, never down: the upgrade playbook", "release"
             "move": "a data move, by hand first", "switch": "a cluster-wide switch, with its procedure",
             "keystore": "a keystore that must match the file on each node", "seeds": "the seeds: change_seeds",
             "jmx": "the JMX users", "login": "the playbooks' own login", "unknown": "not a setting apply_config writes"}
+# a node's own choice, as import_cluster keeps it: the time source (none: another one), besides the *_manage switches
+OWN_SWITCHES = ("cassandra_linux_timesync",)
 HARDWARE_WHY = "sized for the machine: one value only where the machines are alike"
 # never compared: where the inventory is (the copy's path differs), omit's placeholder (one per read on 2.16)
 NOT_COMPARED = ("inventory_dir", "inventory_file", "omit")
@@ -46,6 +50,9 @@ def left_why(item):
     tie, kind) -> why drift_fix leaves it to a hand edit, "" when it aligns it. Read from the item alone: the values
     themselves are checked by plan."""
     from ansible_collections.community.cassandra.plugins.filter.cassandra_import_convergence import HARDWARE
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_import_report import NOT_COUNTED
+    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_apply_config_coverage import (
+        IMPOSSIBLE, category)
 
     if item["name"] != item["key"]:
         return "a key of the dict %s: the whole dict by hand" % item["key"]
@@ -53,6 +60,10 @@ def left_why(item):
         return "a tie: as many nodes on each value"
     if item["key"] in HARDWARE:
         return HARDWARE_WHY
+    if item["key"].endswith("_manage") or item["key"] in OWN_SWITCHES:
+        return "a switch of the node's own (whether Ansible manages it there)"
+    if item["key"] in NOT_COUNTED or (category(item["key"]) or ("",))[0] == IMPOSSIBLE:
+        return "per node by nature"
     if item.get("kind") not in ALIGNED_KINDS:
         return KIND_WHY.get(item.get("kind"), "not a setting apply_config writes")
     if any(MASK in str(text) or "secrets.yml" in str(text) for text, dummy in item["values"]):
@@ -60,10 +71,15 @@ def left_why(item):
     return ""
 
 
+def _is_vault(value):
+    """An inline !vault value as Ansible reads it (its type on ansible-core 2.16 and 2.19+)."""
+    return type(value).__name__ in ("AnsibleVaultEncryptedUnicode", "EncryptedString")
+
+
 def _plain(value):
     """A value as Ansible read it (its own text, dict and list types) -> plain YAML types; a vaulted value
     (!vault) as None: never copied."""
-    if type(value).__name__ in ("AnsibleVaultEncryptedUnicode", "EncryptedString"):
+    if _is_vault(value):
         return None
     if isinstance(value, dict):
         return dict((str(k), _plain(v)) for k, v in value.items())
@@ -78,7 +94,8 @@ def _plain(value):
 
 
 def _vaulted(value):
-    if type(value).__name__ in ("AnsibleVaultEncryptedUnicode", "EncryptedString"):
+    """Whether value is or holds an inline !vault value."""
+    if _is_vault(value):
         return True
     if isinstance(value, dict):
         return any(_vaulted(v) for v in value.values())
@@ -129,9 +146,10 @@ def cluster_file(sets, cluster_files, cluster):
     last), else its main.yml, else its first file, else a new group_vars/<cluster>/main.yml; never a file named for
     secrets or vaulted."""
     mine = [p for p in cluster_files if not re.search(r"(?i)(secret|vault)", os.path.basename(p))]
-    for path in [p for p in reversed(mine) if p in sets] + [p for p in mine if p.endswith("/main.yml")] + mine:
-        return path
-    return "group_vars/%s/main.yml" % cluster
+    if not mine and any(not p.startswith("group_vars/%s/" % cluster) for p in cluster_files):
+        return None  # (a new group_vars/<cluster>/ beside a group_vars/<cluster>.yml: Ansible reads one of them)
+    candidates = [p for p in reversed(mine) if p in sets] + [p for p in mine if p.endswith("/main.yml")] + mine
+    return candidates[0] if candidates else "group_vars/%s/main.yml" % cluster
 
 
 def plan(items, before, files, cluster):
@@ -146,10 +164,12 @@ def plan(items, before, files, cluster):
         key = item["key"]
         value, why = target(item, before)
         sets = [p for p, data, dummy in every if key in data]
-        where = None if why or value is ABSENT else cluster_file(
-            sets, [p for p, dummy, locked in files.get("cluster", []) if not locked], cluster)
-        if not why and set(sets + [where]) & vaulted:
-            why = "set in a vaulted file: %s" % ", ".join(sorted(set(sets) & vaulted))
+        where = None if why or value is ABSENT else cluster_file(sets, [p for p, dummy, dummy2 in files.get(
+            "cluster", [])], cluster)
+        if not why and value is not ABSENT and where is None:
+            why = "the cluster's vars files are named for secrets: edit it by hand"
+        if not why and (set(sets) | set([where])) & vaulted:
+            why = "set in a vaulted file: %s" % ", ".join(sorted((set(sets) | set([where])) & vaulted))
         if why:
             left.append((item["name"], why))
             continue
@@ -181,15 +201,6 @@ def changes(before, after, targets, hosts):
 
 
 # --- the edits, made in the files' text -----------------------------------------------------------------------------
-
-class _Dumper(yaml.SafeDumper):  # pylint: disable=too-many-ancestors
-    """A value as plain YAML (Ansible's own text, dict and list types as theirs)."""
-
-
-_Dumper.add_multi_representer(str, yaml.representer.SafeRepresenter.represent_str)
-_Dumper.add_multi_representer(dict, yaml.representer.SafeRepresenter.represent_dict)
-_Dumper.add_multi_representer(list, yaml.representer.SafeRepresenter.represent_list)
-
 
 class _Loader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
     """A vars file's own text: a tagged value (!vault, !unsafe) as (its tag, its text), never decrypted."""
@@ -223,9 +234,45 @@ def _blocks(lines):
     return found
 
 
+def _dumped(key, value):
+    """key: value as import_cluster writes it (its dumper, its order of a dict's keys) -> [lines]."""
+    return yaml.dump({key: value}, Dumper=files.Dumper, default_flow_style=False,
+                     sort_keys=key not in files.KEEP_ORDER).rstrip("\n").split("\n")
+
+
+def _rank(key):
+    """Where import_cluster writes key: its block's rank in BLOCKS, then its rank in the block."""
+    title = files.block_title(key)
+    titles = [t for t, dummy in files.BLOCKS]
+    order = dict(files.BLOCKS).get(title, [])
+    return (titles.index(title) if title in titles else len(titles),
+            (order.index(key), "") if key in order else (len(order), key))
+
+
+def _place(lines, key):
+    """Where a new key goes in a file import_cluster wrote: in its block (its comment line, "# Logging
+    (logback.xml)"), before the first variable that comes after it there; no such block: a new one, before the
+    first block that comes after it -> (the line index, the lines to insert before the key's own)."""
+    title = "# " + files.block_title(key)
+    tops = [(i, m.group(2)) for i, m in ((i, _TOP.match(line)) for i, line in enumerate(lines)) if m]
+    if title in lines:
+        start = lines.index(title)
+        end = next((i for i in range(start + 1, len(lines)) if not lines[i].strip()), len(lines))
+        after = [i for i, k in tops if start < i < end and _rank(k) > _rank(key)]
+        return (after[0] if after else end), []
+    later = [i for i, line in enumerate(lines) if line.startswith("# ") and i + 1 < len(lines)
+             and _TOP.match(lines[i + 1]) and _rank(_TOP.match(lines[i + 1]).group(2))[0] > _rank(key)[0]]
+    if later:
+        return later[0], [title]
+    while lines and not lines[-1].strip():
+        lines.pop()  # (edited's own list: the blank lines at the end, before the new block)
+    return len(lines), ["", title]
+
+
 def edited(text, key, value):
     """A vars file's text with key set to value (ABSENT: taken out), its other lines as they are -> the text, or why
-    it cannot be edited so (text starting "cannot")."""
+    it cannot be edited so (text starting "cannot"). In a file import_cluster wrote, a new key where it writes it
+    (its block), so that the next import finds it as it would write it."""
     lines = text.split("\n") if text else []
     blocks = [b for b in _blocks(lines) if b[0] == key]
     if len(blocks) > 1:
@@ -235,10 +282,15 @@ def edited(text, key, value):
             return "cannot: %s is not a top-level line of it" % key
         lines[blocks[0][1]:blocks[0][2]] = []
         return "\n".join(lines)
-    new = yaml.dump({key: value}, Dumper=_Dumper, default_flow_style=False, sort_keys=False, width=1000,
-                    allow_unicode=True).rstrip("\n").split("\n")
+    new = _dumped(key, value)
     if blocks:
         lines[blocks[0][1]:blocks[0][2]] = new
+    elif files.written_for(text) is not None:
+        at, head = _place(lines, key)
+        extra = [""] if head and head[0] != "" else []  # (a new block before another: a blank line between)
+        lines[at:at] = head + new + extra
+        if not lines[-1] == "":
+            lines.append("")
     else:
         while lines and not lines[-1].strip():
             lines.pop()
@@ -253,8 +305,11 @@ def _refusal(path, full, root):
     real = os.path.realpath(full)
     if real != os.path.join(os.path.realpath(root), os.path.normpath(path)):
         return "%s: a symbolic link (to %s): edit that file by hand" % (path, real)
-    if os.path.exists(full):
-        return "" if os.access(full, os.W_OK) else "%s: not writable by this user" % path
+    if os.path.exists(full):  # (its dir too: a file is written through a new file there, then renamed)
+        if not os.access(full, os.W_OK):
+            return "%s: not writable by this user" % path
+        return "" if os.access(os.path.dirname(full), os.W_OK | os.X_OK) else "%s: its dir is not writable by this" \
+            " user" % path
     parent = os.path.dirname(full)
     while not os.path.exists(parent):
         parent = os.path.dirname(parent)
@@ -264,24 +319,34 @@ def _refusal(path, full, root):
 
 def apply(edits, root):
     """edits: plan's (in their order); root: the inventory dir -> ([{path, before (None: a new file), after,
-    checksum (the sha1 of the file read, None: none)}], [why a file cannot be edited]). A value a file has already
+    checksum (the sha1 of the file read, None: none), gone (to remove: import_cluster's, no variable left)}], [why a
+    file cannot be edited]). A value a file has already
     is left as it is (its line and comment too); each edit must change that variable and nothing else."""
     texts, sums, order, refused = {}, {}, [], []
     for edit in edits:
         path = edit["path"]
         if path not in texts:
+            texts[path], sums[path] = None, None
+            order.append(path)
+            if not os.path.lexists(os.path.join(root, path)):
+                continue  # (a new file)
             try:
                 with open(os.path.join(root, path), "rb") as f:
                     data = f.read()
+                if data.startswith(b"\xef\xbb\xbf") or b"\r\n" in data:
+                    refused.append("%s: a byte order mark (BOM) or CRLF line ends: save it without, with LF ends"
+                                   % path)
+                    continue
                 texts[path], sums[path] = data.decode("utf-8"), hashlib.sha1(data).hexdigest()  # nosec B324
-            except (IOError, OSError, UnicodeDecodeError):
-                texts[path], sums[path] = None, None
-            order.append(path)
+            except (IOError, OSError, UnicodeDecodeError) as e:
+                refused.append("%s: cannot be read as UTF-8 text (%s)" % (path, getattr(e, "strerror", None) or e))
     after = dict(texts)
     for edit in edits:
         path, key = edit["path"], edit["key"]
         value = ABSENT if edit.get("remove") else edit["value"]
         text = after[path]
+        if text is None and os.path.lexists(os.path.join(root, path)):
+            continue  # (refused above: it cannot be read)
         before = top_keys(text or "")
         if before is None:
             refused.append("%s: not a YAML mapping drift_fix can edit (vaulted?)" % path)
@@ -306,4 +371,7 @@ def apply(edits, root):
     refused += [why for why in (_refusal(p, os.path.join(root, p), root) for p in changed) if why]
     if refused:
         return [], refused
-    return [{"path": p, "before": texts[p], "after": after[p], "checksum": sums[p]} for p in changed], []
+    # (a file import_cluster wrote, no variable left in it: removed, as the next import would remove it)
+    return [{"path": p, "before": texts[p], "after": after[p], "checksum": sums[p],
+             "gone": texts[p] is not None and top_keys(after[p]) == {} and files.written_for(after[p]) is not None}
+            for p in changed], []

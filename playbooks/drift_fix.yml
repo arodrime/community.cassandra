@@ -49,18 +49,16 @@
                                 'rack': v.cassandra_rack | default('rack1')}) -%}
       {%- endfor -%}
       {{ out }}
-    # the inventory's files with edits git has not committed (its status: ' M group_vars/x.yml')
-    _git: >-
-      {{ _cassandra_drift_git.stdout_lines | default([]) | map('regex_replace', '^...', '') | list
-         if _cassandra_drift_git.rc | default(1) == 0 else [] }}
+    # the inventory's files git has not committed (git status --porcelain: ' M group_vars/x.yml', '?? new.yml')
+    _git: "{{ _cassandra_drift_git.stdout_lines | default([]) if _cassandra_drift_git.rc | default(1) == 0 else [] }}"
     _screen: >-
       {{ _cassandra_drift_fix | community.cassandra.cassandra_drift_fix_screen(
            _cassandra_drift_items, _info, _cluster, check=ansible_check_mode, diff=ansible_diff_mode,
-           git=_cassandra_drift_git.rc | default(1) == 0, **_args) }}
+           git=_cassandra_drift_git.rc | default(none), **_args) }}
     _screen_all: >-
       {{ _cassandra_drift_fix | community.cassandra.cassandra_drift_fix_screen(
            _cassandra_drift_items, _info, _cluster, check=ansible_check_mode, diff=true,
-           git=_cassandra_drift_git.rc | default(1) == 0, **_args) }}
+           git=_cassandra_drift_git.rc | default(none), **_args) }}
   tasks:
     - name: Note when the run started
       ansible.builtin.set_fact:
@@ -79,7 +77,7 @@
     - name: Note the settings that differ between nodes, as drift shows them
       ansible.builtin.set_fact:
         _cassandra_drift_items: >-
-          {{ (_cassandra_drift_values | community.cassandra.cassandra_drift_sections(_info, _cluster, **_args)).differ }}
+          {{ _cassandra_drift_values | community.cassandra.cassandra_drift_differ(_info, _cluster) }}
       no_log: true  # (masked, but made of the values)
 
     # the edits, then Ansible's own read of the inventory with them (a copy): written below, not under --check
@@ -90,6 +88,7 @@
       no_log: true  # (the values and the files' texts)
 
     - name: Stop on a fix that cannot be made
+      run_once: true  # (its block as it is: no host's name before it)
       ansible.builtin.assert:
         that: _cassandra_drift_fix.refused | length == 0
         fail_msg: "{{ _screen | join(_nl) }}"
@@ -108,18 +107,18 @@
       check_mode: false
       when: _cassandra_drift_fix.files | length > 0
 
-    # each file as the fix read it: one edited since (by hand, another run) is not written over
+    # each file as the fix read it: one edited since (by hand, another run) is not written over (the loops name the
+    # files' paths only: their texts hold secrets)
     - name: Read the files to write again
       ansible.builtin.stat:
-        path: "{{ _dir ~ '/' ~ item.path }}"
+        path: "{{ _dir ~ '/' ~ item }}"
         get_checksum: true
         checksum_algorithm: sha1
-      loop: "{{ _cassandra_drift_fix.files }}"
-      loop_control:
-        label: "{{ item.path }}"
+      loop: "{{ _cassandra_drift_fix.files | map(attribute='path') | list }}"
       register: _cassandra_drift_now
 
     - name: Stop on a file changed since the fix was worked out
+      run_once: true  # (its block as it is: no host's name before it)
       ansible.builtin.assert:
         that: _changed | length == 0
         fail_msg: |-
@@ -131,17 +130,18 @@
       vars:
         cassandra_output: true
         _nl: "\n"
+        _sums: "{{ _cassandra_drift_fix.files | items2dict(key_name='path', value_name='checksum') }}"
         _changed: >-
           {%- set out = [] -%}
           {%- for r in _cassandra_drift_now.results -%}
           {%-   set now = r.stat.checksum if r.stat.exists | default(false) else none -%}
-          {%-   if now != r.item.checksum -%}{%- set _ = out.append(r.item.path) -%}{%- endif -%}
+          {%-   if now != _sums[r.item] -%}{%- set _ = out.append(r.item) -%}{%- endif -%}
           {%- endfor -%}
           {{ out }}
 
     - name: Warn about the edits git has not committed
       ansible.builtin.debug:
-        msg: "{{ ['WARNING  edits git has not committed (git diff will show them with the fix):'] + _git_files }}"
+        msg: "{{ ['WARNING  not committed in git (git diff shows them with the fix):'] + _git_files }}"
       when: _git | length > 0 and not ansible_check_mode
       vars:
         cassandra_output: true
@@ -149,14 +149,14 @@
 
     - name: Make the dirs of the new files
       ansible.builtin.file:
-        path: "{{ (_dir ~ '/' ~ item.path) | dirname }}"
+        path: "{{ (_dir ~ '/' ~ item) | dirname }}"
         state: directory
         mode: "0755"
-      loop: "{{ _cassandra_drift_fix.files | selectattr('new') | list }}"
-      loop_control:
-        label: "{{ item.path }}"
+      loop: "{{ _cassandra_drift_fix.files | selectattr('new') | map(attribute='path') | list }}"
 
-    # the files that get a value first; the others lose theirs only once those are written
+    # the values first, then they are taken out of the groups' files, then of the hosts' (the most specific last:
+    # a run stopped half way leaves no node with a value neither the inventory nor the fix gives it); each step a
+    # task of its own, which stops the next ones when one of its files is not written
     - name: Write the fix in the inventory's files
       block:
         - name: Write the values in the cluster's files
@@ -165,27 +165,41 @@
             dest: "{{ _dir ~ '/' ~ item.path }}"
             mode: "{{ '0644' if item.new else omit }}"  # (a file there keeps its mode)
           loop: "{{ _cassandra_drift_fix.files | selectattr('first') | list }}"
-          loop_control:
-            label: "{{ item.path }}"
           no_log: true  # (the files' other lines)
 
-        - name: Take the values out of the other files
+        - name: Take the values out of the groups' files
           ansible.builtin.copy:
             content: "{{ item.after }}"
             dest: "{{ _dir ~ '/' ~ item.path }}"
-          loop: "{{ _cassandra_drift_fix.files | rejectattr('first') | list }}"
-          loop_control:
-            label: "{{ item.path }}"
+          loop: "{{ _rest | rejectattr('path', 'match', 'host_vars/') | list }}"
           no_log: true  # (the files' other lines)
+
+        - name: Take the values out of the hosts' files
+          ansible.builtin.copy:
+            content: "{{ item.after }}"
+            dest: "{{ _dir ~ '/' ~ item.path }}"
+          loop: "{{ _rest | selectattr('path', 'match', 'host_vars/') | list }}"
+          no_log: true  # (the files' other lines)
+
+        # (import_cluster's own files left with no variable: removed, as its next run removes them)
+        - name: Remove the files left with no variable
+          ansible.builtin.file:
+            path: "{{ _dir ~ '/' ~ item }}"
+            state: absent
+          loop: "{{ _cassandra_drift_fix.files | selectattr('gone') | map(attribute='path') | list }}"
+      vars:
+        _rest: "{{ _cassandra_drift_fix.files | rejectattr('first') | rejectattr('gone') | list }}"
       rescue:
         - name: Say which files were written
+          run_once: true  # (its block as it is: no host's name before it)
           ansible.builtin.fail:
             msg: |-
               FAILED  drift_fix  {{ _cluster }}  a file could not be written
                 written:{{ (_nl ~ _done | join(_nl)) if _done else ' none' }}
                 not written:
               {{ _left | join(_nl) }}
-                WAY OUT  make the dir and its files writable by this user, then
+                (the write's own error is hidden: the files hold secrets)
+                WAY OUT  check the files not written (rights, free space), then
                          run drift_fix again (it reads the files as they are now)
           vars:
             cassandra_output: true
@@ -196,10 +210,11 @@
                  | map('regex_replace', '^', '    ') | list }}
             _written: >-
               {%- set out = [] -%}
-              {%- for f in _cassandra_drift_fix.files
-                    if (lookup('ansible.builtin.file', _dir ~ '/' ~ f.path, errors='ignore', rstrip=false)
-                        | default('', true)) == f.after -%}
-              {%-   set _ = out.append(f.path) -%}
+              {%- for f in _cassandra_drift_fix.files -%}
+              {%-   set now = lookup('ansible.builtin.file', _dir ~ '/' ~ f.path, errors='ignore', rstrip=false) -%}
+              {%-   if (f.gone and now is none) or (not f.gone and (now | default('', true)) == f.after) -%}
+              {%-     set _ = out.append(f.path) -%}
+              {%-   endif -%}
               {%- endfor -%}
               {{ out }}
 
@@ -221,4 +236,3 @@
           {{ 'nothing written (--check)' if ansible_check_mode else 'the inventory written, no node changed' }}
         _cassandra_run_report_sections:
           - lines: "{{ _screen_all }}"
-      # the inventory's files with edits git has not committed (its status: ' M group_vars/x.yml')

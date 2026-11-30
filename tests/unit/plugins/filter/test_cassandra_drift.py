@@ -761,20 +761,40 @@ def test_drift_fix_names_a_long_value_as_drift_does(monkeypatch):
                               after="cassandra_jmx_password: zorglub-s3cret\n")
     dummy, lines = fix_screen(result, diff=True)
     assert "  -cassandra_log_pattern: x" in lines and "zorglub-s3cret" not in "\n".join(lines)
+    # (audit r1 adversarial A1: a secret's block lines away from the diff's context: masked all the same)
+    secret = "cassandra_server_keystore_password: |\n  ZORGLUB1\n  ZORGLUB2\n  ZORGLUB3\nzorglub_a: 1\nzorglub_b: 2\n"
+    result["files"][0].update(before=secret + "cassandra_log_pattern: x\n", after=secret)
+    dummy, lines = fix_screen(result, diff=True)
+    assert "  -cassandra_log_pattern: x" in lines and "ZORGLUB" not in "\n".join(lines), lines
 
 
 def test_drift_fix_refused_says_why_and_its_way_out():
     dummy, lines = fix_screen({"refused": ["host_vars/db3.yml: not writable by this user"], "files": [],
-                               "aligned": [], "left": []})
+                               "aligned": [], "left": [], "stop": "file"})
     assert lines == ["REFUSED  drift_fix  prod  nothing was written", "  what stops it:",
                      "    host_vars/db3.yml: not writable by this user",
-                     "  WAY OUT  edit the inventory by hand where these find each setting, then run drift:",
+                     "  WAY OUT  change that file (its rights, its layout) or edit by hand where",
+                     "           these find each setting, then run drift_fix again:",
                      "    " + GREP % "cassandra_log_pattern"]
 
 
 def test_drift_fix_nothing_to_do_lists_what_it_leaves():
     dummy, lines = fix_screen({"files": [], "aligned": [], "refused": [],
                                "left": [("cassandra_log_pattern", "a tie: as many nodes on each value")]})
-    assert lines == ["NOTHING TO DO  drift_fix  prod  no setting drift_fix aligns", "",
+    assert lines == ["NOTHING TO DO  drift_fix  prod  no setting it aligns", "",
                      "LEFT AS THEY ARE  1 setting, to edit by hand if at all", " ", "  cassandra_log_pattern",
                      "    a tie: as many nodes on each value", "    " + GREP % "cassandra_log_pattern"]
+
+
+
+def test_drift_fix_headings_and_way_outs_in_79_columns_for_a_long_cluster_name():
+    # (audit r1 A2, A3: the cluster's name inline went past 79; each stop its own WAY OUT)
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (
+        FIX_WAY_OUT, cassandra_drift_fix_screen)
+    items = sections({"db1": {"cassandra_concurrent_reads": 64}, "db2": {"cassandra_concurrent_reads": 64},
+                      "db3": {}})["differ"]
+    name = "a_cluster_with_a_long_long_long_name"
+    for result in [{"files": [], "left": []}, {"files": [], "left": [("x", "y")]}] + [
+            {"refused": ["why"], "stop": stop} for stop in FIX_WAY_OUT]:
+        lines = cassandra_drift_fix_screen(result, items, NODES, name, **CMD)
+        assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), lines

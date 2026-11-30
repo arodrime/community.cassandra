@@ -44,7 +44,7 @@ BETWEEN NODES  uat  3 settings differ in the inventory
 OFF STOCK  uat  135 inventory settings not at the default (in the report)
 
 NEXT
-  align 3 settings on the value most nodes have (inventory only):
+  give the nodes one value, in the inventory (what it would write):
     ansible-playbook -i inventories/prod.yml community.cassandra.drift_fix --check
   settings to review (what could weaken the cluster):
     ansible-playbook -i inventories/prod.yml community.cassandra.health_check
