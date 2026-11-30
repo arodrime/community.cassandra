@@ -488,7 +488,7 @@ def test_cdc_raw_dir_of_a_tarball_node():
     assert "cassandra_cdc_raw_dir" not in out["vars"]
 
 
-# --- the two switch forms of the 5.0 template, line by line ----------------------
+# --- the two switch forms of the 5.0 template, block by block ---------------------
 # (an import before these variables carried every one of them in cassandra_extra_settings)
 
 def template_lines(series):
@@ -496,10 +496,10 @@ def template_lines(series):
     return render_template(env, series, "cassandra.yaml", ctx)[0]
 
 
-# {{ '' if x else '# ' }}key: {{ x or 'default' }}
-OR_FORM = re.compile(r"^\{\{ '' if (\w+) else '# ' \}\}(\w+): \{\{ \1 or '([^']*)' \}\}$")
-# {{ '# ' if x | string in ['', 'None'] else '' }}key...
-STRING_FORM = re.compile(r"^\{\{ '# ' if (\w+) \| string in \['', 'None'\] else '' \}\}(\w+):")
+# {% if x %} key: {{ x }} {% else %} # key: default {% endif %}, folded (one line)
+OR_FORM = re.compile(r"^\{% if (\w+) %\}(\w+): \{\{ \1 \}\}\{% else %\}# \2: ([^{]*)\{% endif %\}$")
+# {% if x | string not in ['', 'None'] %} key...
+STRING_FORM = re.compile(r"^\{% if (\w+) \| string not in \['', 'None'\] %\}(\w+):")
 # a value other than the default, as a node writes it by hand: (the line's text, the value read)
 HAND_WRITTEN = {
     "cassandra_cdc_raw_dir": ("/srv/cdc", "/srv/cdc"), "cassandra_disk_access_mode": ("standard", "standard"),

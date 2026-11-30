@@ -128,11 +128,13 @@ with open(os.path.join(TASKS, "..", "defaults", "main.yml"), encoding="utf-8") a
 
 
 def render_commitlog_lines(series, **overrides):
-    # the commitlog_sync lines of the series' cassandra.yaml template, active or commented, rendered
+    # the commitlog_sync lines of the series' cassandra.yaml, active or commented, as the template renders them
     with open(os.path.join(TEMPLATES, series, "cassandra.yaml.j2"), encoding="utf-8") as f:
-        lines = [line for line in f.read().split("\n") if re.match(r"^(# |\{\{[^}]*\}\})?commitlog_sync\w*:", line)]
+        template = f.read()
     variables = dict(ROLE_DEFAULTS, cassandra_version=series.replace(".", "") + "x", **overrides)
-    return "\n".join(render(line, escape_backslashes=False, **variables) for line in lines) + "\n"
+    variables.update((k, v) for k, v in ROLE_VARS.items() if k not in variables)
+    rendered = render(template, escape_backslashes=False, **variables)
+    return "".join(line + "\n" for line in rendered.split("\n") if re.match(r"^(# )?commitlog_sync\w*:", line))
 
 
 # Cassandra (DatabaseDescriptor.applySimpleConfig) refuses a sync period outside periodic

@@ -30,6 +30,7 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_import_rep
     fill_text, plain_default, report_sections, unbreakable, unread_by, who_text)
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import mask
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_template_lines import branches, fold
 
 # the files cassandra_config writes from its series' templates: a change in one is a restart (apply_config's rule);
 # the JMX files' templates are not a series' (cassandra_jmx_users: setting_kind)
@@ -309,7 +310,8 @@ def _template_lines(name):
             if not os.path.exists(path):
                 continue
             with open(path) as f:
-                for line in f.read().split("\n"):
+                # (each branch of a block: a line it may write)
+                for line in [text for logical in fold(f.read().split("\n")) for dummy, text in branches(logical)]:
                     line = _APPENDED.sub("", _TOGGLE.sub("", line).strip())
                     first = _EXPR.search(line)
                     used = re.search(r"\b(cassandra_\w+)", first.group(0)) if first else None

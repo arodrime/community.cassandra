@@ -167,6 +167,20 @@ def test_the_templates_are_the_generators(series):
             assert f.read().split("\n")[1:] == lines, name
 
 
+@pytest.mark.parametrize("series", sorted(s for s in VERSIONS if s != "5.0"))
+def test_the_cassandra_yaml_templates_are_derived_from_the_reference(series):
+    # 4.0's and 4.1's cassandra.yaml: what tools/gen_templates.py derives from 5.0's, its settings' Jinja blocks
+    # (one per stock line) moved with them
+    gen = generator()
+    texts = []
+    for path in (os.path.join(STOCK % VERSIONS["5.0"], "cassandra.yaml.stock"), gen.REF_TEMPLATE,
+                 os.path.join(STOCK % VERSIONS[series], "cassandra.yaml.stock")):
+        with open(path, encoding="utf-8") as f:
+            texts.append(f.read())
+    with open(os.path.join(ROLE, "templates", series, "cassandra.yaml.j2"), encoding="utf-8") as f:
+        assert gen.derived_yaml(series, *texts)[0] == f.read()
+
+
 def test_a_rule_scoped_to_an_appender_fails_when_the_release_has_no_such_appender():
     gen = generator()
     with open(os.path.join(STOCK % "5.0.9", "logback.xml.stock"), encoding="utf-8") as f:

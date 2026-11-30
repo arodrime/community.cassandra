@@ -1,10 +1,19 @@
 # Managed by Ansible (community.cassandra.cassandra_linux): change the role variables, not this file.
 [Unit]
-Description={{ 'Disable' if _cassandra_linux_thp_set.values() | unique | list == ['never'] else 'Set' }} Transparent Huge Pages (THP)
+{% if _cassandra_linux_thp_set.values() | unique | list == ['never'] %}
+Description=Disable Transparent Huge Pages (THP)
+{% else %}
+Description=Set Transparent Huge Pages (THP)
+{% endif %}
 
 [Service]
 Type=simple
-ExecStart=/bin/sh -c "{% for name, value in _cassandra_linux_thp_set.items() %}{{ ' && ' if not loop.first else '' }}echo '{{ value }}' > /sys/kernel/mm/transparent_hugepage/{{ name }}{% endfor %}"
+{# one echo per setting set: echo 'never' > /sys/kernel/mm/transparent_hugepage/enabled #}
+{% set commands = [] %}
+{% for name, value in _cassandra_linux_thp_set.items() %}
+{%   set _ = commands.append("echo '" ~ value ~ "' > /sys/kernel/mm/transparent_hugepage/" ~ name) %}
+{% endfor %}
+ExecStart=/bin/sh -c "{{ commands | join(' && ') }}"
 
 [Install]
 WantedBy=multi-user.target

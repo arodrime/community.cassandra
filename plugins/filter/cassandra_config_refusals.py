@@ -12,6 +12,7 @@ cassandra_config_jmx_tls_refusals: remote JMX over TLS (cassandra_jmx_ssl_*).
 cassandra_config_jmx_user_refusals: cassandra_jmx_users (names, rights, passwords).
 cassandra_config_rackdc_refusals: cassandra_rackdc_extra_settings.
 cassandra_config_exporter_refusals: the Prometheus exporter's agent (cassandra_prometheus_exporter_*).
+cassandra_config_yaml_keys: not a refusal, what they read: the top-level keys a cassandra.yaml template writes.
 
 They test the values as the Jinja of the tasks did: a text by its str() (Jinja's ~ and | string), a regular expression
 on its text (Ansible's match and search tests), | bool and | int left to the task."""
@@ -32,6 +33,7 @@ from ansible.plugins.filter.core import from_yaml, to_json
 from ansible_collections.community.cassandra.plugins.filter.cassandra_prometheus import cassandra_prometheus_config_error
 # the rights the JVM takes in jmxremote.access (the import reads them by the same rule)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_jvm import JMX_RIGHTS
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_template_lines import yaml_keys
 
 TEMPLATE_PATH = "an absolute path on the controller is expected (e.g. under inventory_dir)"
 SNIPPET_FILES = ["logback.xml", "logback.xml:appenders", "cassandra-env.sh"]  # (their insertion points)
@@ -385,9 +387,17 @@ def cassandra_config_exporter_refusals(version, port, address, options, keep_fil
     return out + _exporter_config_refusals(config_file, config, tls, auth)
 
 
+def cassandra_config_yaml_keys(text):
+    """A cassandra.yaml template's text -> {written: the top-level keys it writes (behind a condition too), always: the
+    ones it writes whatever its variables, variables: {key: the variable of its line}}."""
+    written, always, variables = yaml_keys(to_text(text))
+    return {"written": written, "always": always, "variables": variables}
+
+
 class FilterModule(object):
     def filters(self):
         return {
+            "cassandra_config_yaml_keys": cassandra_config_yaml_keys,
             "cassandra_config_audit_parameter_refusals": cassandra_config_audit_parameter_refusals,
             "cassandra_config_exporter_refusals": cassandra_config_exporter_refusals,
             "cassandra_config_jmx_tls_refusals": cassandra_config_jmx_tls_refusals,

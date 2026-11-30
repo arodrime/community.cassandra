@@ -33,15 +33,21 @@ def render(text, **variables):
     return templar_for(variables).template(trust_as_template(text), escape_backslashes=False)
 
 
-def audit_section(series, **overrides):
-    """The template's audit_logging_options lines, down to its logger's, rendered with the role defaults."""
+def render_section(series, until, **overrides):
+    """The template's audit_logging_options lines, down to the line before the first that until(line) is true of,
+    rendered together (their Jinja blocks span lines) with the role defaults."""
     with open(os.path.join(ROLE, "templates", series, "cassandra.yaml.j2"), encoding="utf-8") as f:
         lines = f.read().split("\n")
     start = lines.index("audit_logging_options:")
-    end = next(i for i in range(start, len(lines)) if "- class_name: {{ cassandra_audit_logger_class_name }}" in lines[i])
+    end = next(i for i in range(start, len(lines)) if until(lines[i]))
     variables = dict(DEFAULTS, cassandra_version=series.replace(".", "") + "x",
                      _cassandra_config_extra_sections=ROLE_VARS["_cassandra_config_extra_sections"], **overrides)
-    return "\n".join(render(line, **variables) for line in lines[start:end + 1]) + "\n"
+    return render("\n".join(lines[start:end]) + "\n", **variables)
+
+
+def audit_section(series, **overrides):
+    """The section down to its logger's entry: its parameters, then the extra sub-keys."""
+    return render_section(series, lambda line: "cassandra_audit_logs_dir" in line, **overrides)
 
 
 @pytest.mark.parametrize("series", SERIES)
@@ -138,14 +144,8 @@ def test_a_sub_key_with_a_variable_in_the_extra_settings_is_refused(version, var
 
 
 def whole_section(series, **overrides):
-    """The template's audit_logging_options section, down to its blank line, rendered with the role defaults."""
-    with open(os.path.join(ROLE, "templates", series, "cassandra.yaml.j2"), encoding="utf-8") as f:
-        lines = f.read().split("\n")
-    start = lines.index("audit_logging_options:")
-    end = lines.index("", start)
-    variables = dict(DEFAULTS, cassandra_version=series.replace(".", "") + "x",
-                     _cassandra_config_extra_sections=ROLE_VARS["_cassandra_config_extra_sections"], **overrides)
-    return "\n".join(render(line, **variables) for line in lines[start:end]) + "\n"
+    """The whole section, down to its blank line."""
+    return render_section(series, lambda line: line == "", **overrides)
 
 
 @pytest.mark.parametrize("series", SERIES)

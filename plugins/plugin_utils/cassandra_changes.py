@@ -41,6 +41,8 @@ import os
 import re
 import textwrap
 
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_template_lines import branches, parts
+
 WIDTH = 79
 HEAD = "variable / line in the file"
 NOW, INVENTORY = "now", "inventory"
@@ -332,6 +334,29 @@ def _variables(text):
     return list(dict.fromkeys(_VARIABLE.findall(text)))
 
 
+def _indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def _lines_read(head, tail):
+    """A line of a template and the blocks after it (cassandra_template_lines.parts) -> the lines written() reads: a
+    block with an else as one line (_one_liner); the blocks' lines as they are, but the ones indented under the line
+    (part of it, as the audit logger's parameters under its entry)."""
+    line = _one_liner("".join(head)) if len(head) > 1 else head[0]
+    return [line] + [t for t in tail if t.startswith("{") or _indent(t) <= _indent(line)]
+
+
+def _one_liner(block):
+    """A block with an else (folded) as the line written() reads: its branch that writes a value, behind a toggle on
+    its condition ("{{ '' if x else '# ' }}key: {{ x }}": the stock line commented out is still that key's line)."""
+    alternatives = branches(block)
+    conditions, text = next((b for b in alternatives if "{{" in b[1]), alternatives[0])
+    condition, holds = conditions[0] if conditions else alternatives[0][0][0]
+    if not holds:
+        condition = condition[4:] if condition.startswith("not ") else "not " + condition
+    return "{{ '' if %s else '# ' }}%s" % (condition, text)
+
+
 @functools.lru_cache(maxsize=None)
 def written(name):
     """The lines the role's templates of a file write (every version's), the most fixed text first -> [Written]
@@ -344,7 +369,7 @@ def written(name):
         with open(path, encoding="utf-8") as f:
             text = f.read()
         under, stack, context = [], [], ""  # the {% if %} tags the line is under; the YAML keys above it
-        for raw in text.split("\n"):
+        for raw in [line for head, tail in parts(text.split("\n")) for line in _lines_read(head, tail)]:
             line = raw.strip()
             if line.startswith("{%") and not _EXPRESSION.sub("", _TAG.sub("", line)).strip():  # tags alone
                 for tag in _TAG.findall(line):

@@ -78,6 +78,7 @@ NOT_VARIABLES = frozenset((
     "cassandra_cleanup_batches", "cassandra_clock_plan", "cassandra_config_audit_parameter_refusals",
     "cassandra_config_exporter_refusals", "cassandra_config_jmx_tls_refusals", "cassandra_config_logback_refusals",
     "cassandra_config_override_refusals", "cassandra_config_rackdc_refusals", "cassandra_config_snippet_refusals",
+    "cassandra_config_yaml_keys",
     "cassandra_cql_login_outcome", "cassandra_dead_address", "cassandra_dead_node_refusal",
     "cassandra_drift_differ", "cassandra_drift_fix", "cassandra_drift_fix_changed", "cassandra_drift_fix_failed",
     "cassandra_drift_fix_screen", "cassandra_drift_screen",

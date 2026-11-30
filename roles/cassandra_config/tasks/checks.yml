@@ -168,11 +168,10 @@
     _template: >-
       {{ lookup('ansible.builtin.file', ('' if _cassandra_config_templates['cassandra.yaml'] is match('/') else role_path ~ '/templates/')
                                         ~ _cassandra_config_templates['cassandra.yaml']) }}
-    _keys: >-
-      {{ _template | regex_findall('(?m)^(?:\{\{[^}]*\}\})?([a-z0-9_]+):') }}
-    # (the keys it writes whatever their variable: no switch before them)
-    _always: >-
-      {{ _template | regex_findall('(?m)^([a-z0-9_]+):') }}
+    _yaml: "{{ _template | community.cassandra.cassandra_config_yaml_keys }}"
+    _keys: "{{ _yaml.written }}"
+    # (the keys it writes whatever their variable)
+    _always: "{{ _yaml.always }}"
     # a section of _cassandra_config_extra_sections: a dict of other sub-keys than its variables'; a dotted key
     # (sstable.selected_format) by its first part; 4.1+: a former name of a key the template writes (its variable
     # set, or its line there whatever its value: key_cache_size: with none)
@@ -202,12 +201,11 @@
     _named: >-
       {%- set out = [] -%}
       {%- for key in _taken -%}
-      {%-   set line = _template | regex_findall('(?m)^(?:\{\{[^}]*\}\})?' ~ key.split('.') | first ~ ':.*$') | first | default('') -%}
       {%-   set part = key.split('.') -%}
       {%-   set var = _old[key] if key in _old and key not in _keys
                       else _cassandra_config_extra_sections[part[0]][part[1]]
                            if part | length == 2 and part[1] in _cassandra_config_extra_sections.get(part[0], {})
-                      else line | regex_findall('cassandra_\w+') | first | default('') -%}
+                      else _yaml.variables.get(part[0]) or '' -%}
       {%-   set _ = out.append(key ~ ((' (' ~ var ~ ')') if var else '')) -%}
       {%- endfor -%}
       {{ out }}

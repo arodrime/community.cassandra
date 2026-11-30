@@ -40,12 +40,14 @@ from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_impo
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_secrets
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_template_lines import (
+    TOP_KEY, added_lines, branches, fold, templated, top_key)
 
 
 EXPR = re.compile(r"(\{\{.*?\}\})")
 V = r"\(?(\w+)(?: \| default\(\w+\))?\)?"  # var, or (per-file var | default(common var))
 # A password, single-quoted unless YAML reads it back as written (_cassandra_config_quote)
-QUOTED = r"""\((\w+)(?: or '[^']*')?\) \| regex_replace\("'", "''"\) \| regex_replace\(_cassandra_config_quote, "'\\\\1'"\)"""
+QUOTED = r"""\(?(\w+)(?: or '[^']*')?\)? \| regex_replace\("'", "''"\) \| regex_replace\(_cassandra_config_quote, "'\\\\1'"\)"""
 # Written even when equal to the role default: a node keeps them for life, so a
 # role default changing in a later release must not change them
 ALWAYS = ["cassandra_cluster_name", "cassandra_seeds", "cassandra_endpoint_snitch", "cassandra_num_tokens",
@@ -81,7 +83,6 @@ INTEGERS = ("cassandra_num_tokens", "cassandra_allocate_tokens_for_local_replica
 # cassandra-rackdc.properties' dc= and rack= lines, apart from the node's dc and rack
 # (cassandra_dc/_rack, the ring's) under a snitch that doesn't read them
 RACKDC = ("cassandra_rackdc_dc", "cassandra_rackdc_rack")
-TOP_KEY = re.compile(r"^(?:\{\{[^}]*\}\})?([a-z0-9_]+):")  # active top-level key, maybe behind a toggle
 EXTRA_HEADER = "# Settings no variable covers (cassandra_extra_settings)"
 # Before it: the variables of keys the stock file has no line for (tools/gen_templates.py)
 DECLARED_HEADER = "# Settings the stock file has no line for (their variables)"
@@ -150,7 +151,9 @@ def render_template(env, series, name, ctx):
     for key, var in SNIPPET_TEXT:
         if ctx.get(key):
             ctx[var] = "\n".join(ctx[key])
-    return src.split("\n"), env.from_string(src).render(**ctx).split("\n")
+    rendered = env.from_string(src).render(**ctx).split("\n")
+    tpl = fold(src.split("\n"))
+    return tpl + [""] * (len(rendered) - len(tpl)), rendered  # (a block's lines: no template line of their own)
 
 
 def _value(cap):
@@ -333,7 +336,7 @@ def _read_newline_list(m, e, cap, seen):
 # text (cap) the node has in its place says to seen, and returns False when the line cannot be read
 _LINE_EXPRESSIONS = tuple((re.compile(pattern), reader) for pattern, reader in (
     (r"(\w+)", _read_var),
-    (r"(\w+) \| lower|\((\w+) \| bool\) \| lower", _read_lower),
+    (r"(\w+)(?: \| string)? \| lower|\((\w+) \| bool\) \| lower", _read_lower),
     (r"'' if %s(?: \| bool)? else '[^']*'" % V, _read_switch),
     (r"'# ' if (\w+)(?: == ''| \| string in \['', 'None'\]) else ''", _read_comment_switch),
     (r"'#' if (\w+) \| string in \['', 'None'\] else ''", _read_hash_switch),
@@ -395,9 +398,46 @@ def _settled(seen, ctx):
     return found
 
 
+# a block's condition on a variable: set (its line on), or unset
+_SET = re.compile(r"%s(?: \| bool| \| string not in \['', 'None'\]| != '')?" % V)
+_UNSET = re.compile(r"not (\w+)|(\w+) (?:\| string in \['', 'None'\]|== '')")
+
+
+def _read_condition(condition, holds, seen):
+    """A block's condition, and whether it holds for the branch the node's line is: its variable on or off (as the
+    old toggle {{ '' if x else '# ' }} read), or the value another variable has (y == 'group') -> False when it
+    cannot be read."""
+    choice = re.fullmatch(r"%s == '(\w+)'" % V, condition)
+    unset = _UNSET.fullmatch(condition)
+    if choice:
+        if holds:
+            seen.gc.setdefault(choice.group(1), set()).add(choice.group(2))
+    elif _SET.fullmatch(condition):
+        seen.flags[_SET.fullmatch(condition).group(1)] = holds
+    elif unset:
+        seen.flags[unset.group(1) or unset.group(2)] = not holds
+    else:
+        return False
+    return True
+
+
 def _read_line(tpl, live, ctx=None):
-    """Values a template line takes to render as the live line, or None.
-    ctx: the role defaults, to tell a bool switch from other variables."""
+    """Values a template line takes to render as the live line, or None: a block's, those of the first of its
+    branches that reads it (a stock line as it is first). ctx: the role defaults, to tell a bool switch from other
+    variables."""
+    alternatives = branches(tpl)
+    # a key the stock file has commented out with no value ("# initial_token:"): its value is a text, as written
+    text_value = any(re.fullmatch(r"\s*#\s*[\w.]+:", text) for dummy, text in alternatives)
+    for conditions, text in sorted(alternatives, key=lambda b: "{{" in b[1]):
+        seen = _read_text(text, live, text_value)
+        if seen is not None and all(_read_condition(c, holds, seen) for c, holds in conditions):
+            return _settled(seen, ctx)
+    return None
+
+
+def _read_text(tpl, live, text_value=False):
+    """What a template line's expressions read in the live line (_Seen), None when it does not read it; text_value:
+    a variable alone read as a text, its quotes undone."""
     parts = EXPR.split(tpl)
     exprs = parts[1::2]
     pattern = "".join(re.escape(p) if i % 2 == 0 else "(.*?)" for i, p in enumerate(parts))
@@ -406,9 +446,12 @@ def _read_line(tpl, live, ctx=None):
         return None
     seen = _Seen({}, {}, {}, {}, {})
     for expr, cap in zip(exprs, m.groups()):
-        if not _read_expression(expr[2:-2].strip(), cap, seen):
+        e = expr[2:-2].strip()
+        if text_value and re.fullmatch(r"\w+", e):
+            seen.found[e] = re.sub(r"^(['\"])(.*)\1$", r"\2", cap.strip())
+        elif not _read_expression(e, cap, seen):
             return None
-    return _settled(seen, ctx)
+    return seen
 
 
 def _align(rendered, live):
@@ -423,7 +466,7 @@ def _import_properties(tpl, rendered, live, ctx):
     node_kv, found = properties(live), {}
     for t, r in zip(tpl, rendered):
         key = re.match(r"^(?:#\s*)?([\w.-]+)\s*=", r.strip())
-        if "{{" not in t or not key:
+        if not templated(t) or not key:
             continue
         key = key.group(1)
         value = node_kv.get(key)
@@ -437,7 +480,7 @@ def _import_properties(tpl, rendered, live, ctx):
             found.update(got)
     # its other settings (cassandra_rackdc_extra_settings), when the role writes them back the same: a plain key, a
     # value on one line, not starting with a blank (else hand edits)
-    keys = set(m.group(1) for t, r in zip(tpl, rendered) if "{{" in t
+    keys = set(m.group(1) for t, r in zip(tpl, rendered) if templated(t)
                for m in [re.match(r"^(?:#\s*)?([\w.-]+)\s*=", r.strip())] if m)
     extra = dict((k, v) for k, v in node_kv.items() if k not in keys and re.match(r"^[A-Za-z0-9_.-]+$", k)
                  and not re.search(r"(^[ \t\f]|\\$)", v) and not cassandra_secrets.hidden(k, v))
@@ -492,7 +535,7 @@ def _read_changed_lines(name, tpl, rendered, live, ctx, after):
                 pairs = dict(zip(code, range(i1, i2)))
         for k, j in enumerate(range(j1, j2)):
             i = pairs.get(j, i1 + k if op == "replace" and i1 + k < i2 else None)
-            got = _read_line(tpl[i], live[j], ctx) if i is not None and "{{" in tpl[i] else None
+            got = _read_line(tpl[i], live[j], ctx) if i is not None and templated(tpl[i]) else None
             if got is not None:
                 merge(found, got)
             elif name.endswith(".options") and live[j].startswith("-"):
@@ -632,7 +675,7 @@ def _env_lines_elsewhere(tpl, live, ctx, remote_jmx=False):
         if at_else is not None:
             ran |= set(line["n"] for line in branch[at_else + 1:] if line["depth"] == 1 and line["text"] != "fi")
     found = {}
-    for t in [t for t in tpl if "{{" in t and any(word in t for word in ELSEWHERE)]:
+    for t in [t for t in tpl if templated(t) and any(word in t for word in ELSEWHERE)]:
         for n, line in enumerate(live):
             got = _read_line(t, line.strip(), ctx) if n + 1 in ran else None
             if got and all(got.values()):
@@ -710,9 +753,10 @@ def _carried(name, series, tpl, lines):
     variable would then not count), and they make a whole (logback: XML elements; cassandra-env.sh: lines bash
     reads one by one, its if/fi, case/esac, do/done and braces closed). Else they are left to the report as hand
     edits."""
-    templated = [re.sub(r"^\{\{.*?\}\}", "", t).strip() for t in tpl if "{{" in t]
+    templated_lines = [re.sub(r"^\{\{.*?\}\}", "", text).strip() for t in tpl if templated(t)
+                       for dummy, text in branches(t)]
     if name.endswith(".xml"):
-        loggers = set(re.findall(r'<logger name="([^"]+)"', "\n".join(templated)))
+        loggers = set(re.findall(r'<logger name="([^"]+)"', "\n".join(templated_lines)))
         try:
             block = ET.fromstring("<x>%s</x>" % "\n".join(lines))
         except ET.ParseError:
@@ -721,7 +765,7 @@ def _carried(name, series, tpl, lines):
         tags = [(e.tag.rsplit("}", 1)[-1].lower(), e.get("name")) for e in block.iter()]
         return not [t for t in tags if t[0] == "root" or t[0] == "logger" and t[1] in loggers]
     names = set()
-    for t in templated:
+    for t in templated_lines:
         m = SHELL_SET.match(t.lstrip("#").strip())
         if m and m.group(2) != "JVM_OPTS":
             names.add(m.group(2))
@@ -939,11 +983,11 @@ def _import_by_key(tpl, live, ctx):
     lines = dict((m.group(3), line) for m, line in ((YAML_KEY.match(line), line) for line in live)
                  if m and not m.group(1) and not m.group(2))
     found = {}
-    for t in tpl:
-        m = TOP_KEY.match(t)
-        if "{{" not in t or not m or m.group(1) not in lines:
+    for t in [line for t in tpl for line in [t] + added_lines(t)]:  # (lines a block adds: auto_bootstrap)
+        key = top_key(t)
+        if not templated(t) or key not in lines:
             continue
-        got = _read_line(t, lines[m.group(1)], ctx)
+        got = _read_line(t, lines[key], ctx)
         if got is not None:
             found.update(got)
     return found
@@ -1080,7 +1124,7 @@ def extra_settings(tpl, live):
     """Active top-level cassandra.yaml keys the template does not have (uncommented or added by hand), each with
     the whole YAML block under it (a section, a list), and the sub-keys of a section of _extra_sections no
     variable covers: they belong in cassandra_extra_settings."""
-    taken = {m.group(1) for m in map(TOP_KEY.match, tpl) if m}
+    taken = set(filter(None, map(top_key, [line for t in tpl for line in [t] + added_lines(t)])))
     sections = _extra_sections()
     extras = {}
     for key, indexes in top_blocks(live):
@@ -1144,7 +1188,7 @@ def _without_extras(rendered, live, extras, rejected=()):
 def _declared_lines(series):
     """The template's lines of the settings the stock file has no line for (after DECLARED_HEADER)."""
     with open(os.path.join(ROLE, "templates", SERIES[series], "cassandra.yaml.j2")) as f:
-        tpl = f.read().split("\n")
+        tpl = f.read().split("\n")  # (its own lines: blocks that add a line each)
     if DECLARED_HEADER not in tpl:
         return ()
     at = tpl.index(DECLARED_HEADER)

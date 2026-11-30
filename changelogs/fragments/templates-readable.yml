@@ -1,0 +1,3 @@
+---
+trivial:
+- "cassandra_config - the ``cassandra.yaml`` templates (4.0, 4.1, 5.0) are rewritten for readability: a setting written on a condition (a setting commented out until its variable is set, the audit logger's parameters and sub-keys) is a plain Jinja ``if``/``else`` block, the variable and the stock value on the lines under the key, instead of a long inline expression. The files rendered are the same, byte for byte: no change on the nodes, no restart. import_cluster and the change screens read the blocks as the line they write (one shared ``fold``): same values read, same screens."

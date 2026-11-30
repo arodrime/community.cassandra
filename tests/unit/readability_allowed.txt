@@ -182,7 +182,7 @@
 456	roles/cassandra_config/tasks/checks.yml :: Refuse Prometheus exporter settings the agent would not start with :: vars._wrong (jinja)
 321	roles/cassandra_config/tasks/checks.yml :: Refuse an SSTable format Cassandra would not start with :: ansible.builtin.assert.fail_msg (jinja)
 322	roles/cassandra_config/tasks/checks.yml :: Refuse audit logger parameters the template cannot write :: ansible.builtin.assert.fail_msg (jinja)
-575	roles/cassandra_config/tasks/checks.yml :: Refuse extra settings the template already has :: vars._named (jinja)
+422	roles/cassandra_config/tasks/checks.yml :: Refuse extra settings the template already has :: vars._named (jinja)
 871	roles/cassandra_config/tasks/checks.yml :: Refuse extra settings the template already has :: vars._taken (jinja)
 316	roles/cassandra_config/tasks/checks.yml :: Refuse logback appender-refs, levels and values the role cannot write :: vars._known (jinja)
 1470	roles/cassandra_config/tasks/checks.yml :: Refuse logback appender-refs, levels and values the role cannot write :: vars._wrong (jinja)

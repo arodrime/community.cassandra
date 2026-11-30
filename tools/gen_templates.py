@@ -5,13 +5,16 @@ Usage: python3 tools/gen_templates.py <series> <stock_dir> <templates_out_dir> [
 
 Every template starts with a one-line "Managed by Ansible" comment.
 Each rule replaces one exact stock line (asserted unique, so an upstream
-version that moved/changed it fails loudly). Replacements are inline {{ }}
-only, so rendering with the role defaults gives back the stock file.
+version that moved/changed it fails loudly), so rendering with the role
+defaults gives back the stock file.
 
 cassandra.yaml: 5.0's template is the hand-checked reference. Other series
 are derived from it by YAML path: same line -> same variable; same key with
 another stock value -> same variable, version-dependent default; key unknown
-to 5.0 -> new cassandra_<key> variable. Defaults to add are printed.
+to 5.0 -> new cassandra_<key> variable. Defaults to add are printed. A setting
+written on a condition is a plain Jinja block ({% if %} its line {% else %}
+the stock line {% endif %}, the tags at the start of their lines): it stands
+for its stock line; a block without an else adds lines to the line above it.
 """
 import os
 import re
@@ -20,6 +23,9 @@ import sys
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "plugins", "plugin_utils"))
+import cassandra_template_lines as template_lines  # noqa: E402 (pure Python: the import's own fold)
+sys.path.pop(0)
 HEADER = "Managed by Ansible (community.cassandra.cassandra_config): change the role variables, not this file."
 
 
@@ -54,8 +60,8 @@ EXTRA = """{% set _extra = {} %}
 {{ _extra | to_nice_yaml(indent=2) }}{% endif %}"""
 # The audit logger's line: its parameters (cassandra_audit_logger_parameters) under its entry, then the sub-keys
 # cassandra_extra_settings adds to audit_logging_options (_cassandra_config_extra_sections), indented as the
-# section's other sub-keys (both fixed for each series by section_indent)
-AUDIT_LINE = "- class_name: {{ cassandra_audit_logger_class_name }}{{ ('\\n"
+# section's other sub-keys (fixed for each series by section_indent)
+AUDIT_LINE = "- class_name: {{ cassandra_audit_logger_class_name }}\n"
 REF_TEMPLATE = os.path.join(HERE, "..", "roles", "cassandra_config", "templates", REF_SERIES, "cassandra.yaml.j2")
 
 
@@ -413,39 +419,56 @@ def sync_mode(mode, key, var, example=None):
     # A commitlog setting Cassandra accepts in one commitlog_sync mode only:
     # active in that mode, commented out (as in stock) in the others, with the
     # stock example value when the variable has no default
-    value = var if example is None else "%s if cassandra_commitlog_sync == '%s' else '%s'" % (var, mode, example)
-    return "{{ '' if cassandra_commitlog_sync == '%s' else '# ' }}%s: {{ %s }}" % (mode, key, value)
+    line = "%s: {{ %s }}" % (key, var)
+    return if_else("cassandra_commitlog_sync == '%s'" % mode, line, "# " + (line if example is None else "%s: %s" % (key, example)))
+
+
+# A variable set: neither '' nor none (0 and false are values)
+IS_SET = "%s | string not in ['', 'None']"
+
+
+def if_else(condition, active, commented):
+    # A setting's line written when condition holds, else its stock line (commented out): plain Jinja blocks, one
+    # line each (multi-line: indented(), the derivation and SECTION_RULES indent the setting's lines only)
+    return "{%% if %s %%}\n%s\n{%% else %%}\n%s\n{%% endif %%}" % (condition, active, commented)
 
 
 def opt_number(var, key, example, off="# "):
     # A cassandra.yaml number commented out in stock: written once the variable is set, 0 included (unthrottled,
     # switched off)
-    return ("%s%s: %s" % (off, key, example),
-            "{{ '%s' if %s | string in ['', 'None'] else '' }}%s: {{ %s if %s | string not in ['', 'None'] else '%s' }}"
-            % (off, var, key, var, var, example))
+    stock = "%s%s: %s" % (off, key, example)
+    return (stock, if_else(IS_SET % var, "%s: {{ %s }}" % (key, var), stock))
 
 
-def opt_text(var, key, value=None):
+def opt_text(var, key):
     # A cassandra.yaml text commented out in stock without a value ("# key:"): written once the variable is set
-    return ("# %s:" % key, "{{ '# ' if %s | string in ['', 'None'] else '' }}%s:{{ (' ' ~ %s) if %s | string not in"
-            " ['', 'None'] else '' }}" % (var, key, value or var, var))
+    return ("# %s:" % key, if_else(IS_SET % var, "%s: {{ %s }}" % (key, var), "# %s:" % key))
 
 
-def comma_list(var):
-    # A text Cassandra reads as a comma-separated list: a list given joined with commas
-    return "(%s | join(',') if %s is sequence and %s is not string else %s)" % (var, var, var, var)
+def opt_list(var, key, unset=None, example=""):
+    # A text Cassandra reads as a comma-separated list, commented out in stock ("# key:", or with an example):
+    # written once the variable is set (unset: the test that it is not), a list given joined with commas
+    stock = "# %s:%s" % (key, " " + example if example else "")
+    return (stock, "{%% if %s %%}\n%s\n{%% elif %s is sequence and %s is not string %%}\n%s: {{ %s | join(',')%s }}\n"
+                   "{%% else %%}\n%s: {{ %s }}\n{%% endif %%}"
+            % (unset or "%s | string in ['', 'None']" % var, stock, var, var, key, var,
+               " or '%s'" % example if example else "", key, var))
+
+
+def indented(text, indent):
+    """text (a line, or a setting's lines between Jinja tags) indented: the tags stay at the start of their line."""
+    return "\n".join(line if line.startswith("{") or not line else indent + line for line in text.split("\n"))
 
 
 # The audit_logging_options sub-keys that have a variable, each line without its indent: the derivation maps 4.1's,
 # indented as 5.0's; 4.0 indents them otherwise (SECTION_RULES)
 AUDIT_SUB_KEYS = [
     opt_text("cassandra_audit_logs_dir", "audit_logs_dir"),
-    ("# excluded_keyspaces: system, system_schema, system_virtual_schema",
-     "{{ '' if cassandra_audit_excluded_keyspaces else '# ' }}excluded_keyspaces: {{ %s or 'system, system_schema,"
-     " system_virtual_schema' }}" % comma_list("cassandra_audit_excluded_keyspaces")),
-    opt_text("cassandra_audit_included_categories", "included_categories",
-             comma_list("cassandra_audit_included_categories")),
-    opt_text("cassandra_audit_excluded_users", "excluded_users", comma_list("cassandra_audit_excluded_users")),
+    # (a list that joins to nothing: the stock value, active)
+    opt_list("cassandra_audit_excluded_keyspaces", "excluded_keyspaces", "not cassandra_audit_excluded_keyspaces",
+             "system, system_schema, system_virtual_schema"),
+    opt_list("cassandra_audit_included_categories", "included_categories"),
+    opt_list("cassandra_audit_excluded_users", "excluded_users"),
     opt_number("cassandra_audit_max_queue_weight", "max_queue_weight", "268435456 # 256 MiB"),
     opt_number("cassandra_audit_max_log_size", "max_log_size", "17179869184 # 16 GiB"),
 ]
@@ -461,7 +484,7 @@ def replace_in_section(lines, section, rules):
         hits = [i for i in range(start, end) if lines[i].strip() == old]
         assert len(hits) == 1, "cassandra.yaml %s: %r found %d times" % (section, old, len(hits))
         line = lines[hits[0]]
-        lines[hits[0]] = line[:len(line) - len(line.lstrip())] + new
+        lines[hits[0]] = indented(new, line[:len(line) - len(line.lstrip())])
 
 
 # cassandra.yaml lines the derivation from 5.0 cannot map (4.0 keys carry the
@@ -565,7 +588,23 @@ def quote_secret(line):
     return "%s{{ (%s) | regex_replace(\"'\", \"''\") | regex_replace(_cassandra_config_quote, \"'\\\\1'\") }}" % m.groups()
 
 
+def fold(tpl):
+    """The template's lines, one per stock line (the collection's own fold: plugin_utils/cassandra_template_lines.py),
+    a block's lines kept as they are, one text."""
+    return ["\n".join(group) for group in template_lines.groups(tpl)]
+
+
+def shifted(text, by):
+    """A setting's lines (folded) moved by `by` columns, the Jinja tags and the lines an expression indents left as
+    they are (both at the start of their line)."""
+    return "\n".join(line if line.startswith("{") or not line else
+                     (" " * by + line if by >= 0 else line[-by:]) for line in text.split("\n"))
+
+
 def derive_yaml(ref_stock, ref_tpl, stock):
+    ref_tpl = fold(ref_tpl)
+    assert len(ref_tpl) == len(ref_stock), "the reference template has %d lines for the %d of its stock file" % (
+        len(ref_tpl), len(ref_stock))
     ref = {}
     for key, a, b in zip(yaml_paths(ref_stock), ref_stock, ref_tpl):
         if a != b:
@@ -582,7 +621,11 @@ def derive_yaml(ref_stock, ref_tpl, stock):
             # Same setting, indentation may differ: keep the variable
             prefix, value, suffix = split_value(line)
             if value == split_value(a)[1]:
-                out.append(line[:len(line) - len(line.lstrip())] + b.lstrip())
+                indent = len(line) - len(line.lstrip())
+                if "\n" in b:  # (lines between Jinja tags: each moved as the setting's)
+                    out.append(shifted(b, indent - (len(a) - len(a.lstrip()))))
+                else:
+                    out.append(line[:indent] + b.lstrip())
                 continue
             var = re.search(r"cassandra_\w+", b).group(0)
             expr, default = value_expr(value, var)
@@ -601,20 +644,15 @@ def derive_yaml(ref_stock, ref_tpl, stock):
 
 
 def section_indent(lines):
-    """The audit logger's parameters under its entry ("parameters:" as its class_name, its one item 2 spaces in), the
-    audit_logging_options extra sub-keys indented as the section's own (2 spaces from 4.1 on, 4 in 4.0)."""
+    """The audit_logging_options sub-keys cassandra_extra_settings adds, written after the logger's entry (moved with
+    it, its parameters too): indented as the section's own (2 spaces from 4.1 on, 4 in 4.0)."""
     at = [i for i, line in enumerate(lines) if AUDIT_LINE in line]
     assert len(at) == 1, "audit_logging_options: its logger line found %d times" % len(at)
     start = max(i for i in range(at[0]) if lines[i].startswith("audit_logging_options:"))
-    child = next(line for line in lines[start + 1:] if line.strip() and not line.lstrip().startswith("#"))
-    line = lines[at[0]]
-    entry = len(line) - len(line.lstrip()) + 2  # the logger entry's keys, after its "- "
-    line = re.sub(r"\\n *parameters:\\n *- ", lambda m: "\\n%sparameters:\\n%s- " % (" " * entry, " " * (entry + 2)),
-                  line)
-    line = re.sub(r"join\('\\n *'\)(\) if cassandra_audit_logger_parameters)",
-                  lambda m: "join('\\n%s')%s" % (" " * (entry + 4), m.group(1)), line)
-    lines[at[0]] = re.sub(r"indent\(\d+, true\)(\) if cassandra_extra_settings)",
-                          lambda m: "indent(%d, true)%s" % (len(child) - len(child.lstrip()), m.group(1)), line)
+    child = next(line for line in lines[start + 1:] if line.strip() and not line.lstrip().startswith(("#", "{")))
+    lines[at[0]], n = re.subn(r"\| indent\(\d+, true\) \}\}$", "| indent(%d, true) }}" % (len(child) - len(child.lstrip())),
+                              lines[at[0]], flags=re.M)
+    assert n == 1, "audit_logging_options: its extra sub-keys' line found %d times" % n
 
 
 def removable(name, stock, lines):
@@ -646,22 +684,28 @@ def main(series, stock_dir, out_dir):
         ref_stock = sys.argv[4] if len(sys.argv) > 4 else None
         assert ref_stock, "deriving cassandra.yaml needs the %s stock cassandra.yaml as 4th argument" % REF_SERIES
         with open(ref_stock) as a, open(REF_TEMPLATE) as b, open(os.path.join(stock_dir, "cassandra.yaml")) as c:
-            ref_tpl = b.read()
-            end = TAIL[REF_SERIES] + EXTRA
-            assert ref_tpl.endswith(end), "reference template must end with the declared tail and the extra settings block"
-            ref_tpl = ref_tpl[:-len(end)].split("\n")
-            assert ref_tpl[0] == header("cassandra.yaml"), "reference template must start with the header"
-            lines, new_vars, conflicts = derive_yaml(a.read().split("\n"), ref_tpl[1:], c.read().split("\n"))
-        replace_lines("cassandra.yaml", lines, YAML_RULES.get(series, []))
-        for section, rules in SECTION_RULES.get(series, {}).items():
-            replace_in_section(lines, section, rules)
-        section_indent(lines)
+            text, new_vars, conflicts = derived_yaml(series, a.read(), b.read(), c.read())
         with open(os.path.join(out_dir, "cassandra.yaml.j2"), "w") as f:
-            f.write("\n".join([header("cassandra.yaml")] + lines) + TAIL[series] + EXTRA)
+            f.write(text)
         print("# %s: new variables" % series)
         print(yaml.safe_dump(new_vars, sort_keys=False) if new_vars else "{}")
         print("# %s: stock value differs from %s for" % (series, REF_SERIES))
         print(yaml.safe_dump(conflicts, sort_keys=False) if conflicts else "{}")
+
+
+def derived_yaml(series, ref_stock, ref_tpl, stock):
+    """The cassandra.yaml template of a series from the reference's (texts) -> (the template, its new variables,
+    the variables whose stock value differs from the reference's)."""
+    end = TAIL[REF_SERIES] + EXTRA
+    assert ref_tpl.endswith(end), "reference template must end with the declared tail and the extra settings block"
+    ref_tpl = ref_tpl[:-len(end)].split("\n")
+    assert ref_tpl[0] == header("cassandra.yaml"), "reference template must start with the header"
+    lines, new_vars, conflicts = derive_yaml(ref_stock.split("\n"), ref_tpl[1:], stock.split("\n"))
+    replace_lines("cassandra.yaml", lines, YAML_RULES.get(series, []))
+    for section, rules in SECTION_RULES.get(series, {}).items():
+        replace_in_section(lines, section, rules)
+    section_indent(lines)
+    return "\n".join([header("cassandra.yaml")] + lines) + TAIL[series] + EXTRA, new_vars, conflicts
 
 
 if __name__ == "__main__":

@@ -7,5 +7,9 @@ credentials = {{ _home }}/.cassandra/credentials
 {% endif %}
 
 [connection]
-hostname = {{ cassandra_rpc_address if cassandra_rpc_address not in ['', 'localhost', '0.0.0.0'] else '127.0.0.1' }}
+{% if cassandra_rpc_address in ['', 'localhost', '0.0.0.0'] %}
+hostname = 127.0.0.1
+{% else %}
+hostname = {{ cassandra_rpc_address }}
+{% endif %}
 port = {{ cassandra_native_transport_port }}

@@ -42,13 +42,21 @@ num_tokens: {{ cassandra_num_tokens }}
 
 # Replica factor is explicitly set, regardless of keyspace or datacenter.
 # This is the replica factor within the datacenter, like NTS.
-{{ '# ' if cassandra_allocate_tokens_for_local_replication_factor | string in ['', 'None'] else '' }}allocate_tokens_for_local_replication_factor: {{ cassandra_allocate_tokens_for_local_replication_factor or '3' }}
+{% if cassandra_allocate_tokens_for_local_replication_factor | string not in ['', 'None'] %}
+allocate_tokens_for_local_replication_factor: {{ cassandra_allocate_tokens_for_local_replication_factor or '3' }}
+{% else %}
+# allocate_tokens_for_local_replication_factor: 3
+{% endif %}
 
 # initial_token allows you to specify tokens manually.  While you can use it with
 # vnodes (num_tokens > 1, above) -- in which case you should provide a 
 # comma-separated list -- it's primarily used when adding nodes to legacy clusters 
 # that do not have vnodes enabled.
-{{ '# ' if cassandra_initial_token | string in ['', 'None'] else '' }}initial_token:{{ (' ' ~ cassandra_initial_token) if cassandra_initial_token | string not in ['', 'None'] else '' }}
+{% if cassandra_initial_token | string not in ['', 'None'] %}
+initial_token: {{ cassandra_initial_token }}
+{% else %}
+# initial_token:
+{% endif %}
 
 # May either be "true" or "false" to enable globally
 hinted_handoff_enabled: {{ cassandra_hinted_handoff_enabled | lower }}
@@ -185,7 +193,11 @@ roles_validity_in_ms: {{ cassandra_roles_validity_in_ms }}
 # completes. If roles_validity_in_ms is non-zero, then this must be
 # also.
 # Defaults to the same value as roles_validity_in_ms.
-{{ '# ' if cassandra_roles_update_interval_in_ms | string in ['', 'None'] else '' }}roles_update_interval_in_ms: {{ cassandra_roles_update_interval_in_ms if cassandra_roles_update_interval_in_ms | string not in ['', 'None'] else '2000' }}
+{% if cassandra_roles_update_interval_in_ms | string not in ['', 'None'] %}
+roles_update_interval_in_ms: {{ cassandra_roles_update_interval_in_ms }}
+{% else %}
+# roles_update_interval_in_ms: 2000
+{% endif %}
 
 # Validity period for permissions cache (fetching permissions can be an
 # expensive operation depending on the authorizer, CassandraAuthorizer is
@@ -199,7 +211,11 @@ permissions_validity_in_ms: {{ cassandra_permissions_validity_in_ms }}
 # completes. If permissions_validity_in_ms is non-zero, then this must be
 # also.
 # Defaults to the same value as permissions_validity_in_ms.
-{{ '# ' if cassandra_permissions_update_interval_in_ms | string in ['', 'None'] else '' }}permissions_update_interval_in_ms: {{ cassandra_permissions_update_interval_in_ms if cassandra_permissions_update_interval_in_ms | string not in ['', 'None'] else '2000' }}
+{% if cassandra_permissions_update_interval_in_ms | string not in ['', 'None'] %}
+permissions_update_interval_in_ms: {{ cassandra_permissions_update_interval_in_ms }}
+{% else %}
+# permissions_update_interval_in_ms: 2000
+{% endif %}
 
 # Validity period for credentials cache. This cache is tightly coupled to
 # the provided PasswordAuthenticator implementation of IAuthenticator. If
@@ -218,7 +234,11 @@ credentials_validity_in_ms: {{ cassandra_credentials_validity_in_ms }}
 # completes. If credentials_validity_in_ms is non-zero, then this must be
 # also.
 # Defaults to the same value as credentials_validity_in_ms.
-{{ '# ' if cassandra_credentials_update_interval_in_ms | string in ['', 'None'] else '' }}credentials_update_interval_in_ms: {{ cassandra_credentials_update_interval_in_ms if cassandra_credentials_update_interval_in_ms | string not in ['', 'None'] else '2000' }}
+{% if cassandra_credentials_update_interval_in_ms | string not in ['', 'None'] %}
+credentials_update_interval_in_ms: {{ cassandra_credentials_update_interval_in_ms }}
+{% else %}
+# credentials_update_interval_in_ms: 2000
+{% endif %}
 
 # The partitioner is responsible for distributing groups of rows (by
 # partition key) across nodes in the cluster. The partitioner can NOT be
@@ -260,7 +280,11 @@ cdc_enabled: {{ cassandra_cdc_enabled | lower }}
 # segment contains mutations for a CDC-enabled table. This should be placed on a
 # separate spindle than the data directories. If not set, the default directory is
 # $CASSANDRA_HOME/data/cdc_raw.
-{{ '' if cassandra_cdc_raw_dir else '# ' }}cdc_raw_directory: {{ cassandra_cdc_raw_dir or '/var/lib/cassandra/cdc_raw' }}
+{% if cassandra_cdc_raw_dir %}
+cdc_raw_directory: {{ cassandra_cdc_raw_dir }}
+{% else %}
+# cdc_raw_directory: /var/lib/cassandra/cdc_raw
+{% endif %}
 
 # Policy for data disk failures:
 #
@@ -432,13 +456,21 @@ saved_caches_directory: {{ cassandra_saved_caches_dir }}
 # until the commit log has been flushed to disk. The difference is group
 # mode will wait up to commitlog_sync_group_window_in_ms between flushes.
 #
-{{ '' if cassandra_commitlog_sync == 'group' else '# ' }}commitlog_sync_group_window_in_ms: {{ cassandra_commitlog_sync_group_window_in_ms if cassandra_commitlog_sync == 'group' else '1000' }}
+{% if cassandra_commitlog_sync == 'group' %}
+commitlog_sync_group_window_in_ms: {{ cassandra_commitlog_sync_group_window_in_ms }}
+{% else %}
+# commitlog_sync_group_window_in_ms: 1000
+{% endif %}
 #
 # the default option is "periodic" where writes may be acked immediately
 # and the CommitLog is simply synced every commitlog_sync_period_in_ms
 # milliseconds.
 commitlog_sync: {{ cassandra_commitlog_sync }}
-{{ '' if cassandra_commitlog_sync == 'periodic' else '# ' }}commitlog_sync_period_in_ms: {{ cassandra_commitlog_sync_period_in_ms }}
+{% if cassandra_commitlog_sync == 'periodic' %}
+commitlog_sync_period_in_ms: {{ cassandra_commitlog_sync_period_in_ms }}
+{% else %}
+# commitlog_sync_period_in_ms: {{ cassandra_commitlog_sync_period_in_ms }}
+{% endif %}
 
 # When in periodic commitlog mode, the number of milliseconds to block writes
 # while waiting for a slow disk flush to complete.
@@ -538,7 +570,11 @@ concurrent_materialized_view_writes: {{ cassandra_concurrent_materialized_view_w
 # overhead which is roughly 128 bytes per chunk (i.e. 0.2% of the reserved size
 # if the default 64k chunk size is used).
 # Memory is only allocated when needed.
-{{ '# ' if cassandra_file_cache_size_in_mb | string in ['', 'None'] else '' }}file_cache_size_in_mb: {{ cassandra_file_cache_size_in_mb if cassandra_file_cache_size_in_mb | string not in ['', 'None'] else '512' }}
+{% if cassandra_file_cache_size_in_mb | string not in ['', 'None'] %}
+file_cache_size_in_mb: {{ cassandra_file_cache_size_in_mb }}
+{% else %}
+# file_cache_size_in_mb: 512
+{% endif %}
 
 # Flag indicating whether to allocate on or off heap when the sstable buffer
 # pool is exhausted, that is when it has exceeded the maximum memory
@@ -556,8 +592,16 @@ concurrent_materialized_view_writes: {{ cassandra_concurrent_materialized_view_w
 # accepting writes when the limit is exceeded until a flush completes,
 # and will trigger a flush based on memtable_cleanup_threshold
 # If omitted, Cassandra will set both to 1/4 the size of the heap.
-{{ '# ' if cassandra_memtable_heap_space_in_mb | string in ['', 'None'] else '' }}memtable_heap_space_in_mb: {{ cassandra_memtable_heap_space_in_mb if cassandra_memtable_heap_space_in_mb | string not in ['', 'None'] else '2048' }}
-{{ '# ' if cassandra_memtable_offheap_space_in_mb | string in ['', 'None'] else '' }}memtable_offheap_space_in_mb: {{ cassandra_memtable_offheap_space_in_mb if cassandra_memtable_offheap_space_in_mb | string not in ['', 'None'] else '2048' }}
+{% if cassandra_memtable_heap_space_in_mb | string not in ['', 'None'] %}
+memtable_heap_space_in_mb: {{ cassandra_memtable_heap_space_in_mb }}
+{% else %}
+# memtable_heap_space_in_mb: 2048
+{% endif %}
+{% if cassandra_memtable_offheap_space_in_mb | string not in ['', 'None'] %}
+memtable_offheap_space_in_mb: {{ cassandra_memtable_offheap_space_in_mb }}
+{% else %}
+# memtable_offheap_space_in_mb: 2048
+{% endif %}
 
 # memtable_cleanup_threshold is deprecated. The default calculation
 # is the only reasonable choice. See the comments on  memtable_flush_writers
@@ -658,7 +702,11 @@ memtable_allocation_type: {{ cassandra_memtable_allocation_type }}
 # and flush size and frequency. More is not better you just need enough flush writers
 # to never stall waiting for flushing to free memory.
 #
-{{ '#' if cassandra_memtable_flush_writers | string in ['', 'None'] else '' }}memtable_flush_writers: {{ cassandra_memtable_flush_writers if cassandra_memtable_flush_writers | string not in ['', 'None'] else '2' }}
+{% if cassandra_memtable_flush_writers | string not in ['', 'None'] %}
+memtable_flush_writers: {{ cassandra_memtable_flush_writers }}
+{% else %}
+#memtable_flush_writers: 2
+{% endif %}
 
 # Total space to use for change-data-capture logs on disk.
 #
@@ -772,7 +820,11 @@ native_transport_port: {{ cassandra_native_transport_port }}
 # The maximum size of allowed frame. Frame (requests) larger than this will
 # be rejected as invalid. The default is 256MB. If you're changing this parameter,
 # you may want to adjust max_value_size_in_mb accordingly. This should be positive and less than 2048.
-{{ '# ' if cassandra_native_transport_max_frame_size_in_mb | string in ['', 'None'] else '' }}native_transport_max_frame_size_in_mb: {{ cassandra_native_transport_max_frame_size_in_mb if cassandra_native_transport_max_frame_size_in_mb | string not in ['', 'None'] else '256' }}
+{% if cassandra_native_transport_max_frame_size_in_mb | string not in ['', 'None'] %}
+native_transport_max_frame_size_in_mb: {{ cassandra_native_transport_max_frame_size_in_mb }}
+{% else %}
+# native_transport_max_frame_size_in_mb: 256
+{% endif %}
 
 # The maximum number of concurrent client connections.
 # The default is -1, which means unlimited.
@@ -904,7 +956,11 @@ column_index_cache_size_in_kb: {{ cassandra_column_index_cache_size_in_kb }}
 # 
 # If your data directories are backed by SSD, you should increase this
 # to the number of cores.
-{{ '#' if cassandra_concurrent_compactors | string in ['', 'None'] else '' }}concurrent_compactors: {{ cassandra_concurrent_compactors if cassandra_concurrent_compactors | string not in ['', 'None'] else '1' }}
+{% if cassandra_concurrent_compactors | string not in ['', 'None'] %}
+concurrent_compactors: {{ cassandra_concurrent_compactors }}
+{% else %}
+#concurrent_compactors: 1
+{% endif %}
 
 # Number of simultaneous repair validations to allow. If not set or set to
 # a value less than 1, it defaults to the value of concurrent_compactors.
@@ -941,21 +997,33 @@ sstable_preemptive_open_interval_in_mb: {{ cassandra_sstable_preemptive_open_int
 # When unset, the default is enabled. While this feature tries to keep the
 # disks balanced, it cannot guarantee it. This feature will be automatically
 # disabled if internode encryption is enabled.
-{{ '# ' if cassandra_stream_entire_sstables | string in ['', 'None'] else '' }}stream_entire_sstables: {{ 'true' if cassandra_stream_entire_sstables | string in ['', 'None'] else (cassandra_stream_entire_sstables | string | lower) }}
+{% if cassandra_stream_entire_sstables | string not in ['', 'None'] %}
+stream_entire_sstables: {{ cassandra_stream_entire_sstables | string | lower }}
+{% else %}
+# stream_entire_sstables: true
+{% endif %}
 
 # Throttles all outbound streaming file transfers on this node to the
 # given total throughput in Mbps. This is necessary because Cassandra does
 # mostly sequential IO when streaming data during bootstrap or repair, which
 # can lead to saturating the network connection and degrading rpc performance.
 # When unset, the default is 200 Mbps or 25 MB/s.
-{{ '# ' if cassandra_stream_throughput_outbound_megabits_per_sec | string in ['', 'None'] else '' }}stream_throughput_outbound_megabits_per_sec: {{ cassandra_stream_throughput_outbound_megabits_per_sec if cassandra_stream_throughput_outbound_megabits_per_sec | string not in ['', 'None'] else '200' }}
+{% if cassandra_stream_throughput_outbound_megabits_per_sec | string not in ['', 'None'] %}
+stream_throughput_outbound_megabits_per_sec: {{ cassandra_stream_throughput_outbound_megabits_per_sec }}
+{% else %}
+# stream_throughput_outbound_megabits_per_sec: 200
+{% endif %}
 
 # Throttles all streaming file transfer between the datacenters,
 # this setting allows users to throttle inter dc stream throughput in addition
 # to throttling all network stream traffic as configured with
 # stream_throughput_outbound_megabits_per_sec
 # When unset, the default is 200 Mbps or 25 MB/s
-{{ '# ' if cassandra_inter_dc_stream_throughput_outbound_megabits_per_sec | string in ['', 'None'] else '' }}inter_dc_stream_throughput_outbound_megabits_per_sec: {{ cassandra_inter_dc_stream_throughput_outbound_megabits_per_sec if cassandra_inter_dc_stream_throughput_outbound_megabits_per_sec | string not in ['', 'None'] else '200' }}
+{% if cassandra_inter_dc_stream_throughput_outbound_megabits_per_sec | string not in ['', 'None'] %}
+inter_dc_stream_throughput_outbound_megabits_per_sec: {{ cassandra_inter_dc_stream_throughput_outbound_megabits_per_sec }}
+{% else %}
+# inter_dc_stream_throughput_outbound_megabits_per_sec: 200
+{% endif %}
 
 # Server side timeouts for requests. The server will return a timeout exception
 # to the client if it can't complete an operation within the corresponding
@@ -1009,7 +1077,11 @@ request_timeout_in_ms: {{ cassandra_request_timeout_in_ms }}
 
 # The amount of time unacknowledged data is allowed on a streaming connection.
 # The default is 5 minutes. Increase it or set it to 0 in order to increase the timeout.
-{{ '# ' if cassandra_internode_streaming_tcp_user_timeout_in_ms | string in ['', 'None'] else '' }}internode_streaming_tcp_user_timeout_in_ms: {{ cassandra_internode_streaming_tcp_user_timeout_in_ms if cassandra_internode_streaming_tcp_user_timeout_in_ms | string not in ['', 'None'] else '300000' }}
+{% if cassandra_internode_streaming_tcp_user_timeout_in_ms | string not in ['', 'None'] %}
+internode_streaming_tcp_user_timeout_in_ms: {{ cassandra_internode_streaming_tcp_user_timeout_in_ms }}
+{% else %}
+# internode_streaming_tcp_user_timeout_in_ms: 300000
+{% endif %}
 
 # Global, per-endpoint and per-connection limits imposed on messages queued for delivery to other nodes
 # and waiting to be processed on arrival from other nodes in the cluster.  These limits are applied to the on-wire
@@ -1060,7 +1132,11 @@ slow_query_log_timeout_in_ms: {{ cassandra_slow_query_log_timeout_in_ms }}
 # Limit number of connections per host for streaming
 # Increase this when you notice that joins are CPU-bound rather that network
 # bound (for example a few nodes with big files).
-{{ '# ' if cassandra_streaming_connections_per_host | string in ['', 'None'] else '' }}streaming_connections_per_host: {{ cassandra_streaming_connections_per_host if cassandra_streaming_connections_per_host | string not in ['', 'None'] else '1' }}
+{% if cassandra_streaming_connections_per_host | string not in ['', 'None'] %}
+streaming_connections_per_host: {{ cassandra_streaming_connections_per_host }}
+{% else %}
+# streaming_connections_per_host: 1
+{% endif %}
 
 
 # phi value that must be reached for a host to be marked down.
@@ -1364,12 +1440,20 @@ compaction_large_partition_warning_threshold_mb: {{ cassandra_compaction_large_p
 
 # GC Pauses greater than 200 ms will be logged at INFO level
 # This threshold can be adjusted to minimize logging if necessary
-{{ '# ' if cassandra_gc_log_threshold_in_ms | string in ['', 'None'] else '' }}gc_log_threshold_in_ms: {{ cassandra_gc_log_threshold_in_ms if cassandra_gc_log_threshold_in_ms | string not in ['', 'None'] else '200' }}
+{% if cassandra_gc_log_threshold_in_ms | string not in ['', 'None'] %}
+gc_log_threshold_in_ms: {{ cassandra_gc_log_threshold_in_ms }}
+{% else %}
+# gc_log_threshold_in_ms: 200
+{% endif %}
 
 # GC Pauses greater than gc_warn_threshold_in_ms will be logged at WARN level
 # Adjust the threshold based on your application throughput requirement. Setting to 0
 # will deactivate the feature.
-{{ '# ' if cassandra_gc_warn_threshold_in_ms | string in ['', 'None'] else '' }}gc_warn_threshold_in_ms: {{ cassandra_gc_warn_threshold_in_ms if cassandra_gc_warn_threshold_in_ms | string not in ['', 'None'] else '1000' }}
+{% if cassandra_gc_warn_threshold_in_ms | string not in ['', 'None'] %}
+gc_warn_threshold_in_ms: {{ cassandra_gc_warn_threshold_in_ms }}
+{% else %}
+# gc_warn_threshold_in_ms: 1000
+{% endif %}
 
 # Maximum size of any value in SSTables. Safety measure to detect SSTable corruption
 # early. Any value size larger than this threshold will result into marking an SSTable
@@ -1392,18 +1476,58 @@ compaction_large_partition_warning_threshold_mb: {{ cassandra_compaction_large_p
 audit_logging_options:
     enabled: {{ cassandra_audit_logging_enabled | lower }}
     logger:
-      - class_name: {{ cassandra_audit_logger_class_name }}{{ ('\n        parameters:\n          - ' ~ cassandra_audit_logger_parameters | list | zip(cassandra_audit_logger_parameters.values() | map('string') | map('to_json', ensure_ascii=False)) | map('join', ': ') | join('\n            ')) if cassandra_audit_logger_parameters else '' }}{{ ('\n' ~ cassandra_extra_settings.audit_logging_options | to_nice_yaml(indent=2) | trim | indent(4, true)) if cassandra_extra_settings.audit_logging_options | default(none) is mapping and cassandra_extra_settings.audit_logging_options else '' }}
-    {{ '# ' if cassandra_audit_logs_dir | string in ['', 'None'] else '' }}audit_logs_dir:{{ (' ' ~ cassandra_audit_logs_dir) if cassandra_audit_logs_dir | string not in ['', 'None'] else '' }}
+      - class_name: {{ cassandra_audit_logger_class_name }}
+{% if cassandra_audit_logger_parameters %}
+        parameters:
+{%   for key, value in cassandra_audit_logger_parameters.items() %}
+          {{ '- ' if loop.first else '  ' }}{{ key }}: {{ value | string | to_json(ensure_ascii=False) }}
+{%   endfor %}
+{% endif %}
+{# the sub-keys cassandra_extra_settings adds to the section #}
+{% if cassandra_extra_settings.audit_logging_options | default(none) is mapping and cassandra_extra_settings.audit_logging_options %}
+{{ cassandra_extra_settings.audit_logging_options | to_nice_yaml(indent=2) | trim | indent(4, true) }}
+{% endif %}
+{% if cassandra_audit_logs_dir | string not in ['', 'None'] %}
+    audit_logs_dir: {{ cassandra_audit_logs_dir }}
+{% else %}
+    # audit_logs_dir:
+{% endif %}
     # included_keyspaces:
-    {{ '' if cassandra_audit_excluded_keyspaces else '# ' }}excluded_keyspaces: {{ (cassandra_audit_excluded_keyspaces | join(',') if cassandra_audit_excluded_keyspaces is sequence and cassandra_audit_excluded_keyspaces is not string else cassandra_audit_excluded_keyspaces) or 'system, system_schema, system_virtual_schema' }}
-    {{ '# ' if cassandra_audit_included_categories | string in ['', 'None'] else '' }}included_categories:{{ (' ' ~ (cassandra_audit_included_categories | join(',') if cassandra_audit_included_categories is sequence and cassandra_audit_included_categories is not string else cassandra_audit_included_categories)) if cassandra_audit_included_categories | string not in ['', 'None'] else '' }}
+{% if not cassandra_audit_excluded_keyspaces %}
+    # excluded_keyspaces: system, system_schema, system_virtual_schema
+{% elif cassandra_audit_excluded_keyspaces is sequence and cassandra_audit_excluded_keyspaces is not string %}
+    excluded_keyspaces: {{ cassandra_audit_excluded_keyspaces | join(',') or 'system, system_schema, system_virtual_schema' }}
+{% else %}
+    excluded_keyspaces: {{ cassandra_audit_excluded_keyspaces }}
+{% endif %}
+{% if cassandra_audit_included_categories | string in ['', 'None'] %}
+    # included_categories:
+{% elif cassandra_audit_included_categories is sequence and cassandra_audit_included_categories is not string %}
+    included_categories: {{ cassandra_audit_included_categories | join(',') }}
+{% else %}
+    included_categories: {{ cassandra_audit_included_categories }}
+{% endif %}
     # excluded_categories:
     # included_users:
-    {{ '# ' if cassandra_audit_excluded_users | string in ['', 'None'] else '' }}excluded_users:{{ (' ' ~ (cassandra_audit_excluded_users | join(',') if cassandra_audit_excluded_users is sequence and cassandra_audit_excluded_users is not string else cassandra_audit_excluded_users)) if cassandra_audit_excluded_users | string not in ['', 'None'] else '' }}
+{% if cassandra_audit_excluded_users | string in ['', 'None'] %}
+    # excluded_users:
+{% elif cassandra_audit_excluded_users is sequence and cassandra_audit_excluded_users is not string %}
+    excluded_users: {{ cassandra_audit_excluded_users | join(',') }}
+{% else %}
+    excluded_users: {{ cassandra_audit_excluded_users }}
+{% endif %}
     # roll_cycle: HOURLY
     # block: true
-    {{ '# ' if cassandra_audit_max_queue_weight | string in ['', 'None'] else '' }}max_queue_weight: {{ cassandra_audit_max_queue_weight if cassandra_audit_max_queue_weight | string not in ['', 'None'] else '268435456 # 256 MiB' }}
-    {{ '# ' if cassandra_audit_max_log_size | string in ['', 'None'] else '' }}max_log_size: {{ cassandra_audit_max_log_size if cassandra_audit_max_log_size | string not in ['', 'None'] else '17179869184 # 16 GiB' }}
+{% if cassandra_audit_max_queue_weight | string not in ['', 'None'] %}
+    max_queue_weight: {{ cassandra_audit_max_queue_weight }}
+{% else %}
+    # max_queue_weight: 268435456 # 256 MiB
+{% endif %}
+{% if cassandra_audit_max_log_size | string not in ['', 'None'] %}
+    max_log_size: {{ cassandra_audit_max_log_size }}
+{% else %}
+    # max_log_size: 17179869184 # 16 GiB
+{% endif %}
     ## archive command is "/path/to/script.sh %path" where %path is replaced with the file being rolled:
     # archive_command:
     # max_archive_retries: 10

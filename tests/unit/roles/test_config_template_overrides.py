@@ -133,7 +133,7 @@ def test_extra_settings_checked_against_the_override(tmp_path):
                           _cassandra_config_old_names=ROLE_VARS["_cassandra_config_old_names"],
                           _cassandra_config_old_names_of=ROLE_VARS["_cassandra_config_old_names_of"])
     # (outside a play only the lookup's short name resolves)
-    for name in ("_template", "_keys", "_old"):  # the task's own vars (the template read: the override)
+    for name in ("_template", "_yaml", "_keys", "_always", "_old"):  # the task's own vars (the template read: the override)
         variables[name] = trust_as_template(t["vars"][name].replace("lookup('ansible.builtin.file'", "lookup('file'"))
     assert render(t["vars"]["_taken"], **variables) == ["my_own_key"]  # num_tokens: not in that template
 
