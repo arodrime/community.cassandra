@@ -246,8 +246,7 @@ def _blocks(lines):
 def _dumped(key, value):
     """key: value as import_cluster writes it (its dumper, its order of a dict's keys) -> [lines]."""
     key = _text(key)
-    return yaml.dump({key: value}, Dumper=files.Dumper, default_flow_style=False,
-                     sort_keys=key not in files.KEEP_ORDER).rstrip("\n").split("\n")
+    return files.to_yaml({key: value}, sort_keys=key not in files.KEEP_ORDER).rstrip("\n").split("\n")
 
 
 def _rank(key):

@@ -14,6 +14,7 @@ from ansible.parsing.dataloader import DataLoader
 
 from ansible_collections.community.cassandra.plugins.lookup.cassandra_drift_fix import LookupModule
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_drift_fix as fix
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_import_files as import_files
 
 HOSTS = """all:
   children:
@@ -84,6 +85,19 @@ def test_the_value_written_at_the_cluster_s_level_when_no_file_has_it(tmp_path):
     new = [f for f in result["files"] if f["new"]]
     assert [f["path"] for f in new] == ["group_vars/demo.yml"] and new[0]["first"]
     assert all(after(result, "host_vars/%s.yml" % n) == "" for n in ("n1", "n2", "n3"))
+
+
+@pytest.mark.parametrize("value", ["%-5level [%thread] %date{ISO8601} %F:%L - %msg%n, a pattern longer than eighty columns",
+                                   "%d caf\u00e9 %msg%n"])
+def test_a_value_written_in_the_import_s_style(tmp_path, value):
+    # (rc4 integration audit B1: as import_cluster's dumper writes it, a long value on one line, non-ASCII as is: the
+    # next import finds the same bytes)
+    pattern = "cassandra_log_pattern"
+    root = inventory(tmp_path, dict(("host_vars/%s.yml" % n, yaml.dump({pattern: v}, allow_unicode=True, width=1 << 16))
+                                    for n, v in (("n1", value), ("n2", value), ("n3", "%msg%n"))))
+    result = run(root, [item(pattern, [("x", ["n1", "n2"]), ("y", ["n3"])], kind="logback")])
+    assert result["refused"] == []
+    assert after(result, "group_vars/demo.yml") == import_files.to_yaml({pattern: value}) == "%s: '%s'\n" % (pattern, value)
 
 
 def test_most_nodes_on_the_default_the_others_lose_their_value(tmp_path):
