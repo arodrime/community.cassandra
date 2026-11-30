@@ -60,6 +60,8 @@ def left_why(item):
         return "a tie: as many nodes on each value"
     if item["key"] in HARDWARE:
         return HARDWARE_WHY
+    if item["key"] == "cassandra_storage_compatibility_mode":
+        return "a one-way mode, a step at a time: the storage_mode procedure"
     if item["key"].endswith("_manage") or item["key"] in OWN_SWITCHES:
         return "a switch of the node's own (whether Ansible manages it there)"
     if item["key"] in NOT_COUNTED or (category(item["key"]) or ("",))[0] == IMPOSSIBLE:
@@ -90,7 +92,12 @@ def _plain(value):
     for kind in (bool, int, float):  # (ansible-core 2.19+: tagged subclasses, which YAML cannot write)
         if isinstance(value, kind):
             return kind(value)
-    return str(value)
+    return _text(value)
+
+
+def _text(value):
+    """A text as plain str (Ansible's own text types: an unsafe one's str() is itself, YAML cannot write it)."""
+    return str.__str__(value) if isinstance(value, str) else str(value)
 
 
 def _vaulted(value):
@@ -236,6 +243,7 @@ def _blocks(lines):
 
 def _dumped(key, value):
     """key: value as import_cluster writes it (its dumper, its order of a dict's keys) -> [lines]."""
+    key = _text(key)
     return yaml.dump({key: value}, Dumper=files.Dumper, default_flow_style=False,
                      sort_keys=key not in files.KEEP_ORDER).rstrip("\n").split("\n")
 
@@ -280,7 +288,17 @@ def edited(text, key, value):
     if value is ABSENT:
         if not blocks:
             return "cannot: %s is not a top-level line of it" % key
-        lines[blocks[0][1]:blocks[0][2]] = []
+        start = blocks[0][1]
+        lines[start:blocks[0][2]] = []
+        # (in import_cluster's file, a block left with no variable: its title out too, as the import writes it)
+        title = start - 1
+        if files.written_for(text) is not None and title >= 0 and lines[title].startswith("# ") and \
+                (start >= len(lines) or not lines[start].strip()) and not _TOP.match(lines[title]):
+            del lines[title]
+            if title < len(lines) and not lines[title].strip():  # (and one blank line beside it)
+                del lines[title]
+            elif title and not lines[title - 1].strip():
+                del lines[title - 1]
         return "\n".join(lines)
     new = _dumped(key, value)
     if blocks:

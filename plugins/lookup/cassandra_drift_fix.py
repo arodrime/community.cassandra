@@ -52,6 +52,56 @@ COPY_MOST = 5000  # the files of an inventory dir drift_fix copies at most (its 
 COPY_BYTES = 64 << 20  # and their bytes
 
 
+def layout_refusals(root):
+    """The inventory dir root, as drift_fix reads it again (every inventory in it, Ansible's own parsers) -> [its
+    files, .git left out], or why drift_fix does not: an executable file (Ansible would run it, as an inventory
+    script), an inventory plugin's config (it would query its source again), too many files to copy. Its links
+    to dirs are in the list, not followed."""
+    walked = []
+    for top, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        walked += [os.path.join(top, n) for n in names] + [os.path.join(top, d) for d in dirs
+                                                              if os.path.islink(os.path.join(top, d))]
+    for path in walked:
+        rel = os.path.relpath(path, root)
+        if rel.startswith(("group_vars", "host_vars")):  # (vars files: read, never run)
+            continue
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return "%s is executable: reading the dir, Ansible would run it (an inventory script)" % rel
+        if path.endswith((".yml", ".yaml")) and _plugin_config(path):
+            return "%s is an inventory plugin's config: reading the dir, Ansible would query its source" % rel
+    size = sum(os.lstat(p).st_size for p in walked)
+    if len(walked) > COPY_MOST or size > COPY_BYTES:
+        return "the inventory dir %s holds %d files, %d MiB: drift_fix copies it to check its edits, %d files or" \
+               " %d MiB at most" % (root, len(walked), size >> 20, COPY_MOST, COPY_BYTES >> 20)
+    return walked
+
+
+def _plugin_config(path):
+    """Whether a YAML file names an inventory plugin (its first line "plugin: <name>", as Ansible's own ones)."""
+    try:
+        with open(path, "rb") as f:
+            return any(line.startswith(b"plugin:") for line in f.read(4096).splitlines())
+    except (IOError, OSError):
+        return False
+
+
+def linked(walked, root, written):
+    """[why not]: a link in the dir to a file drift_fix writes, or to a dir that holds one (the link's readers
+    would get the edit: Ansible's check of the copy reads the link's target as it is)."""
+    found = []
+    for path in walked:
+        if not os.path.islink(path):
+            continue
+        real = os.path.realpath(path)
+        for f in written:
+            edited = os.path.realpath(os.path.join(root, f["path"]))
+            if edited == real or edited.startswith(real + os.sep):
+                found.append("%s: a link to %s, which drift_fix would edit: edit them by hand" % (
+                    os.path.relpath(path, root), f["path"]))
+    return found
+
+
 def inventory_dir(sources):
     """The run's inventory sources (absolute) -> (the one dir they are in, "") or ("", why not)."""
     dirs = set()
@@ -111,13 +161,11 @@ class LookupModule(LookupBase):
         # there reads the same group_vars and host_vars: its hosts must keep every value)
         try:
             hosts = sorted(h.name for h in InventoryManager(loader=self._loader, sources=sources).get_hosts(cluster))
-            walked = [os.path.join(d, n) for d, dummy, names in os.walk(root) for n in names]
-            size = sum(os.lstat(p).st_size for p in walked)
-            if len(walked) > COPY_MOST or size > COPY_BYTES:
-                return [dict(result, stop="layout", refused=[
-                    "the inventory dir %s holds %d files, %d MiB: drift_fix copies it to check its edits, %d files"
-                    " or %d MiB at most" % (root, len(walked), size >> 20, COPY_MOST, COPY_BYTES >> 20)])]
+            walked = layout_refusals(root)
+            if isinstance(walked, str):
+                return [dict(result, stop="layout", refused=[walked])]
             before, inventory = raw_vars([root], self._loader)
+            mine = raw_vars(sources, self._loader)[0]
             below = sorted(g.name for g in inventory.groups.values() if g.name not in ("all", "ungrouped", cluster)
                            and g.get_hosts() and set(h.name for h in g.get_hosts()) <= set(hosts))
             files = {"cluster": self._files(root, "group_vars", cluster),
@@ -128,11 +176,12 @@ class LookupModule(LookupBase):
         # (a setting Ansible would not give every host its one value, set where drift_fix edits nothing: left to a
         # hand edit, the others worked out again; any other value that would change: nothing written)
         while True:
-            planned = fix.plan(aligned, before, files, cluster)
+            planned = fix.plan(aligned, mine, files, cluster)
             written, refused = fix.apply(planned["edits"], root)
+            refused += linked(walked, root, written)
             if refused:
                 return [dict(result, left=left + planned["left"], refused=refused, stop="file", aligned=aligned)]
-            problems = self._judged(root, written, before, planned["targets"], hosts)
+            problems = self._judged(root, sources, written, (before, mine), planned["targets"], hosts)
             if any(key not in planned["targets"] for dummy, key, dummy2 in problems):
                 return [dict(result, left=left + planned["left"], aligned=aligned,
                              stop="read" if any(not h and not k for h, k, dummy in problems) else "values",
@@ -150,12 +199,13 @@ class LookupModule(LookupBase):
         return [dict(result, files=written, left=left + planned["left"], aligned=[
             {"name": i["name"], "key": i["key"]} for i in aligned if i["key"] in planned["targets"]])]
 
-    def _judged(self, root, written, before, targets, hosts):
+    def _judged(self, root, sources, written, before, targets, hosts):
         """Ansible's values with the edits made, on a copy of the inventory dir (its .git left out, its links
-        as links), every inventory of the dir read -> [(host, variable, what)] each value that would not be as asked
-        (changes')."""
+        as links), read twice: every inventory of the dir, and the run's own sources; before: those two reads of the
+        dir as it is -> [(host, variable, what)] each value that would not be as asked (changes'), in either."""
+        whole, mine = before
         if not written:  # (no edit: Ansible's values as they are must be the targets already)
-            return fix.changes(before, before, targets, hosts)
+            return fix.changes(whole, whole, targets, hosts) + fix.changes(mine, mine, targets, hosts)
         copy = tempfile.mkdtemp(prefix="drift_fix-")
         try:
             mirror = os.path.join(copy, "inventory")
@@ -170,11 +220,12 @@ class LookupModule(LookupBase):
                     os.makedirs(os.path.dirname(path))
                 with open(path, "w", encoding="utf-8") as out:
                     out.write(f["after"])
-            after, dummy = raw_vars([mirror], self._loader)
+            after = raw_vars([mirror], self._loader)[0]
+            after_mine = raw_vars([os.path.join(mirror, os.path.relpath(s, root)) for s in sources], self._loader)[0]
         except shutil.Error as e:  # (copytree's: [(source, copy, why)] of the files it could not copy)
             return [("", "", "could not copy %s: %s" % (e.args[0][0][0], e.args[0][0][2]))]
         except (AnsibleError, IOError, OSError) as e:
             return [("", "", "Ansible could not read the inventory with the edits: %s" % e)]
         finally:
             shutil.rmtree(copy, ignore_errors=True)
-        return fix.changes(before, after, targets, hosts)
+        return sorted(set(fix.changes(whole, after, targets, hosts) + fix.changes(mine, after_mine, targets, hosts)))

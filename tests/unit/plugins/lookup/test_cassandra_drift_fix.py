@@ -290,6 +290,9 @@ def test_a_node_s_own_switches_are_left(tmp_path):
         assert fix.left_why(item(key, [("true", ["n1", "n2"]), ("false", ["n3"])], kind=kind)) == \
             "a switch of the node's own (whether Ansible manages it there)"
     assert fix.left_why(item("cassandra_num_tokens", [("16", ["n1", "n2"]), ("8", ["n3"])])) == "per node by nature"
+    # (audit r2 B2: one way, a step at a time: apply_config refuses a step back)
+    assert fix.left_why(item("cassandra_storage_compatibility_mode", [("NONE", ["n1", "n2"]), ("UPGRADING", ["n3"])])) \
+        == "a one-way mode, a step at a time: the storage_mode procedure"
 
 
 def test_a_dangling_link_in_the_dir_is_left_out_of_the_copy(tmp_path):
@@ -312,3 +315,62 @@ def test_a_file_whose_dir_cannot_be_written_is_refused(tmp_path):
     (tmp_path / "c.yml").write_bytes(b"x: 1\r\ny: 2\r\n")
     assert fix.apply([{"path": "c.yml", "key": "x", "remove": True}], str(tmp_path))[1] == [
         "c.yml: a byte order mark (BOM) or CRLF line ends: save it without, with LF ends"]
+
+
+def test_the_terms_as_a_run_gives_them_ansible_s_own_text(tmp_path):
+    # (rig e2e: a run's terms are Ansible's unsafe text: "cannot represent an object" from YAML's dumper)
+    from ansible.utils.unsafe_proxy import wrap_var
+    root = inventory(tmp_path, dict(("host_vars/%s.yml" % n, "%s: %s\n" % (READS, v))
+                                    for n, v in (("n1", 64), ("n2", 64), ("n3", 128))))
+    result = run(root, wrap_var([item(READS, [("64", ["n1", "n2"]), ("128", ["n3"])])]))
+    assert result["refused"] == [] and after(result, "group_vars/demo/main.yml") == "%s: 64\n" % READS
+
+
+def test_a_link_to_an_edited_file_is_refused(tmp_path):
+    # (audit r2 A1: an absolute link to a file drift_fix edits: the copy's link reads the file as it was)
+    root = inventory(tmp_path, {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX})
+    os.symlink(str(root / "host_vars" / "n2.yml"), str(root / "host_vars" / "o1.yml"))
+    result = run(root, [JMX_SPLIT])
+    assert result["files"] == [] and result["stop"] == "file"
+    assert result["refused"] == ["host_vars/o1.yml: a link to host_vars/n2.yml, which drift_fix would edit: edit them"
+                                 " by hand"]
+
+
+def test_the_run_s_own_inventory_is_checked_too(tmp_path):
+    # (audit r2 A2: another file of the dir hides, in the whole dir's read, what the run's inventory gives n3)
+    hosts = HOSTS + "    y:\n      hosts:\n        n3: {}\n        o1: {}\n"
+    root = inventory(tmp_path, {"group_vars/demo.yml": "%s: 64\n" % READS, "group_vars/y.yml": "%s: 999\n" % READS,
+                                "host_vars/n3.yml": "%s: 128\n" % READS, "group_vars/zz.yml": "%s: 64\n" % READS,
+                                "other.yml": "all:\n  children:\n    zz:\n      hosts:\n        n3: {}\n"}, hosts=hosts)
+    result = run(root, [item(READS, [("64", ["n1", "n2"]), ("128", ["n3"])])])
+    assert result["files"] == [] and result["left"][0][0] == READS, result
+
+
+def test_a_dir_ansible_would_run_or_query_is_refused(tmp_path):
+    # (audit r2 A3: reading the dir runs an executable file as an inventory script, queries a plugin's source)
+    root = inventory(tmp_path, {"scripts/backup.sh": "#!/bin/sh\necho {}\n"})
+    (root / "scripts" / "backup.sh").chmod(0o755)
+    result = run(root, [JMX_SPLIT])
+    assert result["stop"] == "layout" and result["refused"] == [
+        "scripts/backup.sh is executable: reading the dir, Ansible would run it (an inventory script)"]
+    root = inventory(tmp_path / "b", {"cloud.yml": "plugin: zorglub.cloud.hosts\n"})
+    assert run(root, [JMX_SPLIT])["refused"] == [
+        "cloud.yml is an inventory plugin's config: reading the dir, Ansible would query its source"]
+    # (.git: neither copied nor counted)
+    root = inventory(tmp_path / "c", dict(("group_vars/demo.yml", "%s: true\n" % JMX) for dummy in [0]))
+    (root / ".git").mkdir()
+    for i in range(10):
+        (root / ".git" / ("o%d" % i)).write_text("x")
+    from ansible_collections.community.cassandra.plugins.lookup import cassandra_drift_fix as lookup
+    assert len(lookup.layout_refusals(str(root))) == 2
+
+
+def test_a_block_left_with_no_variable_goes_as_the_import_writes_it(tmp_path):
+    # (audit r2 B3: the block's title and its blank line out too)
+    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import (
+        GENERATED, _vars_yaml)
+    head = GENERATED % "demo" + "\n"
+    full = {"cassandra_heap_size": "512M", JMX: True, "cassandra_dsbulk_version": "1.11.2"}
+    for key in full:
+        rest = dict((k, v) for k, v in full.items() if k != key)
+        assert fix.edited(head + _vars_yaml(full), key, fix.ABSENT) == head + _vars_yaml(rest), key
