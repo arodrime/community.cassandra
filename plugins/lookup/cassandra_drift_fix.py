@@ -87,8 +87,8 @@ NOT_INVENTORIES = re.compile(r"^(readme|license|changelog|notes)(\.\w+)?$|\.(md|
 
 
 def _walk(root):
-    """The files under root, .git left out, its links to dirs followed once (a loop never), COPY_MOST + 1 at most
-    -> [path]."""
+    """The files under root, .git and .cassandra_progress (the rolling runs' progress files, left by a run stopped
+    half way) left out, its links to dirs followed once (a loop never), COPY_MOST + 1 at most -> [path]."""
     found, seen = [], set()
     for top, dirs, names in os.walk(root, followlinks=True):
         if len(found) > COPY_MOST:
@@ -98,7 +98,7 @@ def _walk(root):
             dirs[:] = []
             continue
         seen.add(real)
-        dirs[:] = [d for d in dirs if d != ".git"]
+        dirs[:] = [d for d in dirs if d not in (".git", ".cassandra_progress")]
         links = [os.path.join(top, d) for d in dirs if os.path.islink(os.path.join(top, d))]
         found += [os.path.join(top, n) for n in names] + links
     return found

@@ -407,6 +407,10 @@ def test_another_inventory_in_the_dir_stops_it(tmp_path):
                                        ".yamllint": "extends: default\n", ".yamllint.yml": "extends: default\n",
                                        ".ansible-lint.yml": "profile: min\n", ".DS_Store": "x"})
     assert run(root, [JMX_SPLIT])["refused"] == []
+    # (rc4 integration: the progress file of an apply_config stopped at its safe pause, in the inventory's dir)
+    root = inventory(tmp_path / "stopped", {"group_vars/demo.yml": "%s: true\n" % JMX, "host_vars/n2.yml": "%s: false\n" % JMX,
+                                            ".cassandra_progress/demo-apply_config": "n1\n"})
+    assert run(root, [JMX_SPLIT])["refused"] == []
 
 
 def test_a_file_the_run_reads_and_ansible_would_run_or_query_again_stops_it(tmp_path):
