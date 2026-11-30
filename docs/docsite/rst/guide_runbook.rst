@@ -57,7 +57,7 @@ this step again.
 ::
 
    $ ansible-playbook -i given.yml community.cassandra.import_cluster
-   $ git init && git add -A && git commit -m "import of demo_cluster"
+   $ git init && git add inventories && git commit -m "import of demo_cluster"
 
 The same screen, the inventory written: ``inventories/demo_cluster.yml`` (the hosts), ``group_vars/demo_cluster/``
 (what most nodes have) and ``host_vars/<node>/`` (what one node has of its own). Commit it: every later step is
@@ -258,7 +258,8 @@ new, remove it) then edit by hand.
 
 **Read:** WHAT HAPPENS: which nodes change, at once or one at a time, and whether a node restarts. ``--diff`` adds
 each file's lines; the full diff is always in the report. Then the real run asks before it changes anything (the
-cluster is named in the question): answer ``yes``.
+line above the question names the cluster): answer ``yes``. The table's group numbers and value names are this
+screen's own (here ``group 2`` is ``dr-n2``): read the groups under the table.
 
 **If it stops:** its ``WAY OUT`` says what to do; nothing was changed on the node it names.
 
@@ -271,7 +272,9 @@ cluster is named in the question): answer ``yes``.
    $ ansible-playbook community.cassandra.drift
    $ ansible-playbook community.cassandra.import_cluster -e import_force=true --check --diff
 
-drift now says ``in sync`` and BETWEEN NODES has no setting left (or only those you chose to keep), and a new import
-would change nothing in the inventory.
+drift now says ``in sync`` and BETWEEN NODES has no setting left (or only those you chose to keep). The import
+reads the cluster again (``-e import_force=true``: over the inventory it wrote, ``--check``: writing nothing) and
+says ``unchanged:`` for its files: the inventory is what it would write. Warnings that drift or apply_config
+print (a seed count, a heap setting) stay until you act on them; they do not change ``in sync``.
 
 Keep doing it: drift after any hand change on a node, and before any change of the inventory.

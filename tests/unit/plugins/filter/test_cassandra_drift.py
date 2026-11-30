@@ -751,9 +751,11 @@ def test_drift_fix_names_a_long_value_as_drift_does(monkeypatch):
     assert lines[0] == "DRIFT FIX  prod  --check: nothing written"
     # (drift's table names the value most nodes have log_pattern_1: the same name here, the default _2)
     row = next(line for line in lines if line.startswith("  cassandra_log_pattern"))
-    assert row.split()[1:] == ["log_pattern_2", "(default)", "log_pattern_1", "group", "1"], row
+    # (and its groups numbered as drift's: group 1 the nodes most have, listed, group 2 the one that changes)
+    assert row.split()[1:] == ["log_pattern_2", "(default)", "log_pattern_1", "group", "2"], row
+    assert "  group 1 (2)   dc1/rack1   db1  db2" in lines and "  group 2 (1)   dc1/rack1   db3" in lines
     assert "  host_vars/db1.yml   1 variable taken out" in lines
-    assert lines[-2:] == ["  then, what apply_config would change on the nodes:",
+    assert lines[-3:-1] == ["  then, what apply_config would change on the nodes:",
                           "    ansible-playbook -i inventories/prod.yml community.cassandra.apply_config --check --diff"]
     assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line))
     # --diff: the file's lines, never cut, its secrets masked
@@ -825,7 +827,7 @@ def test_drift_fix_says_what_git_status_showed(monkeypatch):
                          "new": False}], "aligned": [{"name": "cassandra_log_pattern", "key": "cassandra_log_pattern"}],
               "left": [], "refused": [], "git": {"rc": 0, "lines": [" M group_vars/prod/main.yml", "?? zz.yml"]}}
     dummy, lines = fix_screen(result)
-    at = lines.index("WARNING  git status showed these before the fix (git diff shows them too):")
+    at = lines.index("WARNING  not committed in git before the fix (??: untracked, not in git diff):")
     assert lines[at + 1:at + 3] == ["   M group_vars/prod/main.yml", "  ?? zz.yml"] and "    git diff" in lines
     assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line))
     result["git"] = {"rc": 128, "lines": []}

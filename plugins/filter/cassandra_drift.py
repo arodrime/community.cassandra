@@ -691,8 +691,9 @@ def _fix_table(aligned, items, nodes, width):
     groups, named, rows = changes.Groups(everyone, _places(nodes, everyone)), changes.Named(), []
     keys = set(a["key"] for a in aligned)
     for item in [i for i in items if i["key"] in keys]:
-        for text, dummy in item["values"]:  # (a long value named as drift names it: its values' order)
+        for text, members in item["values"]:  # (groups and long values named as drift names them: its order)
             changes.cell(item["key"], _secret_text(text), named)
+            groups.label(members)
         top = _secret_text(item["values"][0][0])
         line = changes.line_of(item["key"])[1]
         for i, (text, members) in enumerate(item["values"][1:]):
@@ -743,7 +744,7 @@ def _fix_files(files, diff, width):
         rows.append((f["path"], ", ".join(w for w in (
             out.plural(len(set_), "variable") + " set" if set_ else "",
             out.plural(len(out_), "variable") + " taken out" if out_ else "", "a new file" if f.get("new") else "",
-            "then removed: only import_cluster's comments left" if f.get("gone") else "") if w)))
+            "file removed (only import_cluster's comments were left)" if f.get("gone") else "") if w)))
     lines = aligned_rows(rows, "  ", width)
     if diff:
         for f in files:
@@ -846,7 +847,7 @@ def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=Fals
     status = (result.get("git") or {}).get("lines") or []
     if status and not check:  # (observed: git status before the write)
         more = ["  (%d more)" % (len(status) - FIX_SHOWN)] if len(status) > FIX_SHOWN else []
-        lines += ["", "WARNING  git status showed these before the fix (git diff shows them too):"]
+        lines += ["", "WARNING  not committed in git before the fix (??: untracked, not in git diff):"]
         lines += ["  " + line for line in status[:FIX_SHOWN]] + more
     lines += ["", "NEXT"]
     if check:
@@ -856,7 +857,7 @@ def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=Fals
     else:  # (observed: git status gave no status there)
         lines += ["  review the edits: the report has them (git status failed in the inventory dir)"]
     return lines + ["  then, what apply_config would change on the nodes:",
-                    _command(commands, "apply_config", ["--check", "--diff"])]
+                    _command(commands, "apply_config", ["--check", "--diff"]), ""]
 
 
 class FilterModule(object):
