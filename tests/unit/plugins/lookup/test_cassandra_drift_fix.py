@@ -404,7 +404,8 @@ def test_another_inventory_in_the_dir_stops_it(tmp_path):
                                        ".gitignore": "*.retry\n", "README.md": "# Inventory\n\nCluster: demo\n",
                                        "ansible.cfg": "[defaults]\nx = 1\n",
                                        "requirements.yml": "collections:\n  - name: zorglub.x\n",
-                                       ".yamllint": "extends: default\n"})
+                                       ".yamllint": "extends: default\n", ".yamllint.yml": "extends: default\n",
+                                       ".ansible-lint.yml": "profile: min\n", ".DS_Store": "x"})
     assert run(root, [JMX_SPLIT])["refused"] == []
 
 

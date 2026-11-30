@@ -82,8 +82,8 @@ def _left_out(rel):
 # the files an inventory dir may hold that are no inventory, by name (any other file Ansible's read of the run's
 # inventory does not take in stops drift_fix: it could be another inventory reading the same vars files, unchecked)
 NOT_INVENTORIES = re.compile(r"^(readme|license|changelog|notes)(\.\w+)?$|\.(md|rst)$|^ansible\.cfg$|"
-                             r"^requirements\.ya?ml$|^\.(gitignore|gitattributes|yamllint|ansible-lint|editorconfig|"
-                             r"pre-commit-config\.yaml)$", re.I)
+                             r"^requirements\.ya?ml$|^\.(git|gitignore|gitattributes|gitmodules|DS_Store|editorconfig|"
+                             r"pre-commit-config\.yaml)$|^\.(yamllint|ansible-lint)(\.ya?ml)?$", re.I)
 
 
 def _walk(root):

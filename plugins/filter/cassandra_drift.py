@@ -763,8 +763,8 @@ FIX_WAY_OUT = {
     "file": "change that file (its rights, its layout) or edit by hand where these find each setting, then run"
             " drift_fix again:",
     "values": "edit by hand where these find each setting, then run drift:",
-    "content": "move that file out of the inventory dir (or give -i a dir of the inventory alone), or edit by"
-               " hand where these find each setting, then run drift:",
+    "content": "run it with -i the whole dir (below), move that file out of the dir, or edit by hand where"
+               " these find each setting, then run drift:",
     "read": "correct what Ansible says above, then run drift_fix again",
     "error": "edit by hand where these find each setting, then run drift (the error above is drift_fix's own)",
     "size": "give -i an inventory dir of the cluster's own (fewer files), or edit by hand where these find each"
@@ -821,6 +821,9 @@ def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=Fals
             lines.append("    (%d more)" % (len(result["refused"]) - FIX_SHOWN))
         stop = result.get("stop") or "values"
         lines += fill_text("WAY OUT  " + FIX_WAY_OUT[stop], width, "  ", "         ")
+        if stop == "content" and result.get("dir"):  # (the whole dir: its every inventory read, then checked)
+            lines += ["    " + out.command("drift_fix", inventory=_from_cwd(result["dir"], commands["cwd"]),
+                                           hosts=cluster, extra=["--check"])]
         greps = [] if stop == "read" else [i for i in items if i["key"] in set(a["key"] for a in aligned)] or [
             i for i in items if not fix.left_why(i)]
         return lines + ["    " + _grep([i["key"]], commands) for i in greps[:BETWEEN_SHOWN]]

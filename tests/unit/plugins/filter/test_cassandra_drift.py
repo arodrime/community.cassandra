@@ -796,7 +796,7 @@ def test_drift_fix_headings_and_way_outs_in_79_columns_for_a_long_cluster_name()
                       "db3": {}})["differ"]
     name = "a_cluster_with_a_long_long_long_name"
     for result in [{"files": [], "left": []}, {"files": [], "left": [("x", "y")]}] + [
-            {"refused": ["why"], "stop": stop} for stop in FIX_WAY_OUT]:
+            {"refused": ["why"], "stop": stop, "dir": "/x/inventories"} for stop in FIX_WAY_OUT]:
         lines = cassandra_drift_fix_screen(result, items, NODES, name, **CMD)
         assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), lines
 
@@ -846,3 +846,10 @@ def test_drift_fix_diff_masks_a_key_s_value_and_a_pem_block():
     # (audit r5 C1: a PEM on one line: that line alone)
     lines = _masked_vars('cert: "-----BEGIN PRIVATE KEY-----zorglub-----END PRIVATE KEY-----"\nkept: 1\n')
     assert lines == ["****", "kept: 1"], lines
+
+
+def test_drift_fix_another_inventory_s_way_out_is_the_whole_dir():
+    # (audit r8 B1: -i inventories/orders.yml beside billing.yml: the exact command, the whole dir)
+    dummy, lines = fix_screen({"refused": ["billing.yml is not in the run's inventory"], "stop": "content",
+                               "dir": "/x/inventories", "files": [], "aligned": [], "left": []})
+    assert "    ansible-playbook -i inventories community.cassandra.drift_fix -e cassandra_hosts=prod --check" in lines
