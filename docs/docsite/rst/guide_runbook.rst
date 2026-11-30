@@ -147,22 +147,23 @@ drift_fix edits the inventory's files, never a node. Run it with ``--check`` fir
      variable / line in the file   now                      inventory      nodes
 
      cassandra_log_jmx_configurator
-                                   false (default)          true           group 1
+                                   false (default)          true           group 2
        <jmxConfigurator />
 
-     cassandra_log_pattern         log_pattern_2 (default)  log_pattern_1  group 1
+     cassandra_log_pattern         log_pattern_2 (default)  log_pattern_1  group 2
        <pattern>{{ cassandra_log_pattern }}</pattern>
 
-     group 1 (1)   dc1/rack1   dr-n2
+     group 1 (2)   dc1/rack1   dr-n1  dr-n3
+     group 2 (1)   dc1/rack1   dr-n2
      (...)
 
    WOULD WRITE  3 files of the inventory, never a node
 
      group_vars/demo_cluster/main.yml   2 variables set
-     host_vars/dr-n1/main.yml           2 variables taken out, then removed: only
-                                        import_cluster's comments left
-     host_vars/dr-n3/main.yml           2 variables taken out, then removed: only
-                                        import_cluster's comments left
+     host_vars/dr-n1/main.yml           2 variables taken out, file removed (only
+                                        import_cluster's comments were left)
+     host_vars/dr-n3/main.yml           2 variables taken out, file removed (only
+                                        import_cluster's comments were left)
 
      the edits line by line: --diff, and the report
 
@@ -173,7 +174,7 @@ drift_fix edits the inventory's files, never a node. Run it with ``--check`` fir
        ansible-playbook community.cassandra.apply_config --check --diff
 
 **Read:** ``now`` is what these nodes have in the inventory today, ``inventory`` what they will have once it is
-written, ``nodes`` the nodes that change (here ``dr-n2``). Then run it without ``--check``: the screen says
+written, ``nodes`` the nodes that change (here ``group 2``: ``dr-n2``; group and value names as drift's). Then run it without ``--check``: the screen says
 ``ALIGNED`` and ``WRITTEN``.
 
 Before it writes anything, Ansible itself checks the edits: drift_fix reads the inventory again from a copy with the
