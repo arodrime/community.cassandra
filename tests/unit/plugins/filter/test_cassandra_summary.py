@@ -455,6 +455,16 @@ def test_a_resume_s_lines_fit():
     assert cassandra_resuming("p/mine.done", ["n1"])[0] == "Resuming a run: 1 node(s) done"
     assert cassandra_resuming("p/c-restart-20261130T092006.done", [], now=datetime.datetime(2026, 11, 30)) == [
         "Resuming the run of 2026-11-30 09:20: 0 node(s) done", "p/c-restart-20261130T092006.done"]  # (none skipped)
+    # a long path: cut after a /, each line 79 columns at most, nothing lost
+    deep = "/home/op/inventories/production-eu-west/.cassandra_progress/prod_eu_west_cluster-apply_config-20261130T092006.done"
+    lines = cassandra_resuming(deep, ["n1"])
+    assert lines[2:] == ["/home/op/inventories/production-eu-west/.cassandra_progress/",
+                         "  prod_eu_west_cluster-apply_config-20261130T092006.done"]
+    assert "".join(line.strip() for line in lines[2:]) == deep
+    # 79 columns: as is; 80: cut
+    fit = "/p/" + "d" * 69 + "/x.done"
+    assert cassandra_resuming(fit, ["n1"])[2:] == [fit] and len(fit) == 79
+    assert cassandra_resuming(fit + "x", ["n1"])[2:] == ["/p/" + "d" * 69 + "/", "  x.donex"]
     # a name with no real date (renamed by hand): said without it, no failure
     assert cassandra_resuming("p/c-restart-20261340T092006.done", ["n1"]) == [
         "Resuming a run: 1 node(s) done", "skipped: n1", "p/c-restart-20261340T092006.done"]

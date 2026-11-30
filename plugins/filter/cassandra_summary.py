@@ -550,7 +550,7 @@ def cassandra_resuming(path, done, now=None):
     just interrupted) and its nodes done -> its lines: when that run started (the file's name, set when it was
     created; its mtime is its last node's) and how long ago, the nodes skipped (79 columns), the file.
     e.g. ("p/c-restart-20261130T092006.done", ["n1"]) at 09:32 -> ["Resuming the run of 2026-11-30 09:20 (12 min
-    ago): 1 node(s) done", "skipped: n1", "p/c-restart-20261130T092006.done"]."""
+    ago): 1 node(s) done", "skipped: n1", "p/c-restart-20261130T092006.done"]; a path over 79 columns cut after a /."""
     done = [str(node) for node in done or []]
     count = "%d node(s) done" % len(done)
     head = "Resuming a run: " + count  # (a file named otherwise, or no date in its name: no start said)
@@ -564,7 +564,10 @@ def cassandra_resuming(path, done, now=None):
                                                  " (%s ago)" % _age(seconds) if seconds >= 0 else "", count)
     skipped = textwrap.wrap("skipped: " + ", ".join(done), 79, subsequent_indent="  ", break_long_words=False,
                             break_on_hyphens=False) if done else []
-    return [head] + skipped + [str(path)]
+    # the path from column 0 (not read as one more skipped node); too long: cut after a /, the rest indented 2
+    path = str(path)
+    return [head] + skipped + ([path] if len(path) <= STOP_WIDTH
+                               else [line[2:] for line in cassandra_path_lines(path, label="")[1:]])
 
 
 class FilterModule(object):
