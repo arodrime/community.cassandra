@@ -51,6 +51,9 @@ cassandra_import_other_cluster: the hosts of a <cluster group>.yml there
 cassandra_import_kept_last: the inventory dir's files -> the parts the last
     import kept as each node had them.
 cassandra_import_keep_parts: import_keep_hand_edits -> the parts it names.
+cassandra_import_dir_default: ansible_inventory_sources, ansible.cfg's
+    inventory -> the dir import_dir defaults to (the run's inventory when it
+    is one dir, else ansible.cfg's when it is one, else inventories).
 
 The code is in plugins/plugin_utils, by subject (each module imports from the ones before it only):
 cassandra_import_common: the constants every import module shares, and the error rules below;
@@ -70,10 +73,12 @@ __metaclass__ = type
 
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import cassandra_import_error
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import (
-    cassandra_import_kept_ansible_host, cassandra_import_kept_last, cassandra_inventory_diff, cassandra_inventory_file_heads,
-    cassandra_inventory_files, cassandra_inventory_generated, cassandra_inventory_leftovers, cassandra_inventory_own_values,
-    cassandra_inventory_restyled, cassandra_inventory_same_secret, cassandra_inventory_yaml, keep_parts_option, leading_comments)
+    cassandra_import_conflicts_stop, cassandra_import_kept_ansible_host, cassandra_import_kept_last, cassandra_inventory_diff,
+    cassandra_inventory_file_heads, cassandra_inventory_files, cassandra_inventory_generated, cassandra_inventory_leftovers,
+    cassandra_inventory_own_values, cassandra_inventory_restyled, cassandra_inventory_same_secret, cassandra_inventory_yaml,
+    keep_parts_option, leading_comments)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_jvm import cassandra_jmx_files
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import import_dir_default
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_config import (
     cassandra_config_ignored_vars, cassandra_config_import, cassandra_unit_environment)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_layout import (
@@ -112,4 +117,6 @@ class FilterModule(object):
             "cassandra_ring_names": cassandra_ring_names,
             "cassandra_leading_comments": leading_comments,
             "cassandra_inventory_file_heads": cassandra_inventory_file_heads,
+            "cassandra_import_dir_default": import_dir_default,
+            "cassandra_import_conflicts_stop": cassandra_import_conflicts_stop,
         }

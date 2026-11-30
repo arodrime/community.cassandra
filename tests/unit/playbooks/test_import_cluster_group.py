@@ -94,7 +94,8 @@ def test_an_earlier_import_s_group_is_found_again():
 def test_the_playbook_takes_the_group_found_again(tmp_path):
     (tmp_path / "billing.yml").write_text(hosts_text(BILLING, "billing"))
     hostvars = {"h-n7": {"group_names": ["billing", "billing_dc1", "billing_dc1_r1"]}}
-    variables = dict(LAYOUT["vars"], _given=["h-n7"], hostvars=hostvars, import_dir=str(tmp_path))
+    variables = dict(LAYOUT["vars"], _given=["h-n7"], hostvars=hostvars, import_dir=str(tmp_path),
+                     _import_dir=WRITE["vars"]["_import_dir"])
     assert render(LAYOUT["vars"]["_group"], **variables) == "billing"
     assert render(LAYOUT["vars"]["_group"], **dict(variables, import_group="other")) == "other"
     hostvars["h-n7"]["group_names"] = ["ungrouped"]  # (-i <node>,: a new cluster)

@@ -25,6 +25,7 @@ with open(PLAYBOOK, encoding="utf-8") as f:
     PLAYS = yaml.safe_load(f)
 
 PICK = find_task(PLAYS, "Pick the output dirs")
+IMPORT_DIR = find_play(PLAYS, "Write the inventory")["vars"]["_import_dir"]
 
 
 def render(template, **variables):
@@ -37,6 +38,7 @@ def pick(**variables):
 
 def picked(**variables):
     variables["_layout"] = {"cluster_group": "prod"}
+    variables["_import_dir"] = render(IMPORT_DIR, **variables)
     variables["_given_dir"] = render(PICK["vars"]["_given_dir"], **variables)
     variables["_abs_dir"] = render(PICK["vars"]["_abs_dir"], **variables)
     variables["_given_report_dir"] = render(PICK["vars"]["_given_report_dir"], **variables)
@@ -55,6 +57,54 @@ def test_default_in_the_current_dir(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert pick() == str(tmp_path.resolve() / "inventories")
     assert pick(import_dir="") == str(tmp_path.resolve() / "inventories")
+
+
+def test_default_the_inventory_dir_ansible_read(tmp_path, monkeypatch):
+    """ansible.cfg inventory = inventories/cassandra (another tool's inventory beside it): the import writes there,
+    its reports next to it; -i <node>, (no dir), several sources or a file: inventories, as before."""
+    monkeypatch.chdir(tmp_path)
+    sub = tmp_path / "inventories" / "cassandra"
+    sub.mkdir(parents=True)
+    (tmp_path / "inventories" / "axonops").mkdir()
+    (tmp_path / "inventories" / "cassandra" / "shop.yml").write_text("all: {}\n")
+    assert picked(ansible_inventory_sources=[str(sub)]) == {
+        "_dir": str(sub.resolve()), "_report_dir": str(tmp_path.resolve() / "inventories" / "reports" / "prod")}
+    assert pick(ansible_inventory_sources=["inventories/cassandra"]) == str(sub.resolve())  # (as -i gives it)
+    default = str(tmp_path.resolve() / "inventories")
+    assert pick(ansible_inventory_sources=[str(sub), str(tmp_path / "inventories" / "axonops")]) == default
+    assert pick(ansible_inventory_sources=[str(sub / "shop.yml")]) == default
+    assert pick(ansible_inventory_sources=["node1,"]) == default
+    assert pick(ansible_inventory_sources=["node1"]) == default  # (-i node1: not a dir)
+    assert pick(ansible_inventory_sources=[]) == default
+
+
+def test_default_ansible_cfg_s_inventory_dir_for_a_node_given(tmp_path, monkeypatch):
+    """-i node1, (a new cluster) or a file, ansible.cfg inventory = inventories/cassandra: the import writes there;
+    ansible.cfg's not one dir: inventories."""
+    monkeypatch.chdir(tmp_path)
+    sub = tmp_path / "inventories" / "cassandra"
+    sub.mkdir(parents=True)
+    monkeypatch.setenv("ANSIBLE_INVENTORY", str(sub))
+    assert pick(ansible_inventory_sources=["node1,"]) == str(sub.resolve())
+    assert pick(ansible_inventory_sources=["node1"]) == str(sub.resolve())
+    (tmp_path / "given.yml").write_text("all: {}\n")
+    assert pick(ansible_inventory_sources=[str(tmp_path / "given.yml")]) == str(sub.resolve())
+    other = tmp_path / "other"
+    other.mkdir()
+    assert pick(ansible_inventory_sources=[str(other)]) == str(other.resolve())  # the run's own dir first
+    default = str(tmp_path.resolve() / "inventories")
+    monkeypatch.setenv("ANSIBLE_INVENTORY", "%s,%s" % (sub, other))  # two: inventories
+    assert pick(ansible_inventory_sources=["node1,"]) == default
+    monkeypatch.setenv("ANSIBLE_INVENTORY", str(tmp_path / "given.yml"))  # a file: inventories
+    assert pick(ansible_inventory_sources=["node1,"]) == default
+
+
+def test_given_import_dir_wins(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "inventories" / "cassandra").mkdir(parents=True)
+    sources = [str(tmp_path / "inventories" / "cassandra")]
+    assert pick(import_dir="elsewhere", ansible_inventory_sources=sources) == str(tmp_path.resolve() / "elsewhere")
+    assert pick(import_dir="", ansible_inventory_sources=sources) == str(tmp_path.resolve() / "inventories" / "cassandra")
 
 
 def test_reached_through_a_symlink(tmp_path, monkeypatch):
@@ -288,19 +338,25 @@ def test_files_read_and_written():
 
 
 def test_stop_on_another_clusters_files():
-    task = TASKS["Stop rather than write over another cluster's files"]["ansible.builtin.assert"]
-    conflicts = {"_leftovers": {"conflicts": ["node2: in cluster_b.yml too"]}, "_dir": "/inv"}
-    assert render("{{ %s }}" % task["that"], **conflicts) is False
-    assert render(task["fail_msg"], **conflicts).startswith("node2: in cluster_b.yml too. Nothing written: in /inv,")
-    assert render("{{ %s }}" % task["that"], _leftovers={"conflicts": []}, _dir="/inv") is True
-    assert "import_adopt" not in render(task["fail_msg"], **conflicts)
+    task = TASKS["Stop rather than write over another cluster's files"]
+    conflicts = {"_leftovers": {"conflicts": ["node2: in cluster_b.yml too"]}, "_dir": "/inv",
+                 "_layout": {"cluster_group": "cluster_a"}, "_nl": task["vars"]["_nl"], "_cwd": "/elsewhere", "_cfg": [],
+                 "_names": "hostname"}
+    that, fail_msg = task["ansible.builtin.assert"]["that"], task["ansible.builtin.assert"]["fail_msg"]
+    assert render("{{ %s }}" % that, **conflicts) is False
+    lines = render(fail_msg, **conflicts).split("\n")
+    assert lines[:5] == ["STOPPED  import_cluster  cluster_a", "  Why:  the import dir holds files or names it would clash with",
+                         "  import dir: /inv", "  node2  in cluster_b.yml too", "  Nothing written."]
+    assert render("{{ %s }}" % that, _leftovers={"conflicts": []}, _dir="/inv") is True
+    assert "import_adopt" not in render(fail_msg, **conflicts)
     # files of an earlier import not known to be this cluster's: the switch that takes them over
     unknown = "group_vars/cluster_a/main.yml: written by an earlier import, not known to be cluster_a's"
-    msg = render(task["fail_msg"], _dir="/inv", _leftovers={"conflicts": [unknown], "adoptable": [unknown]})
-    assert msg.endswith("If an earlier import of this cluster wrote them: -e import_adopt=true takes them"
-                        " over, each file replaced kept as <file>.<date>~")
-    msg = render(task["fail_msg"], _dir="/inv", _leftovers={"conflicts": [unknown, "x"], "adoptable": [unknown]})
-    assert msg.endswith("-e import_adopt=true would take over 1 of them only")
+    conflicts["_leftovers"] = {"conflicts": [unknown], "adoptable": [unknown]}
+    msg = render(fail_msg, **conflicts)
+    assert msg.endswith("\n  -e import_adopt=true")  # (the one way out)
+    conflicts["_leftovers"] = {"conflicts": [unknown, "x"], "adoptable": [unknown]}
+    msg = render(fail_msg, **conflicts)
+    assert msg.endswith("\n  (-e import_adopt=true takes over 1 of them only)")
     # before any file is removed or written
     names = [s.get("name") for play in PLAYS for t in play.get("tasks", []) for s in [t] + t.get("block", [])]  # in run order
     assert names.index("Stop rather than write over another cluster's files") < names.index(

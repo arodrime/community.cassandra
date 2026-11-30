@@ -17,13 +17,13 @@ cassandra_topology.py call it.
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
-import os
 import re
 import shlex
 import textwrap
 
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import (
-    NBSP, WARNING, command, extra_var, in_git_work_tree, nodes, path_from, plural, ranges, table, todo)
+    NBSP, WARNING, command, extra_var, in_git_work_tree, is_import_dir_default, nodes, path_from, plural, ranges,
+    table, todo)
 
 # --- the prepare of new nodes --------------------------------------------------------------
 
@@ -233,7 +233,7 @@ def seeds_reload_todo(failed, command_line):
 
 
 def removed_todo(removed, reimport_from, inventory=None, hosts=None, inventory_dir=None, cwd=None, in_git=None,
-                 unreachable=None, imported=True, reimport_hosts=None, first=None):
+                 unreachable=None, imported=True, reimport_hosts=None, first=None, sources=None, configured=None):
     """The TODO once nodes left the ring (decommission_node, topology):
     empty them (reset_node), then drop them from the inventory by a
     re-import of the cluster from the inventory itself (its connection
@@ -244,7 +244,9 @@ def removed_todo(removed, reimport_from, inventory=None, hosts=None, inventory_d
     cluster's group for the re-import's -e cassandra_hosts ('': the import
     takes the cluster without it, CASSANDRA_CLUSTER or the inventory's only
     cluster; None: hosts); inventory_dir: where the cluster's inventory is
-    (import_dir, given when it is not the default inventories);
+    (import_dir, given when it is not the one the re-import writes to
+    without it: sources, the run's inventory sources, configured,
+    ansible.cfg's, see import_dir_default);
     unreachable: the ones not answering, left out of the reset (the
     re-import drops them too); imported: the inventory is import_cluster's
     (else: remove them from it by hand, no re-import); first: items said
@@ -263,7 +265,8 @@ def removed_todo(removed, reimport_from, inventory=None, hosts=None, inventory_d
                            extra={"cassandra_target_nodes": ",".join(reset)})}] if reset else first
     shown_dir = path_from(str(inventory_dir), cwd) if inventory_dir else ""
     reimport = [extra_var("import_force", "true")]
-    if shown_dir and os.path.normpath(shown_dir) != "inventories":
+    if shown_dir and not is_import_dir_default(inventory_dir, sources if sources is not None else inventory, cwd,
+                                               configured):
         reimport.append(extra_var("import_dir", shown_dir))
     if not imported or not reimport_from:
         items.append(("remove %s from the inventory (or leave %s marked cassandra_node_state:" + NBSP + "absent)") % (

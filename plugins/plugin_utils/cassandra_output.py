@@ -1371,6 +1371,26 @@ def path_from(path, cwd):
     return path if rel.startswith("..") else rel
 
 
+def import_dir_default(sources, configured=None, cwd=None):
+    """The dir import_cluster writes to without -e import_dir, for a run with these inventory sources
+    (ansible_inventory_sources): the inventory the run reads when it is one dir; else (-i <node>,, a file, several)
+    the one ansible.cfg configures (configured: lookup('config', 'DEFAULT_HOST_LIST')) when it is one dir (inventory
+    = inventories/cassandra); else inventories (from the current dir)."""
+    for given in (sources, configured):
+        given = [str(s) for s in given or [] if s]
+        if len(given) == 1 and os.path.isdir(os.path.join(cwd or "", os.path.expanduser(given[0]))):
+            return given[0]
+    return "inventories"
+
+
+def is_import_dir_default(path, sources, cwd=None, configured=None):
+    """True when import_cluster, run from cwd with these inventory sources (and ansible.cfg's, configured), writes
+    to path without -e import_dir."""
+    def full(p):
+        return os.path.realpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(str(p))))
+    return full(path) == full(import_dir_default(sources, configured, cwd))
+
+
 def extra_var(name, value):
     """-e name=value as the shell and Ansible's key=value parsing both take it (else as JSON)."""
     value = str(value)

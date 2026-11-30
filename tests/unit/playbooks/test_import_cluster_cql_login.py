@@ -498,7 +498,7 @@ def run_the_write(tmp_path, stop, callback="community.cassandra.ops", state="ok"
         "_cql_own": {"user": "" if asked else "alice", "password": "" if asked else GOOD},
         "cassandra_cql_login": {"state": state, "user": "alice", "password": GOOD, "asked": asked, "why": ""},
         "_leftovers": {"conflicts": ["group_vars/prod/main.yml: another cluster's"] if stop else []},
-        "_dir": "/opt/x/inventories"}}
+        "_dir": "/opt/x/inventories", "_layout": {"cluster_group": "prod"}}}
     block = dict(FILES, block=[task("Write the CQL login with the cluster's variables"),
                                task("Stop rather than write over another cluster's files"),
                                task("Note the CQL login is written")])

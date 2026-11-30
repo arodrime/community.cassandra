@@ -22,6 +22,8 @@ cassandra_inventory_file_heads: the inventory dir's files as read -> what of
     each one tells whose it is (no value of a variables file).
 cassandra_inventory_leftovers: the inventory dir's files -> the ones of an
     earlier import to remove, keep or replace, and the conflicts with others.
+cassandra_import_conflicts_stop: those conflicts -> the STOPPED screen, its
+    WAY OUT.
 cassandra_inventory_same_secret: a vaulted file, a content -> whether writing
     it again would only change its encryption.
 cassandra_inventory_own_values: the inventory dir's vars files -> values an
@@ -50,6 +52,7 @@ from ansible.module_utils.parsing.convert_bool import boolean
 from ansible_collections.community.cassandra.plugins.filter.cassandra_repository_import import SERIES_TOKEN
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_config_read as config_read
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_secrets
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import fit, path_from, table
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import (
     APPENDERS, ENV_END, LOGBACK_END)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import (
@@ -1015,6 +1018,10 @@ def _file_header(path, text, password, old_layout):
     return name
 
 
+# a conflict's text (after "<path>: "): the hosts file of an import into a dir of its own, which Ansible reads too
+OWN_DIR_HOSTS = "an import's hosts file"
+
+
 def _inventory_files(headers, found, cluster, adopt, old_layout):
     """The inventory files of the dir: the clusters' hosts files (the import's) and the user's own -> (clusters:
     {path: (cluster, its names)}, own: {path: its names}, conflicts)."""
@@ -1033,8 +1040,7 @@ def _inventory_files(headers, found, cluster, adopt, old_layout):
             elif found[path] is not None:
                 own[path] = _own_names(path, found[path])
         elif "/" in path or (path == "hosts.yml" and name != "hosts"):  # an import into a dir of its own
-            conflicts.append("%s: an import's hosts file of a dir of its own (an earlier layout), read by Ansible too:"
-                             " move it out of the inventory dir" % path)
+            conflicts.append("%s: %s%s" % (path, OWN_DIR_HOSTS, " (cluster %s)" % name if name else ""))
         elif path.endswith(".yml"):
             clusters[path] = (name or path[:-len(".yml")], _yaml_names(found[path]))
     return clusters, own, conflicts
@@ -1122,7 +1128,8 @@ def _shared_names(inventory, clusters, own, found, cluster):
     groups, hosts = _inventory_names(inventory)
     for path, (who, (their_groups, their_hosts)) in sorted(clusters.items()):
         if who != cluster:
-            conflicts += ["%s: in %s too" % (name, path) for name in sorted((groups & their_groups) | (hosts & their_hosts))]
+            conflicts += ["group %s: in %s too" % (name, path) for name in sorted(groups & their_groups)]
+            conflicts += ["%s: in %s too" % (name, path) for name in sorted((hosts & their_hosts) - groups)]
     for path, (their_groups, dummy) in sorted(own.items()):  # a host may be in groups of the user's too
         conflicts += ["group %s: in %s too" % (name, path) for name in sorted(groups & their_groups)]
         if path == cluster + ".yml" and _clusters_groups(found[path] or "", cluster):  # its hosts file
@@ -1317,3 +1324,84 @@ def cassandra_import_kept_ansible_host(nodes, read, hosts_file, cluster_group, n
             n = dict(n, ansible_host="", notes=[x for x in n.get("notes") or [] if not str(x).startswith("reached at ")])
         out.append(n)
     return out
+
+
+def _clash_ways(key, what):
+    """The ways that solve one clash (a row of cassandra_import_conflicts_stop), in the order offered: "group"
+    (import_group), "names" (import_host_names), "dir" (a dir of its own)."""
+    if what.startswith(OWN_DIR_HOSTS):
+        return ["dir"]
+    if key.startswith("cluster group "):  # all, ungrouped: Ansible's own groups
+        return ["group"]
+    if key.startswith(("group ", "group_vars/")) or "cluster '" in what or key.endswith(".yml") and "/" not in key:
+        return ["group", "dir"]  # (<group>.yml, the hosts file: its name the group's only)
+    if key.startswith("host_vars/") or "/" not in key:  # a host name another has
+        return ["names", "dir"]
+    return ["group", "dir"]
+
+
+_WAYS = {"group": ["import this cluster under a group of its own:", "-e import_group=<another name>"],
+         "dir": ["import this cluster into a dir of its own (then -i <that dir>):", "-e import_dir=<another dir>"]}
+
+
+def _subdir_ways(own, import_dir, cwd, live):
+    """Hosts files of imports into a dir of their own, all in one subdir of the import dir that is an inventory
+    read (live: the run's sources, ansible.cfg's) -> the import into it; [] for any other shape (a hosts.yml: the
+    import there would stop on it again)."""
+    dirs = set(os.path.dirname(p) for p, owner in own)
+    target = os.path.join(str(import_dir), dirs.pop()) if len(dirs) == 1 else ""
+    if target and os.path.realpath(target) in live and "hosts.yml" not in [os.path.basename(p) for p, o in own]:
+        return [["import into the inventory that holds them:", "-e import_dir=" + path_from(target, cwd)]]
+    return []
+
+
+def cassandra_import_conflicts_stop(leftovers, import_dir, cluster, cwd=None, inventory=None, sources=None,
+                                    host_names="hostname", width=79):
+    """cassandra_inventory_leftovers' result, the import dir, the cluster group -> the lines of the stop on its
+    clashes: the head and why, the import dir, a row per clash (a path there, a group or host name, and what it
+    is), "Nothing written.", then the WAY OUT: each way solves every row (never one that stops again, moves the
+    files of an inventory in use or leaves group_vars unread): an earlier import's files of no cluster, all of
+    them: import_adopt; hosts files of imports into a dir of their own, all in one subdir that is an inventory read:
+    see _subdir_ways (inventory: ansible.cfg's, lookup('config', 'DEFAULT_HOST_LIST'), sources: the run's); else the
+    ways every row has (another group, other host names than host_names, a dir of its own), or when none, the
+    options that together solve them all."""
+    conflicts = [str(c) for c in (leftovers or {}).get("conflicts") or []]
+    adoptable = list((leftovers or {}).get("adoptable") or [])
+    rows = [c.split(": ", 1) if ": " in c else [c, ""] for c in conflicts]
+    own = [(p, w) for p, w in rows if w.startswith(OWN_DIR_HOSTS)]
+    why = "hosts files of imports into a dir of their own" if len(own) == len(rows) else \
+        "files or names it would clash with"
+    lines = ["STOPPED  import_cluster  %s" % cluster,
+             "  Why:  the import dir holds " + why,
+             "  import dir: " + path_from(str(import_dir), cwd)] + table(rows, indent="  ", width=width) + [
+                 "  Nothing written."]
+    other = [n for n in ("fqdn", "ip", "hostname") if n != host_names]
+    known = dict(_WAYS, names=["name its nodes otherwise (or %s):" % other[1], "-e import_host_names=" + other[0]])
+    live = set(os.path.realpath(str(d)) for d in list(inventory or []) + list(sources or []))
+    if not rows:
+        return fit(lines, width)
+    if adoptable and len(adoptable) == len(rows):
+        ways = [["an earlier import of this cluster wrote them: take them over (each file replaced kept as"
+                 " <file>.<date>~):", "-e import_adopt=true"]]
+    else:
+        ways = _subdir_ways(own, import_dir, cwd, live) if len(own) == len(rows) else []
+        each = [_clash_ways(key, what) for key, what in rows]
+        common = [w for w in ("group", "names", "dir") if all(w in e for e in each)]
+        ways = ways or [known[w] for w in common]
+        if not ways:  # no one option solves every row: together
+            chosen = []
+            for e in each:
+                if not set(e) & set(chosen):
+                    chosen.append(e[0])
+            ways = [["all of these together:"] + [known[w][1] for w in chosen]]
+    note = ["(-e import_adopt=true takes over %d of them only)" % len(adoptable)] \
+        if adoptable and len(adoptable) < len(rows) else []
+    if len(ways) == 1:
+        lines.append("WAY OUT  " + ways[0][0])
+        lines += ["  " + more for more in ways[0][1:]]
+    else:
+        lines.append("WAY OUT  either:")
+        for i, way in enumerate(ways, 1):
+            lines.append("  %d. %s" % (i, way[0]))
+            lines += ["     " + more for more in way[1:]]
+    return fit(lines + ["  " + n for n in note], width)

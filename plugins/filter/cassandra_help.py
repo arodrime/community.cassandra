@@ -30,8 +30,8 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_java impor
 from ansible_collections.community.cassandra.plugins.filter.cassandra_names import used_names
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import (
-    BULLET, NBSP, command as _full_command, command_flow, extra_var as _e, flow as _flow, is_command, laid_out,
-    path_from as _path)
+    BULLET, NBSP, command as _full_command, command_flow, extra_var as _e, flow as _flow, is_command,
+    is_import_dir_default, laid_out, path_from as _path)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_operation_texts import seed_layout
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
 
@@ -236,7 +236,7 @@ OPERATIONS = [
                 " the inventory (its logins too), keeps the files it did not write, --check --diff shows its changes"
                 " first. A DataStax Enterprise or ScyllaDB node is refused: Apache Cassandra only. Its report:"
                 " report.txt (what to do, what is worth a look), report.details.txt (the rest).",
-     "options": [("-e import_dir=<dir>", "the inventory dir", "inventories"),
+     "options": [("-e import_dir=<dir>", "output dir", "inventory dir or inventories"),
                  ("-e import_report_dir=<dir>", "report.txt dir", "next to the inventory dir"),
                  ("-e import_force=true", "re-import over this cluster's files", "false"),
                  ("-e import_group=<name>", "the cluster's group", "its cluster name"),
@@ -479,8 +479,12 @@ def _reimport_command(op, model, cluster, cwd, extra, markdown):
     """A re-import, into this inventory's dir again: read from the inventory itself (its connection variables
     and logins, vaulted ones too), the cluster named unless the import takes it alone: on screen, the one
     CASSANDRA_CLUSTER names, or the inventory holds its hosts only (without -e it reads every host)."""
-    where = _path(_inventory_dir(model), cwd)
-    target = ([] if where == "inventories" else [_e("import_dir", where)]) + ["-e import_force=true"]
+    where = _inventory_dir(model)
+    # (RUNBOOK.md: read in other shells, ANSIBLE_INVENTORY not set there)
+    configured = model.get("default_sources") if not markdown or model.get("default_sources_origin") == "cfg" else None
+    default = is_import_dir_default(where, model.get("sources"), cwd, configured)
+    target = [] if default else [_e("import_dir", _path(where, cwd))]
+    target.append("-e import_force=true")
     sources = _sources_shown(model, markdown)
     alone = "all_hosts" in model and set(model["all_hosts"]) <= set(h["name"] for h in cluster.hosts)
     named = markdown or not (alone or model.get("env_cluster") == cluster.name)

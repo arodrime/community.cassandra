@@ -222,11 +222,13 @@ def cassandra_removed_todo(removed, reimport_from="", inventory=None, hosts=None
     take them out of the inventory (a re-import, else by hand), with their commands. default_inventory:
     ansible.cfg's (lookup('config', 'DEFAULT_HOST_LIST')): no -i when the run's inventory is that one.
     reimport_hosts: see cassandra_reimport_hosts."""
+    sources = inventory
     if default_inventory and _same_sources(inventory, default_inventory):
         inventory = None
     return removed_todo(removed, reimport_from, inventory=inventory, hosts=hosts or None,
                         inventory_dir=inventory_dir or None, cwd=cwd, in_git=in_git, unreachable=unreachable,
-                        imported=imported, reimport_hosts=reimport_hosts, first=first)
+                        imported=imported, reimport_hosts=reimport_hosts, first=first, sources=sources or [],
+                        configured=default_inventory)
 
 
 def cassandra_seeds_todo(change, group=""):

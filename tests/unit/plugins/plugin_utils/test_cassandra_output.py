@@ -949,10 +949,15 @@ def test_removed_todo_outside_git_another_dir_and_a_node_not_answering(tmp_path)
         P, "  2. drop node3, node4, node9 from the inventory: re-import the cluster with",
         "     its inventory, the changes shown first:",
         "     ansible-playbook -i inv/prod community.cassandra.import_cluster -e cassandra_hosts=orders"
-        " -e import_force=true -e import_dir=inv/prod --check --diff",
+        " -e import_force=true --check --diff",
         P, "  3. then write them:",
         "     ansible-playbook -i inv/prod community.cassandra.import_cluster -e cassandra_hosts=orders"
-        " -e import_force=true -e import_dir=inv/prod"]
+        " -e import_force=true"]
+    # (-i inv/prod: the re-import writes there without -e import_dir; read from a file of it, it needs it)
+    (prod / "orders.yml").write_text("all: {}\n")
+    lines = texts.removed_todo(["node3"], "node1", inventory=[str(prod / "orders.yml")], hosts="orders",
+                               inventory_dir=str(prod), cwd=str(tmp_path), in_git=False)
+    assert lines[-1].endswith(" -e import_force=true -e import_dir=inv/prod")
     assert texts.removed_todo([], "node1") == []
     # an inventory import_cluster did not write: removed by hand, no re-import
     assert texts.removed_todo(["node3"], "node1", imported=False) == [

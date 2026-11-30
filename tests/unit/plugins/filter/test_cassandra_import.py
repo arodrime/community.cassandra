@@ -1676,8 +1676,8 @@ def test_hosts_file_of_an_import_into_a_dir_of_its_own():
         for path in ("hosts.yml", "cluster_a/hosts.yml", "old/cluster_b.yml"):
             found = {path: header + "\n" + HOSTS_A, "cluster_a/report.txt": header}  # a report: not read by Ansible
             out = cassandra_inventory_leftovers(list(found), found, WRITTEN_A, "cluster_a", inventory=NEW_A)
-            assert out["conflicts"] == ["%s: an import's hosts file of a dir of its own (an earlier layout), read by"
-                                        " Ansible too: move it out of the inventory dir" % path], path
+            named = "" if header == GENERATED_UNNAMED else " (cluster cluster_a)"
+            assert out["conflicts"] == ["%s: an import's hosts file%s" % (path, named)], path
     # the hosts file of a cluster whose group is hosts: its own, re-imported
     found = {"hosts.yml": GENERATED % "hosts" + "\n" + HOSTS_B.replace("cluster_b", "hosts")}
     out = cassandra_inventory_leftovers(list(found), found, ["hosts.yml"], "hosts")

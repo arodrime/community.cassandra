@@ -1147,6 +1147,12 @@
   become: false  # the files are the user's, written without root (none on the controller)
   vars:
     ansible_become: false  # an inventory ansible_become beats the become keyword
+    # import_dir, else the inventory the run read when it is one dir (-i <dir>), else ansible.cfg's when it is one
+    # dir (inventory = inventories/cassandra; -i <node>, for a new cluster), else inventories (from the current dir)
+    _import_dir: >-
+      {{ (import_dir | default('', true)
+          or ansible_inventory_sources | default([]) | community.cassandra.cassandra_import_dir_default(
+               lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST'))) | expanduser }}
     # reads files in one go (see the script)
     _read_files: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/files/import_read_files.py') }}"
     # set on the given nodes only (not on the ones add_host found)
@@ -1214,7 +1220,7 @@
            cluster_name=_layout.cluster_name, user_files=_theirs, inventory_dir=_dir, group=_layout.cluster_group) }}
     # what the playbooks are run with on this inventory: no -i when it is ansible.cfg's, no -e cassandra_hosts
     # when it holds this cluster alone (no other inventory file at its top)
-    _next_inventory: "{{ '' if lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') | map('realpath') | list == [_dir] else _dir }}"
+    _next_inventory: "{{ '' if lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') | map('realpath') | list == [_dir | realpath] else _dir }}"
     # -i <node>, while ansible.cfg (or ANSIBLE_INVENTORY) names an inventory on disk: that one was not read, its
     # variables (e.g. cassandra_cqlsh_command in its group_vars) did not apply to this run (/etc/ansible/hosts, the
     # stock default: not named)
@@ -1375,7 +1381,7 @@
               {%- endfor -%}
               {{ _given | map('extract', hostvars, 'group_names') | flatten | unique
                  | community.cassandra.cassandra_import_known_group(texts) }}
-            _known_dir: "{{ import_dir | default('inventories', true) | expanduser }}"
+            _known_dir: "{{ _import_dir }}"
       rescue:
         - name: Say how to see the error
           ansible.builtin.fail:
@@ -1389,7 +1395,7 @@
             # the ring nodes it failed on, and what of the error shows no value
             _why: "{{ ansible_failed_result | default({}) | community.cassandra.cassandra_import_error }}"
 
-    # import_dir: the inventory dir (default inventories; a relative path is from the current dir);
+    # import_dir: the inventory dir (default: see _import_dir; a relative path is from the current dir);
     # import_report_dir: where report.txt goes (default reports/<cluster group> next to
     # import_dir: ./reports/<cluster group> for the default).
     # One inventory dir for every cluster (ansible.cfg inventory = that dir, the playbooks run with
@@ -1403,7 +1409,7 @@
         _dir: "{{ _abs_dir }}"
         _report_dir: "{{ _given_report_dir if _given_report_dir is abs else _given_report_dir | realpath }}"
       vars:
-        _given_dir: "{{ import_dir | default('inventories', true) | expanduser }}"
+        _given_dir: "{{ _import_dir }}"
         _abs_dir: "{{ (_given_dir if _given_dir is abs else _given_dir | realpath) | regex_replace('(?<=.)(/+[.]?)+$', '') }}"
         # reports/<cluster group> next to the inventory dir as given (through a symlink too; /x/inv/. as /x/inv)
         _given_report_dir: >-
@@ -1724,16 +1730,16 @@
           ansible.builtin.assert:
             that: _leftovers.conflicts | length == 0
             fail_msg: >-
-              {{ _leftovers.conflicts | default([]) | join('; ') }}. Nothing written: in {{ _dir }}, these are another
-              cluster's (another import_dir, or for a host name import_host_names fqdn or ip), or files an
-              earlier release wrote that no hosts file there names{{ '' if not _leftovers.adoptable | default([]) else
-              '. If an earlier import of this cluster wrote them: -e import_adopt=true takes them over, each
-              file replaced kept as <file>.<date>~' if _leftovers.adoptable | length == _leftovers.conflicts | length else
-              '. -e import_adopt=true would take over ' ~ _leftovers.adoptable | length ~ ' of them only' }}
+              {{ _leftovers | community.cassandra.cassandra_import_conflicts_stop(_dir, _layout.cluster_group, cwd=_cwd,
+                   inventory=_cfg, sources=ansible_inventory_sources | default([]), host_names=_names) | join(_nl) }}
             quiet: true
           run_once: true  # (no host before its message)
           vars:
             cassandra_output: true
+            _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+            _cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
+            _cfg: "{{ lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') }}"  # ansible.cfg's inventory
+            _names: "{{ import_host_names | default('hostname') }}"
 
         - name: Stop rather than write in clear over a vaulted file
           ansible.builtin.assert:

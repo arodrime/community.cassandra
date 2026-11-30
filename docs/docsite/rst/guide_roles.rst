@@ -126,7 +126,10 @@ before it reads them.
 
 Ansible reads the ``group_vars`` and ``host_vars`` next to an inventory source only: with ``inventory =
 ./inventories``, the ones of a subdirectory (``inventories/orders/group_vars``) are not read. Hence one flat
-directory, the one the import writes (``import_dir``, default ``inventories``): each cluster's hosts in
+directory, the one the import writes (``import_dir``; without it, the inventory the run reads when it is one
+directory, else the one ``ansible.cfg`` sets when it is one directory, ``inventory = inventories/cassandra`` with
+another tool's inventory beside it, a new cluster given with ``-i <node>,`` too; else ``inventories``): each
+cluster's hosts in
 ``<cluster>.yml``, every group's variables side by side in ``group_vars`` (``orders``, ``orders_dc1``... the import
 prefixes each group with the cluster's).
 
@@ -1607,8 +1610,9 @@ Taking over an existing cluster
 
 ``import_cluster`` reads a running cluster into an inventory for the roles, without changing anything on the nodes.
 Give it any reachable nodes; it finds the others in the ring. It writes ``<cluster group>.yml`` (the hosts),
-``group_vars/`` and ``host_vars/`` to ``import_dir`` (default ``inventories``, the inventory of every cluster,
-see `Project setup`_), and a ``report.txt`` to ``import_report_dir`` (default ``reports/<cluster group>``
+``group_vars/`` and ``host_vars/`` to ``import_dir`` (default: the inventory the run reads when it is one
+directory, else ``ansible.cfg``'s when it is one, else ``inventories``; the inventory of every cluster, see
+`Project setup`_), and a ``report.txt`` to ``import_report_dir`` (default ``reports/<cluster group>``
 next to ``import_dir``, out of the inventory) listing, per node, the Cassandra and Java versions, the differences
 between nodes and the hand edits no variable covers (``cassandra_config`` would revert them).
 
@@ -2197,9 +2201,12 @@ password at hand), and keeps every other file there: your ``group_vars/all/*.yml
 removed. The other clusters' files are neither removed nor written over: a host or group name another cluster has
 already, a group your own inventory files there give hosts, children or vars, another cluster whose name makes the
 same group (``Prod A`` and ``prod-a``), or a hosts file of an earlier import into a directory of its own
-(``hosts.yml`` at the top, or any in a subdirectory: Ansible reads those too) stops the import, before anything is written
-(``import_host_names: fqdn`` or ``ip`` for host names). To bring such a directory in, import the cluster again
-with the defaults after moving the old directory out of ``inventories``. A cluster whose group would be ``all`` or
+(``hosts.yml`` at the top, or any in a subdirectory) stops the import, before anything is written
+(``import_host_names: fqdn`` or ``ip`` for host names). Its ``STOPPED`` screen lists each clash, then ways out
+that each solve them all (or the options to give together); it never says to move a file. Hosts files of imports
+into a directory of their own, all in one subdirectory that is the inventory the run or ``ansible.cfg`` reads:
+``-e import_dir=<that subdirectory>``; in any other shape, ``-e import_dir=<another dir>``, a directory of its own
+(then ``-i <that dir>``). A cluster whose group would be ``all`` or
 ``ungrouped`` (cluster name ``All``) cannot be imported: Ansible takes those groups on its own. A file from an
 earlier release, whose first line names no cluster, is this cluster's when this cluster's hosts file alone names its
 group or host; otherwise it is kept as it is and listed in the report. A ``<cluster group>.yml`` without that first

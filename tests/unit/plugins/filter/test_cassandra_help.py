@@ -563,10 +563,17 @@ def test_reimport_into_the_inventory_dir(tmp_path):
     assert "-e cassandra_hosts" not in commands(help_(model(), PLAYBOOKS, cwd=CWD))
     text = help_(shared, PLAYBOOKS, cwd=str(tmp_path))  # with another cluster: needed
     assert "$ ansible-playbook -i inventories community.cassandra.status -e cassandra_hosts=orders\n" in text
-    # another dir: named
+    # from another dir: the inventory read is that dir, the import's default there too: not named
     text = help_(alone, PLAYBOOKS, cwd="/elsewhere")
+    assert "community.cassandra.import_cluster -e import_force=true\n" in text
+    # its file read (not the dir): the default is inventories from the current dir, the dir named
+    (tmp_path / "inventories" / "orders.yml").write_text("all: {}\n")
+    one_file = model(sources=[str(tmp_path / "inventories" / "orders.yml")], imported=["orders"],
+                     all_hosts=everyone[:5])
     assert ("community.cassandra.import_cluster -e import_dir=%s/inventories -e import_force=true"
-            % tmp_path) in text
+            % tmp_path) in help_(one_file, PLAYBOOKS, cwd="/elsewhere")
+    assert "-e import_dir" not in commands(help_(one_file, PLAYBOOKS, cwd=str(tmp_path))).replace(
+        "-e import_dir=NEW_DIR", "")
 
 
 def test_import_command_placeholders_for_what_help_could_not_read():

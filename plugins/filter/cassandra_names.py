@@ -82,7 +82,7 @@ NOT_VARIABLES = frozenset((
     "cassandra_drift_differ", "cassandra_drift_fix", "cassandra_drift_fix_changed", "cassandra_drift_fix_failed",
     "cassandra_drift_fix_screen", "cassandra_drift_screen",
     "cassandra_drift_verdict",
-    "cassandra_import_cql_todo",
+    "cassandra_import_conflicts_stop", "cassandra_import_cql_todo", "cassandra_import_dir_default",
     "cassandra_import_cqlsh_todo", "cassandra_installed_packages", "cassandra_inventory_diff", "cassandra_inventory_file_heads",
     "cassandra_node_reset_dir_lines", "cassandra_node_reset_lines", "cassandra_package_query", "cassandra_rack_infos",
     "cassandra_seed_hold_lines", "cassandra_seed_hosts", "cassandra_service_account_refusal", "cassandra_service_changes",

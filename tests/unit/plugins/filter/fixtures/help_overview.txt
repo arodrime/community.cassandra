@@ -317,7 +317,7 @@ Cluster 'Orders' (inventory group orders): 4 nodes, 1 more marked absent
                        report: report.txt (what to do, what is worth a look), report.details.txt
                        (the rest).
       $ ansible-playbook -i 192.0.2.11, community.cassandra.import_cluster -e import_dir=NEW_DIR
-        -e import_dir=<dir>                   the inventory dir (default: inventories)
+        -e import_dir=<dir>                   output dir (default: inventory dir or inventories)
         -e import_report_dir=<dir>            report.txt dir (default: next to the inventory dir)
         -e import_force=true                  re-import over this cluster's files (default: false)
         -e import_group=<name>                the cluster's group (default: its cluster name)

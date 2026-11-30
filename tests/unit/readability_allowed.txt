@@ -90,7 +90,6 @@
 353	playbooks/import_cluster.yml :: Write the inventory / Stop on a failed self-check :: ansible.builtin.fail.msg (jinja)
 322	playbooks/import_cluster.yml :: Write the inventory / Stop rather than overwrite another cluster's inventory :: ansible.builtin.assert.fail_msg (jinja)
 318	playbooks/import_cluster.yml :: Write the inventory / Write the files / Stop rather than write in clear over a vaulted file :: vars._vaulted (jinja)
-601	playbooks/import_cluster.yml :: Write the inventory / Write the files / Stop rather than write over another cluster's files :: ansible.builtin.assert.fail_msg (jinja)
 316	playbooks/import_cluster.yml :: Write the inventory / Write the files / Write group_vars and host_vars :: ansible.builtin.copy.content (jinja)
 336	playbooks/import_cluster.yml :: Write the inventory / Write the files / Write group_vars and host_vars :: when (jinja)
 582	playbooks/import_cluster.yml :: Write the inventory :: vars._cql_own (jinja)
