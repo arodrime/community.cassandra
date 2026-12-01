@@ -183,6 +183,43 @@ def test_a_name_not_one_groups_hosts_no_stop():
     assert found(groups, names) == []
 
 
+def test_groups_not_laid_out_as_clusters_no_stop():
+    """Two names, each one group's hosts, but no <group>_ group under either (paris, london): no stop."""
+    groups = {"all": ["p1", "l1"], "paris": ["p1"], "london": ["l1"]}
+    names = {"p1": "Prod", "l1": "Prod-old"}
+    assert found(groups, names) == []
+    groups.update(paris_dc1=["p1"], london_dc1=["l1"])
+    assert found(groups, names) == [["london", "Prod-old", 1], ["paris", "Prod", 1]]
+
+
+def test_a_group_named_like_a_cluster_s_but_not_in_it_no_stop():
+    """paris_web and london_web hold hosts that are not in paris and london: no layout of a cluster, no stop."""
+    groups = {"all": ["p1", "w1", "l1", "w2"], "paris": ["p1"], "paris_web": ["w1"], "london": ["l1"],
+              "london_web": ["w2"]}
+    names = {"p1": "Prod", "l1": "Stage"}
+    assert found(groups, names) == []
+    groups.update(paris_web=["p1"], london_web=["l1"])
+    assert found(groups, names) == [["london", "Stage", 1], ["paris", "Prod", 1]]
+
+
+def test_a_name_on_the_datacenter_of_another_cluster_no_stop():
+    """prod > prod_dc1 (p1, no name of its own), prod_dc2 > prod_dc2_r1 (p2, Old), beta as the import writes it:
+    Old is a stale name on a datacenter of prod, not a cluster: no stop, even with beta a cluster of its own."""
+    groups = {"all": ["p1", "p2", "b1"], "prod": ["p1", "p2"], "prod_dc1": ["p1"], "prod_dc2": ["p2"],
+              "prod_dc2_r1": ["p2"], "beta": ["b1"], "beta_dc1": ["b1"]}
+    names = {"p2": "Old", "b1": "Beta"}
+    assert found(groups, names) == []
+    del groups["prod"]
+    assert found(groups, names) == [["beta", "Beta", 1], ["prod_dc2", "Old", 1]]
+
+
+def test_a_name_only_the_node_knows_is_no_cluster():
+    """A cluster whose name only its nodes know (UNKNOWN) beside two named ones: the two stopped, it left out."""
+    groups, names = inventory(SIZES[:3])
+    names.update((h, UNKNOWN) for h in groups["ledger"])
+    assert found(groups, names) == [["orders", "Orders", 18], ["payments", "Payments", 6]]
+
+
 def hosts(count):
     return ["h%d" % i for i in range(count)]
 
