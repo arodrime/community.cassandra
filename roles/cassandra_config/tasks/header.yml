@@ -29,30 +29,26 @@
     | selectattr('status', 'equalto', 'added') | list | length > 0
   no_log: true  # the role's text of a file rewritten holds passwords
 
+# a write that failed and could not put the file back (only part of the role's text in it): the run stops there
 - name: Say the files not written in place
   ansible.builtin.debug:
-    msg: >-
-      {{ inventory_hostname }}: {{ item.key }} {{ _why[item.value.status] | default('could not be written ('
-      ~ item.value.error | default('') ~ ')') }}: not written, left as it is
-  loop: "{{ _result | dict2items | rejectattr('value.status', 'in', ['added', 'present', 'cut']) | list }}"
+    msg: "{{ inventory_hostname }}: {{ item.key }} {{ _why[item.value.status] }}"
+  loop: "{{ _result | dict2items | rejectattr('value.status', 'in', ['added', 'present']) | list }}"
   loop_control:
     label: "{{ item.key }}"
+  failed_when: item.value.status == 'cut'
   vars:
     cassandra_output: true
     _result: "{{ cassandra_config_header_added.stdout | default('{}', true) | from_json }}"
-    _why: {changed: changed since it was compared, link: is a link, missing: is gone}
-
-# (a write that failed and could not put the file back: only part of the role's text in it)
-- name: Stop, a file is only partly written
-  ansible.builtin.fail:
-    msg: |-
-      {{ inventory_hostname }}: {{ _cut | map(attribute='key') | join(', ') }} only partly written: {{ _cut | map(attribute='value.error') | unique | join(', ') }}
-      Cassandra not restarted: it still runs with the file as it was
-      WAY OUT  put the file back from {{ _cut | map(attribute='value.backup') | select('defined') | join(', ') or 'your copy' }}
-               before Cassandra restarts, then run the same command again
-  vars:
-    _cut: "{{ cassandra_config_header_added.stdout | default('{}', true) | from_json | dict2items | selectattr('value.status', 'equalto', 'cut') | list }}"
-  when: _cut | length > 0
+    _error: "{{ item.value.error | default('') }}"
+    _why:
+      changed: "changed since it was compared: not written, left as it is"
+      link: "is a link: not written, left as it is"
+      missing: "is gone: not written, left as it is"
+      failed: "could not be written ({{ _error }}): not written, left as it is"
+      cut: >-
+        only partly written ({{ _error }}): put it back from {{ item.value.backup | default('your copy') }}
+        before Cassandra restarts, then run the same command again
 
 # (the file read at the next start is the one written: the sha1 of its rendering recorded with it, config_snapshot.yml)
 - name: Note the files written in place

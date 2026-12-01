@@ -194,7 +194,7 @@
 401	roles/cassandra_config/tasks/compare.yml :: Refuse to change the identity of a joined node :: vars._not_loaded (jinja)
 407	roles/cassandra_config/tasks/config_seed.yml :: Record the files it started with / Record the ones not written since it started :: vars._same (jinja)
 319	roles/cassandra_config/tasks/confirm.yml :: Record the changes for the report :: ansible.builtin.set_fact._cassandra_config_items (jinja)
-308	roles/cassandra_config/tasks/confirm.yml :: Record the changes for the report :: vars._files (jinja)
+369	roles/cassandra_config/tasks/confirm.yml :: Record the changes for the report :: vars._files (jinja)
 358	roles/cassandra_config/tasks/confirm.yml :: Warn that the audit events would move to audit.log :: ansible.builtin.debug.msg (jinja)
 334	roles/cassandra_config/tasks/header.yml :: Note the files written in place :: ansible.builtin.set_fact._cassandra_config_same_as (jinja)
 560	roles/cassandra_config/tasks/node_state.yml :: List the absolute paths of the live cassandra.yaml :: ansible.builtin.set_fact._cassandra_config_live_paths (jinja)

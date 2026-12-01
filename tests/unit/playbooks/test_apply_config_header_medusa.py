@@ -225,25 +225,23 @@ def test_the_header_command_skipped_under_check_is_read_as_nothing_added():
 def test_a_file_not_written_says_why_and_one_only_partly_written_stops_the_run():
     header = load("roles", "cassandra_config", "tasks", "header.yml")
     say = find(header, "Say the files not written in place")
-    stop = find(header, "Stop, a file is only partly written")
     names = [t["name"] for t in header]
-    assert names.index(stop["name"]) < names.index("Record them as written as the files the running Cassandra runs with")
+    assert names.index(say["name"]) < names.index("Record them as written as the files the running Cassandra runs with")
     result = {CONF + "/cassandra.yaml": {"status": "failed", "error": "No space left on device"},
               CONF + "/logback.xml": {"status": "added"},
               CONF + "/jvm-server.options": {"status": "cut", "error": "No space left on device",
                                              "backup": CONF + "/jvm-server.options.1.x~"}}
     variables = {"cassandra_config_header_added": {"stdout": json.dumps(result)}, "inventory_hostname": "n1"}
     items = render(say["loop"], with_task_vars(say, variables))
-    assert [i["key"] for i in items] == [CONF + "/cassandra.yaml"]
-    assert render(say["ansible.builtin.debug"]["msg"], with_task_vars(say, dict(variables, item=items[0]))) == (
-        "n1: " + CONF + "/cassandra.yaml could not be written (No space left on device): not written, left as it is")
-    when = "{{ %s }}" % stop["when"]
-    assert render(when, with_task_vars(stop, variables)) is True
-    msg = render(stop["ansible.builtin.fail"]["msg"], with_task_vars(stop, variables))
-    assert CONF + "/jvm-server.options only partly written: No space left on device" in msg
-    assert "from " + CONF + "/jvm-server.options.1.x~" in msg
-    variables["cassandra_config_header_added"]["stdout"] = json.dumps({CONF + "/cassandra.yaml": {"status": "added"}})
-    assert render(when, with_task_vars(stop, variables)) is False
+    assert [i["key"] for i in items] == [CONF + "/cassandra.yaml", CONF + "/jvm-server.options"]
+    said = [render(say["ansible.builtin.debug"]["msg"], with_task_vars(say, dict(variables, item=i))) for i in items]
+    assert said == [
+        "n1: " + CONF + "/cassandra.yaml could not be written (No space left on device): not written, left as it is",
+        "n1: " + CONF + "/jvm-server.options only partly written (No space left on device): put it back from "
+        + CONF + "/jvm-server.options.1.x~ before Cassandra restarts, then run the same command again"]
+    # (only partly written: the run stops on that node)
+    failed = "{{ %s }}" % say["failed_when"]
+    assert [render(failed, dict(variables, item=i)) for i in items] == [False, True]
 
 
 def test_the_header_is_added_after_the_seed_and_not_to_the_jmx_files_kept_by_hand():
