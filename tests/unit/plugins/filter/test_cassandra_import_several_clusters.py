@@ -150,6 +150,10 @@ def test_two_groups_in_one_no_stop():
     assert found(groups, {"p1": "Shop Cluster", "p2": "Shop Cluster", "l1": "shop cluster"}) == []
     groups = {"all": ["p1", "q1"], "prod_dc1": ["p1"], "prod_dc1_r1": ["p1"], "prod_dc2": ["q1"], "prod_dc2_r1": ["q1"]}
     assert found(groups, {"p1": "Prod", "q1": "Prod "}) == []
+    # spaces within, a tab, a no-break space, a decomposed accent (audit round 8)
+    for other in ("Main  Cluster", "Main\tCluster", "Main\u00a0Cluster", "MAIN cluster"):
+        assert found(groups, {"p1": "Main Cluster", "q1": other}) == [], other
+    assert found(groups, {"p1": "Caf\u00e9", "q1": "Cafe\u0301"}) == []
     assert found(groups, {"p1": "Prod", "q1": "Stage"}) == [["prod_dc1", "Prod", 1], ["prod_dc2", "Stage", 1]]
     # two clusters under one group, a third apart: no stop either (the rings tell)
     groups, names = inventory(SIZES[:3])

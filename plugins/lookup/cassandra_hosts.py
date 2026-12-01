@@ -50,8 +50,8 @@ options:
       - "Returns the clusters of the inventory when its hosts carry two C(cassandra_cluster_name) values or more (as
         the inventory gives them, not a node's fact), C([cluster group, cluster name, hosts]) each, sorted by group
         (the group of exactly the hosts with that name), else an empty list: also when a name is not one group's
-        hosts exactly (two groups, part of one, a spelling on one host), is another's in another case or with
-        spaces around (C(Main), C(main )), is the hosts of a datacenter or rack group of another (C(prod_dc2) of
+        hosts exactly (two groups, part of one, a spelling on one host), is another's in another case or
+        spacing (C(Main), C(main )), is the hosts of a datacenter or rack group of another (C(prod_dc2) of
         C(prod)), or of a group not laid out as a cluster (no C(<group>_<dc>) group in it, as the import writes
         them), or when a group holds two of those groups (the datacenters of one cluster, or clusters under a parent
         group), the rings telling then. The hosts without a
@@ -92,6 +92,7 @@ _raw:
 import os
 import re
 import shlex
+import unicodedata
 
 from ansible import context
 from ansible.errors import AnsibleError, AnsibleLookupError
@@ -271,7 +272,7 @@ def clusters_named(groups, cluster_name, inherited=None, absent=()):
     absent: the hosts marked absent (no longer part of their cluster: left out of every group)
     -> [[group, cluster name, hosts]] when the hosts carry two names or more, each name the hosts of one group
     exactly (its group, sorted by group), each group laid out as a cluster (a <group>_<dc> group in it, as the import
-    writes them), else [] (two names but for case or spaces around, a name in two groups, on part of one, two names
+    writes them), else [] (two names but for case or spacing, a name in two groups, on part of one, two names
     in one group, two of those groups in one (prod > dc1, dc2 as cassandra > orders, payments), a name on a
     datacenter or rack group of another, or a group not laid out as a cluster (paris, london): not proven several
     clusters, the rings tell as before)."""
@@ -289,7 +290,8 @@ def clusters_named(groups, cluster_name, inherited=None, absent=()):
         name = name_of(host)
         if name is not UNKNOWN and name not in (None, "", inherited):
             by_name.setdefault(str(name), []).append(host)
-    if len(by_name) < 2 or len(set(name.strip().casefold() for name in by_name)) < len(by_name):
+    spelled = set(unicodedata.normalize("NFKC", " ".join(name.split())).casefold() for name in by_name)
+    if len(by_name) < 2 or len(spelled) < len(by_name):
         return []  # (or two spellings of one name, Main and main: maybe the datacenters of one cluster)
     try:
         rows = [[_named(name, groups, name_of, by_hosts=True), name, hosts] for name, hosts in by_name.items()]
