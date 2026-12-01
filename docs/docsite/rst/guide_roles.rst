@@ -124,19 +124,21 @@ written). A cluster they name that is not in the inventory stops the import at o
 with ``-i <node>,``; with ``-i <node>,``, ``CASSANDRA_CLUSTER`` is left out. An inventory of files (``ansible.cfg``'s,
 ``ANSIBLE_INVENTORY``, ``-i <file or dir>``) whose hosts carry two ``cassandra_cluster_name`` values or more (as the
 import writes them in ``group_vars``), none named, stops the import before it contacts any node: a row per cluster,
-its group (the one of exactly the hosts with that name), its name and its number of hosts, then the re-import of one
+its group (the one of exactly the hosts with that name), its number of hosts and its name, then the re-import of one
 cluster of the inventory (with the run's ``-i``, ``--check`` and ``--diff``) and the import of a new one. The hosts
-without a ``cassandra_cluster_name`` (monitoring), or with the one every host inherits (the ``all`` group's), are left
-out of it; an inventory without any, or with a name that is not one group's hosts exactly (two groups, part of one, a
-spelling on one host), is read whole, as before: the rings tell.
+without a ``cassandra_cluster_name`` (monitoring), marked ``cassandra_node_state: absent``, or with the one every host
+inherits (the ``all`` group's), are left out of it; an inventory without any, or with a name that is not one group's
+hosts exactly (two groups, part of one, a spelling on one host) or is a datacenter or rack group's of a cluster
+(``prod_dc2`` of ``prod``), is read whole, as before: the rings tell. A second cluster planned in the inventory but not
+running yet stops it too: name the cluster to import.
 
 .. code-block:: text
 
     STOPPED  import_cluster  no cluster named
       Why:  the inventory holds 2 clusters, by their cassandra_cluster_name
-      cluster group  cluster name  hosts
-      orders         Orders           18
-      payments       Payments          6
+      cluster group  hosts  cluster name
+      orders            18  Orders
+      payments           6  Payments
       Nothing read on the nodes, nothing written.
     WAY OUT  either:
       1. re-import one cluster of the inventory, its group in front of the command:

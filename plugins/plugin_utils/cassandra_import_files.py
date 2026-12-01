@@ -1442,14 +1442,15 @@ def cassandra_import_clusters_stop(clusters, inventory=None, default_inventory=N
                                    diff=False, width=79):
     """[[cluster group, cluster name, hosts]] of an inventory none is named in (lookup
     community.cassandra.cassandra_hosts, clusters=true) -> the STOPPED screen of the import, before any node is
-    read: a row per cluster and its number of hosts, then the WAY OUT: one cluster re-imported (_reimport_way:
+    read: a row per cluster (its group, number of hosts, name), then the WAY OUT: one cluster re-imported (_reimport_way:
     inventory, default_inventory, cwd, check, diff), a new one imported."""
-    rows = [[str(group), str(name), str(len(hosts))] for group, name, hosts in clusters]
-    room = max([len("hosts")] + [len(count) for dummy, dummy, count in rows])
+    rows = [[str(group), str(len(hosts)), str(name)] for group, name, hosts in clusters]
+    room = max([len("hosts")] + [len(count) for dummy, count, dummy in rows])
     lines = ["STOPPED  import_cluster  no cluster named",
              "  Why:  the inventory holds %s, by their cassandra_cluster_name" % plural(len(rows), "cluster")]
-    lines += table([["cluster group", "cluster name", "hosts".rjust(room)]]
-                   + [[group, name, count.rjust(room)] for group, name, count in rows], indent="  ")
+    # (the name last: a long one goes on under itself)
+    lines += table([["cluster group", "hosts".rjust(room), "cluster name"]]
+                   + [[group, count.rjust(room), name] for group, count, name in rows], indent="  ", width=width)
     lines += ["  Nothing read on the nodes, nothing written."]
     ways = [_reimport_way(inventory, default_inventory, cwd, check, diff),
             _new_way("import a new cluster from one of its nodes:", check, diff)]
@@ -1468,7 +1469,8 @@ def cassandra_import_rings_stop(apart, first, named=False, inventory=None, defau
         rows[-1] += " nodes"  # ("and 8 more nodes": not rows)
     lines = ["STOPPED  import_cluster  nodes of several clusters",
              "  Why:  %s not in the ring of %s" % (plural(len(apart), "given node is", "given nodes are"), first)]
-    lines += ["    " + row for row in rows] + ["  Nothing written."]
+    # (the rows under the Why's text: apart from a long first name wrapped on the next line)
+    lines += ["        " + row for row in rows] + ["  Nothing written."]
     ways = [_new_way("give one node of one cluster:", check, diff, force=force)]
     if files and not boolean(named, strict=False):
         ways.append(_reimport_way(inventory, default_inventory, cwd, check, diff))

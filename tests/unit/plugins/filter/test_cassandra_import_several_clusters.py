@@ -74,10 +74,11 @@ def test_each_cluster_by_the_group_of_its_hosts_or_none():
     # several names: each with the group of exactly its hosts
     groups, names = inventory(SIZES[:2], linux=["orders-n01", "payments-n01"])
     assert found(groups, names) == [["orders", "Orders", 18], ["payments", "Payments", 6]]
-    # a host in two clusters' groups by mistake: still each name with its hosts
+    # a host in two clusters' groups by mistake: Payments is then payments_dc1's hosts only, a part of payments:
+    # no stop, the rings tell (audit round 3, below)
     groups, names = inventory(SIZES[:2])
     groups["payments"] = groups["payments"] + ["orders-n01"]
-    assert [row[1:] for row in found(groups, names)] == [["Orders", 18], ["Payments", 6]]
+    assert found(groups, names) == []
     # the group of its hosts, not a group of that name (prod > cassandra_prod, kafka_prod: CASSANDRA_CLUSTER=prod
     # would read kafka_prod too; confirmation audit 2026-12-01)
     groups = {"all": ["cp1", "cp2", "kp1", "cs1"], "prod": ["cp1", "cp2", "kp1"], "cassandra_prod": ["cp1", "cp2"],
@@ -85,6 +86,22 @@ def test_each_cluster_by_the_group_of_its_hosts_or_none():
               "cassandra_stage": ["cs1"], "cassandra_stage_dc1": ["cs1"]}
     names = {"cp1": "prod", "cp2": "prod", "cs1": "stage"}
     assert found(groups, names) == [["cassandra_prod", "prod", 2], ["cassandra_stage", "stage", 1]]
+
+
+def test_a_name_on_a_part_of_one_cluster_no_stop():
+    """Audit round 3: one cluster, a stale name on one of its datacenters (group_vars/prod_dc2.yml) or on a host
+    alone in its rack: the name is the hosts of prod_dc2 exactly, a part of prod laid out as the import writes it,
+    no cluster of its own: no stop, read as v3.0.0-rc5 did."""
+    groups = {"all": ["p1", "p2", "p3", "p4"], "prod": ["p1", "p2", "p3", "p4"], "prod_dc1": ["p1", "p2"],
+              "prod_dc2": ["p3", "p4"], "prod_dc2_r1": ["p3"], "prod_dc2_r2": ["p4"]}
+    assert found(groups, {"p1": "Prod", "p2": "Prod", "p3": "Prod-old", "p4": "Prod-old"}) == []
+    groups["prod_dc1"] = ["p1"]
+    groups["prod_dc1_r2"] = ["p2"]
+    assert found(groups, {"p1": "Prod", "p2": "prod", "p3": "Prod", "p4": "Prod"}) == []
+    # two clusters under a parent group of another name (cassandra > orders, payments): still stopped
+    groups, names = inventory(SIZES[:2])
+    groups["cassandra"] = groups["orders"] + groups["payments"]
+    assert [row[0] for row in found(groups, names)] == ["orders", "payments"]
 
 
 def test_a_name_not_one_groups_hosts_no_stop():
@@ -116,14 +133,14 @@ def test_the_stop_before_any_node_is_read():
     assert lines == [
         "STOPPED  import_cluster  no cluster named",
         "  Why:  the inventory holds 7 clusters, by their cassandra_cluster_name",
-        "  cluster group  cluster name  hosts",
-        "  audit          Audit             8",
-        "  billing        Billing          12",
-        "  events         Events           20",
-        "  ledger         Ledger           24",
-        "  orders         Orders           18",
-        "  payments       Payments          6",
-        "  search         Search           12",
+        "  cluster group  hosts  cluster name",
+        "  audit              8  Audit",
+        "  billing           12  Billing",
+        "  events            20  Events",
+        "  ledger            24  Ledger",
+        "  orders            18  Orders",
+        "  payments           6  Payments",
+        "  search            12  Search",
         "  Nothing read on the nodes, nothing written.",
         "WAY OUT  either:",
         "  1. re-import one cluster of the inventory, its group in front of the command:",
@@ -138,7 +155,7 @@ def test_the_stop_before_any_node_is_read():
     # the current dir
     two = [["a", "A", hosts(2)], ["b", "B", hosts(3)]]
     lines = cassandra_import_clusters_stop(two)
-    assert lines[4] == "  b              B                 3"
+    assert lines[4] == "  b                  3  B"
     assert lines[8:] == [
         "     CASSANDRA_CLUSTER=<cluster group> \\",
         "       ansible-playbook community.cassandra.import_cluster -e import_force=true",
@@ -154,7 +171,15 @@ def test_the_stop_before_any_node_is_read():
     assert lines[9] == "       ansible-playbook community.cassandra.import_cluster -e import_force=true"
     # a long group name and a big cluster: the columns follow, still within 79
     lines = cassandra_import_clusters_stop([["a" * 40, "A", hosts(1200)], ["b", "B", hosts(2)]])
-    assert lines[3:5] == ["  " + "a" * 40 + "  A              1200", "  b" + " " * 41 + "B                 2"]
+    assert lines[3:5] == ["  " + "a" * 40 + "   1200  A", "  b" + " " * 41 + "    2  B"]
+    assert max(len(line) for line in lines) <= 79
+    # a long name too (audit round 3): its number on its group's line, the name going on under itself
+    lines = cassandra_import_clusters_stop([["orders_eu_west_primary", "Orders " + "Europe West " * 6, hosts(150)],
+                                            ["b", "B", hosts(2)]])
+    assert lines[2:6] == ["  cluster group           hosts  cluster name",
+                          "  orders_eu_west_primary    150  Orders Europe West Europe West Europe West",
+                          "                                 Europe West Europe West Europe West",
+                          "  b                           2  B"], lines
     assert max(len(line) for line in lines) <= 79
 
 
@@ -163,7 +188,7 @@ def test_the_stop_on_given_nodes_of_two_rings():
     assert cassandra_import_rings_stop(["b1"], "a1", files=False) == [
         "STOPPED  import_cluster  nodes of several clusters",
         "  Why:  1 given node is not in the ring of a1",
-        "    b1",
+        "        b1",
         "  Nothing written.",
         "WAY OUT  give one node of one cluster:",
         "  ansible-playbook -i <node>, community.cassandra.import_cluster"]
@@ -174,12 +199,12 @@ def test_the_stop_on_given_nodes_of_two_rings():
     assert lines == [
         "STOPPED  import_cluster  nodes of several clusters",
         "  Why:  18 given nodes are not in the ring of orders-n01",
-        "    aud-1..aud-8",
-        "    pay-x1",
-        "    pay-x3",
-        "    pay-x5",
-        "    pay-y1",
-        "    and 6 more nodes",
+        "        aud-1..aud-8",
+        "        pay-x1",
+        "        pay-x3",
+        "        pay-x5",
+        "        pay-y1",
+        "        and 6 more nodes",
         "  Nothing written.",
         "WAY OUT  either:",
         "  1. give one node of one cluster:",
@@ -198,6 +223,13 @@ def test_the_stop_on_given_nodes_of_two_rings():
     # none apart (the task's message is templated when it passes too): no error
     assert cassandra_import_rings_stop([], "")[1] == "  Why:  0 given nodes are not in the ring of "
     many = cassandra_import_rings_stop(["n%d-x" % i for i in range(1, 201, 2)], "a" * 60)
-    at = [i for i, line in enumerate(many) if line == "    n1-x"][0]
-    assert many[at:at + 6] == ["    n1-x", "    n3-x", "    n5-x", "    n7-x", "    n9-x", "    and 95 more nodes"]
+    at = [i for i, line in enumerate(many) if line == "        n1-x"][0]
+    assert many[at:at + 6] == ["        n1-x", "        n3-x", "        n5-x", "        n7-x", "        n9-x", "        and 95 more nodes"]
     assert max(len(line) for line in many if "a" * 60 not in line) <= 79
+    # a long first name wrapped (audit round 3): under the Why, apart from the rows of the nodes not in its ring
+    lines = cassandra_import_rings_stop(["pay-%d.eu-west-1.compute.internal" % i for i in range(1, 30, 2)],
+                                        "orders-001.eu-west-1.compute.internal.example")
+    assert lines[1:5] == ["  Why:  15 given nodes are not in the ring of",
+                          "    orders-001.eu-west-1.compute.internal.example",
+                          "        pay-1.eu-west-1.compute.internal",
+                          "        pay-3.eu-west-1.compute.internal"], lines

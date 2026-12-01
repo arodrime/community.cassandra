@@ -50,10 +50,12 @@ options:
       - "Returns the clusters of the inventory when its hosts carry two C(cassandra_cluster_name) values or more (as
         the inventory gives them, not a node's fact), C([cluster group, cluster name, hosts]) each, sorted by group
         (the group of exactly the hosts with that name), else an empty list: also when a name is not one group's
-        hosts exactly (two groups, part of one, a spelling of one host), the rings telling then. The hosts
-        without a C(cassandra_cluster_name) (C(monitoring)) are left out, and so are those with the one every host
-        inherits (the C(all) group's, a C(monitoring) host's too). import_cluster stops on them, before any node
-        is read, when no cluster is named."
+        hosts exactly (two groups, part of one, a spelling of one host) or is the hosts of a datacenter or rack
+        group of another (C(prod_dc2) of C(prod)), the rings telling then. The hosts without a
+        C(cassandra_cluster_name) (C(monitoring)) are left out, and so are those marked
+        C(cassandra_node_state=absent) and those with the one every host inherits (the C(all) group's, a
+        C(monitoring) host's too). import_cluster stops on them, before any node is read, when no cluster is
+        named."
     type: bool
     default: false
     version_added: 3.0.0
@@ -264,8 +266,9 @@ def clusters_named(groups, cluster_name, inherited=None):
     """groups: {name: [hosts]}; cluster_name(host): its cassandra_cluster_name (UNKNOWN when only the node knows it);
     inherited: the one every host inherits (the all group's: no cluster's own, a monitoring host has it too)
     -> [[group, cluster name, hosts]] when the hosts carry two names or more, each name the hosts of one group
-    exactly (its group, sorted by group), else [] (a name in two groups, on part of one, or two names in one group:
-    not proven several clusters, the rings tell as before)."""
+    exactly (its group, sorted by group), else [] (a name in two groups, on part of one, or two names in one group,
+    or a name on a part of a group laid out as the import writes it, <group>_<dc>: not proven several clusters, the
+    rings tell as before)."""
     by_name = {}
     for host in sorted(set(h for hosts in _candidates(groups).values() for h in hosts)):
         name = cluster_name(host)
@@ -277,6 +280,10 @@ def clusters_named(groups, cluster_name, inherited=None):
         rows = [[_named(name, groups, cluster_name, by_hosts=True), name, hosts] for name, hosts in by_name.items()]
     except ValueError:
         return []
+    cands = _candidates(groups)
+    if any(cands[group] < cands[other] and group.startswith(other + "_") for group, dummy, dummy in rows
+           for other in cands):
+        return []  # (a datacenter or rack of one cluster with a name of its own: a stale or hand-edited one)
     return sorted(rows)
 
 
@@ -390,7 +397,9 @@ class LookupModule(LookupBase):
                 inherited = self._templar.template(inherited) if isinstance(inherited, str) else inherited
             except AnsibleError:
                 inherited = None
-            return clusters_named(groups, lambda host: read(host, "cassandra_cluster_name"),
+            # (a host marked absent: no longer part of a cluster, as the cassandra_nodes lookup reads them)
+            return clusters_named(groups, lambda host: None if read(host, "cassandra_node_state") == "absent"
+                                  else read(host, "cassandra_cluster_name"),
                                   inherited=None if isinstance(inherited, Undefined) else inherited)
         try:
             if refused == EMPTY:  # said with the clusters found, as when none is named

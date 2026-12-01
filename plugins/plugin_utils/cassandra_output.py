@@ -229,10 +229,9 @@ def nodes(names, keep_order=False, full=False, all_nodes=None, most=None):
     return ("%d nodes: %s" % (len(names), text)) if len(names) > 5 or left else text
 
 
-def ranges(names, most=None):
-    """Node names sorted, 3 or more consecutive numbered ones as a range (node1..node5, node7), with no "N nodes: "
-    first; most: that many names or ranges at most, then "and <the names left> more"."""
-    return _ranges(sorted(set(str(n) for n in names or []), key=_natural), most)
+def ranges(names):
+    """Node names sorted, 3 or more consecutive numbered ones as a range (node1..node5, node7), never counted."""
+    return _ranges(sorted(set(str(n) for n in names or []), key=_natural))
 
 
 def range_rows(names, most=None):
@@ -242,10 +241,9 @@ def range_rows(names, most=None):
     return shown + (["and %d more" % left] if left else [])
 
 
-def _ranges(names, most=None):
-    """Names in the order given, 3 or more consecutive numbered ones as a range; most: as ranges()."""
-    shown, left = _parts(names, most)
-    return ", ".join(shown) + (" and %d more" % left if left else "")
+def _ranges(names):
+    """Names in the order given, 3 or more consecutive numbered ones as a range."""
+    return ", ".join(_parts(names)[0])
 
 
 def _parts(names, most=None):

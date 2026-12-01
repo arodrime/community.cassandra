@@ -140,8 +140,8 @@ def test_several_clusters_none_named_stop_before_any_node(tmp_path):
     lines = [line for line in output.splitlines() if line.strip("= ")]
     assert lines[:3] == ["STOPPED  import_cluster  no cluster named",
                          "  Why:  the inventory holds 7 clusters, by their cassandra_cluster_name",
-                         "  cluster group  cluster name  hosts"], output
-    assert "  orders         Orders           18" in lines and "  payments       Payments          6" in lines
+                         "  cluster group  hosts  cluster name"], output
+    assert "  orders            18  Orders" in lines and "  payments           6  Payments" in lines
     assert lines[-6:] == ["     CASSANDRA_CLUSTER=<cluster group> \\",
                           "       ansible-playbook community.cassandra.import_cluster \\",
                           "         -e import_force=true --check --diff",
@@ -197,6 +197,18 @@ def test_one_cluster_named_or_alone_still_read(tmp_path):
     one = clusters(SEVEN[:1]).replace("orders-n02: {}", "orders-n02: {cassandra_cluster_name: orders}")
     rc, output = run_on(tmp_path, one)
     assert "no cluster named" not in output and "Reading the ring from 18 nodes: " in output, output
+    # audit round 3: a retired cluster's hosts kept marked absent (cassandra_node_state: absent) are no cluster: one
+    # cluster left, read as v3.0.0-rc5 did (it never reads them)
+    legacy = "    legacy:\n      vars:\n        cassandra_cluster_name: Legacy\n        cassandra_node_state: absent\n" \
+        "      hosts:\n        old1: {}\n        old2: {}\n"
+    rc, output = run_on(tmp_path, clusters(SEVEN[:1], legacy))
+    assert "no cluster named" not in output and "Reading the ring from 18 nodes: " in output, output
+    # one datacenter of one cluster with a stale name of its own (prod_dc2): no cluster of its own, read as before
+    stale = clusters(SEVEN[:1]).replace("            orders-n18: {}\n", "            orders-n18: {}\n"
+                                        "        orders_dc2:\n          vars:\n            cassandra_cluster_name: Old\n"
+                                        "          hosts:\n            orders-n19: {}\n            orders-n20: {}\n")
+    rc, output = run_on(tmp_path, stale)
+    assert "no cluster named" not in output and "Reading the ring from 20 nodes: " in output, output
     # several clusters by hand, no cassandra_cluster_name in the inventory: every host read, the rings tell (as before)
     rc, output = run_on(tmp_path, clusters(SEVEN[:2]).replace("        cassandra_cluster_name: ", "        x_name: "))
     assert "no cluster named" not in output and "Reading the ring from 24 nodes: " in output, output

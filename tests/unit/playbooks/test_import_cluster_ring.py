@@ -149,8 +149,9 @@ def test_stops_on_nodes_of_several_clusters(monkeypatch):
                  "ansible_inventory_sources": ["b1,", "a1,"], "ansible_check_mode": False, "ansible_diff_mode": False}
     lines = screen(stop, variables)
     assert lines[:9] == ["STOPPED  import_cluster  nodes of several clusters",
-                         "  Why:  20 given nodes are not in the ring of a1", "    b1", "    b3", "    b5", "    b7", "    b9",
-                         "    and 15 more nodes", "  Nothing written."]
+                         "  Why:  20 given nodes are not in the ring of a1",
+                         "        b1", "        b3", "        b5", "        b7", "        b9",
+                         "        and 15 more nodes", "  Nothing written."]
     assert lines[9:] == ["WAY OUT  give one node of one cluster:",
                          "  ansible-playbook -i <node>, community.cassandra.import_cluster"]
     variables.update(ansible_inventory_sources=[PLAYBOOK], ansible_check_mode=True, ansible_diff_mode=True)
