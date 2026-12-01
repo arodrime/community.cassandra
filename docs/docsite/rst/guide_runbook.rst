@@ -6,8 +6,8 @@ Taking over a cluster: the runbook
 Seven steps take a running cluster into an inventory, give its nodes one value of each setting that differs, and
 end with the nodes and the inventory in sync. Each step is a command or two. The screens below are real ones, from a
 3-node test cluster (``demo_cluster``: ``dr-n1``, ``dr-n2``, ``dr-n3``), cut where it says ``(...)``.
-A value too long for its column is shown whole under its row, its row named (``now (group 2): <value>``), or
-in the line of the file under it.
+On the change screens (drift, drift_fix, apply_config), a value too long for its column is shown whole under its
+row, its row named (``now (group 2): <value>``), or in the line of the file under it.
 
 Before you start, in the directory you run the playbooks from:
 
@@ -15,8 +15,8 @@ Before you start, in the directory you run the playbooks from:
 - a ``given.yml`` with one node of the cluster at least (the others are found in its ring) and how to reach it;
 - ``git``: the inventory is kept in a git repository, so that each change is reviewed with ``git diff``.
 
-Each screen starts with a verdict line. A stop says why, then ``WAY OUT`` and the command to run: nothing else is
-needed to go on. Nothing on the nodes changes before step 6.
+Each screen starts with a verdict line. A stop says why and what to run: ``WAY OUT`` on drift_fix and apply_config,
+``TODO`` (with ``To pass:`` under a failed self-check) on the import. Nothing on the nodes changes before step 6.
 
 .. contents::
    :local:
@@ -44,8 +44,8 @@ It reads every node (its packages, the running Cassandra, its config files) and 
 they are. DIFFERENT ON SOME NODES lists the settings the nodes do not share: step 4 deals with them. The import
 says what it imported, nothing more: what deserves a look on the cluster itself is drift's (step 3).
 
-**If it stops:** the screen says on which node and why; run its ``WAY OUT`` (a node to reach, a login to give), then
-this step again.
+**If it stops:** the screen says on which node and why; do its ``TODO`` (a node to reach, a login to give, or one of
+the ``To pass:`` options under ``SELF-CHECK FAILED``), then this step again.
 
 
 2. Import
@@ -56,11 +56,13 @@ this step again.
    $ ansible-playbook -i given.yml community.cassandra.import_cluster
    $ git init && git add inventories && git commit -m "import of demo_cluster"
 
-The same screen, the inventory written: ``inventories/demo_cluster.yml`` (the hosts), ``group_vars/demo_cluster/``
-(what most nodes have) and ``host_vars/<node>/`` (what one node has of its own). Commit it: every later step is
-reviewed against this commit.
+The same screen, the inventory written: ``inventories/demo_cluster.yml`` (the hosts), ``group_vars/demo_cluster*/``
+(``demo_cluster/``: what most nodes have; ``demo_cluster_<dc>/`` and ``demo_cluster_<dc>_<rack>/``: each DC's and
+rack's) and ``host_vars/<node>/`` (what one node has of its own). Commit it: every later step is reviewed against
+this commit.
 
-**Read:** WHAT TO DO NEXT, at the end. Its ``apply_config --check --diff`` is step 6.
+**Read:** WHAT TO DO NEXT, at the end. Its ``apply_config --check --diff`` is step 6; its ``topology --check`` says
+the ring and the keyspaces match the inventory (expected: nothing to do).
 
 
 3. Look at the differences: drift
@@ -152,22 +154,25 @@ Find a setting
 
 You know the ``cassandra.yaml`` key; the role's template shows the variable that sets it (and, for a setting
 commented out in the stock file, the stock line). The role's defaults give its default; ``grep`` then finds it in
-the inventory (``<collections path>``: ``ansible-galaxy collection list community.cassandra``)::
+the inventory (``<collections path>``: the ``# .../ansible_collections`` line that
+``ansible-galaxy collection list community.cassandra`` prints above the version you run)::
 
-   $ R=<collections path>/ansible_collections/community/cassandra/roles/cassandra_config
+   $ R=<collections path>/community/cassandra/roles/cassandra_config
    $ grep -n -B1 -A3 'file_cache_size:' $R/templates/5.0/cassandra.yaml.j2
    806-{% if cassandra_file_cache_size %}
    807:file_cache_size: {{ cassandra_file_cache_size }}
    808-{% else %}
    809:# file_cache_size: 512MiB
    810-{% endif %}
+   (...)
    $ grep -n '^cassandra_file_cache_size:' $R/defaults/main.yml
    237:cassandra_file_cache_size: ""  # e.g. 512MiB
    $ grep -Rnw cassandra_file_cache_size inventories
 
 Use the series directory of your cluster (``4.0``, ``4.1`` or ``5.0``). A key no variable covers goes in
-``cassandra_extra_settings`` (``<key>: <value>`` under it, in the cluster's ``group_vars``). ``RUNBOOK.md``
-(``help -e help_write=true``) gives the same commands with your paths.
+``cassandra_extra_settings`` (``<key>: <value>`` under it, in the cluster's ``group_vars``).
+``ansible-playbook community.cassandra.help -e help_write=true`` writes ``inventories/RUNBOOK.md`` with the same
+commands and your paths; commit it (drift_fix warns about a file not in git).
 
 
 4. Align the inventory: drift_fix
@@ -296,14 +301,17 @@ new, remove it) then edit by hand.
      at once: all 3 nodes
      dr-n1, dr-n3  would apply, no restart (the role's header line added: a
                    comment, no setting changes)
-     dr-n2         would apply, no restart (logback.xml read again by logback
-                   (scan); the role's header line added: a comment, no setting
+     dr-n2         would apply, no restart (logback rereads logback.xml: its
+                   scan; the role's header line added: a comment, no setting
                    changes)
 
 **Read:** WHAT HAPPENS: which nodes change, at once or one at a time, and whether a node restarts. ``--diff`` adds
 each file's lines; the full diff is always in the report. Then the real run asks before it changes anything (the
 line above the question names the cluster): answer ``yes``. The table's group numbers are this
 screen's own (here ``group 2`` is ``dr-n2``): read the groups under the table.
+
+The real run's first lines give the resume line: interrupted after a node started (Ctrl+C, a lost connection), run
+the same command with ``-e cassandra_rolling_resume=true``.
 
 **If it stops:** its ``WAY OUT`` says what to do; nothing was changed on the node it names.
 
@@ -318,7 +326,7 @@ screen's own (here ``group 2`` is ``dr-n2``): read the groups under the table.
 
 drift now says ``in sync`` and BETWEEN NODES has no setting left (or only those you chose to keep). The import
 reads the cluster again (``-e import_force=true``: over the inventory it wrote, ``--check``: writing nothing) and
-says ``unchanged:`` for its files: the inventory is what it would write. Warnings that drift or apply_config
-print (a seed count, a heap setting) stay until you act on them; they do not change ``in sync``.
+says ``unchanged:`` for its files: the inventory is what it would write. Warnings that apply_config prints
+(a seed count) and drift's WORTH A LOOK (a heap setting) stay until you act on them; they do not change ``in sync``.
 
 Keep doing it: drift after any hand change on a node, and before any change of the inventory.
