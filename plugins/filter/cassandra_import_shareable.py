@@ -387,8 +387,10 @@ def stock_file_names():
     """The names of the files the roles write (their templates': cassandra-env.sh, jvm11-server.options...) -> frozenset."""
     names = set()
     for role in sorted(os.listdir(ROLES)):
-        for top, dirs, files in os.walk(os.path.join(ROLES, role, "templates")):
-            names.update(re.sub(r"\.j2$", "", name) for name in files if "." in re.sub(r"\.j2$", "", name))
+        for path in role_files(os.path.join(ROLES, role, "templates"), (".j2",)):
+            name = re.sub(r"\.j2$", "", os.path.basename(path))
+            if "." in name:
+                names.add(name)
     return frozenset(names)
 
 

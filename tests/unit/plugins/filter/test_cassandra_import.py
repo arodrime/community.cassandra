@@ -1985,7 +1985,7 @@ def test_ignored_vars_skip_an_editor_swap_file_in_the_tasks(monkeypatch, tmp_pat
 def _editor_files(folder, stem):
     """An emacs lock (a dangling link), a vim swap file and a backup, next to the real file stem, in folder."""
     (folder / (".#" + stem)).symlink_to("user@host.1234:1700000000")
-    (folder / ("." + stem + ".swp")).write_bytes(b"b0VIM 9.0\xff\xfe\x00 cassandra_from_swap | bool /var/swp/x")
+    (folder / ("." + stem + ".swp")).write_bytes(b"b0VIM 9.0\xff\xfe\x00 cassandra_from_swap | bool /var/swp/x -Dorg.apache.cassandra.swp=1")
     (folder / (stem + "~")).write_bytes(b"\xff cassandra_from_backup | bool /var/backup/x")
 
 
@@ -2034,15 +2034,18 @@ def test_stock_names_skip_editor_files(monkeypatch, tmp_path):
     (templates / "x.yml.j2").write_bytes(u"# été\ndir: /var/real/x\n-Dorg.apache.cassandra.real=1\n".encode("utf-8"))
     _editor_files(templates, "x.yml.j2")
     monkeypatch.setattr(shareable, "ROLES", str(tmp_path))
-    for f in (shareable.stock_path_parts, shareable.stock_dotted_names):
+    cached = (shareable.stock_path_parts, shareable.stock_dotted_names, shareable.stock_file_names)
+    for f in cached:
         f.cache_clear()
     try:
         parts = shareable.stock_path_parts()
         assert "real" in parts and "x.yml" in parts
         assert not {"swp", "backup", ".#x.yml.j2", "x.yml.j2~", ".x.yml.j2.swp"} & parts
         assert all("swp" not in n and "backup" not in n for n in shareable.stock_dotted_names())
+        names = shareable.stock_file_names()
+        assert "x.yml" in names and not {".#x.yml", "x.yml.j2~", ".x.yml.j2.swp"} & names
     finally:
-        for f in (shareable.stock_path_parts, shareable.stock_dotted_names):
+        for f in cached:
             f.cache_clear()
 
 
