@@ -1,3 +1,3 @@
 ---
 bugfixes:
-- "import_cluster playbook - an editor's file left in the cassandra_config role's ``templates`` or ``tasks`` (a vim ``.swp``, a ``~`` backup) is no longer read as a template: the import failed at the task ``Lay out again over your own variables`` with a ``UnicodeDecodeError``. The role's templates and tasks are read as UTF-8."
+- "import_cluster playbook - an editor's file left in the cassandra_config role's ``templates`` or ``tasks`` (a vim ``.swp``, a ``~`` backup) is no longer read by the import: it failed at the task ``Lay out again over your own variables`` with a ``UnicodeDecodeError``. The role's templates and tasks are read as UTF-8."

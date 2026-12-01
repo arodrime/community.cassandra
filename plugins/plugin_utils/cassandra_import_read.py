@@ -39,7 +39,7 @@ from ansible_collections.community.cassandra.plugins.plugin_utils import cassand
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import ROLE, SERIES, value_shown
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_secrets
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file, role_files
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_template_lines import (
     TOP_KEY, added_lines, branches, fold, templated, top_key)
 
@@ -784,9 +784,10 @@ def _carried(name, series, tpl, lines):
     # examples commented out aside)
     options = {"-Xms", "-Xmx", "-Xmn", "-Xss"}
     folder = os.path.join(ROLE, "templates", SERIES[series])
-    for f in sorted(os.listdir(folder)):
+    for path in role_files(folder, (".j2",)):
+        f = os.path.basename(path)
         if f == "cassandra-env.sh.j2" or f.endswith("-server.options.j2"):
-            with open(os.path.join(folder, f), encoding="utf-8") as text:
+            with open(path, encoding="utf-8") as text:
                 for line in text.read().split("\n"):
                     if any(o in line for o in JMX_TLS_OPTIONS):
                         continue

@@ -1960,6 +1960,7 @@ def test_template_keys_skip_an_editor_swap_file_and_read_utf8(monkeypatch, tmp_p
     (folder / "cassandra.yaml.j2").write_bytes(u"# été\ncluster_name: {{ cassandra_cluster_name }}\n".encode("utf-8"))
     (folder / ".cassandra.yaml.j2.swp").write_bytes(b"b0VIM 9.0\xff\xfe\x00 {{ cassandra_from_swap }}")
     (folder / "cassandra.yaml.j2~").write_bytes(b"\xff {{ cassandra_from_backup }}")
+    (folder / ".#cassandra.yaml.j2").symlink_to("user@host.1234:1700000000")  # an emacs lock: a link to nothing
     monkeypatch.setattr(import_layout, "ROLE", str(tmp_path))
     monkeypatch.setattr(import_layout, "_TEMPLATE_KEYS", [])
     monkeypatch.setattr(import_layout, "open", _ascii_open, raising=False)
@@ -1974,10 +1975,75 @@ def test_ignored_vars_skip_an_editor_swap_file_in_the_tasks(monkeypatch, tmp_pat
     (tmp_path / "tasks").mkdir()
     (tmp_path / "tasks" / "main.yml").write_bytes(u"# été\n- debug: var=cassandra_config_backup\n".encode("utf-8"))
     (tmp_path / "tasks" / ".main.yml.swp").write_bytes(b"b0VIM 9.0\xff\xfe\x00 cassandra_config_confirm")
+    (tmp_path / "tasks" / ".#main.yml").symlink_to("user@host.1234:1700000000")  # an emacs lock: a link to nothing
     monkeypatch.setattr(import_config, "ROLE", str(tmp_path))
     monkeypatch.setattr(import_config, "open", _ascii_open, raising=False)
     names = ["cassandra_cluster_name", "cassandra_config_backup", "cassandra_config_confirm"]
     assert cassandra_config_ignored_vars(names, "50x") == ["cassandra_config_confirm"]
+
+
+def _editor_files(folder, stem):
+    """An emacs lock (a dangling link), a vim swap file and a backup, next to the real file stem, in folder."""
+    (folder / (".#" + stem)).symlink_to("user@host.1234:1700000000")
+    (folder / ("." + stem + ".swp")).write_bytes(b"b0VIM 9.0\xff\xfe\x00 cassandra_from_swap | bool /var/swp/x")
+    (folder / (stem + "~")).write_bytes(b"\xff cassandra_from_backup | bool /var/backup/x")
+
+
+def test_carried_lines_skip_an_editor_lock_in_the_templates(monkeypatch, tmp_path):
+    """(the import of cassandra-env.sh's extra lines) an emacs lock next to the JVM options templates: not opened."""
+    real = os.path.join(import_read.ROLE, "templates", "5.0")
+    folder = tmp_path / "templates" / "5.0"
+    folder.mkdir(parents=True)
+    for name in os.listdir(real):
+        (folder / name).symlink_to(os.path.join(os.path.abspath(real), name))
+    _editor_files(folder, "jvm17-server.options.j2")
+    monkeypatch.setattr(import_read, "ROLE", str(tmp_path))
+    assert import_read._carried("cassandra-env.sh", "50x", [], ['JVM_OPTS="$JVM_OPTS -Dsite.flag=1"'])
+    assert not import_read._carried("cassandra-env.sh", "50x", [], ['JVM_OPTS="$JVM_OPTS -Xmx2G"'])
+
+
+def test_bool_read_settings_skip_editor_files(monkeypatch, tmp_path):
+    """(drift) an editor's lock, swap and backup files in the roles and playbooks: not opened, not read."""
+    from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_import_common as common
+    tasks = tmp_path / "roles" / "r" / "tasks"
+    tasks.mkdir(parents=True)
+    (tasks / "main.yml").write_bytes(u"# été\nwhen: cassandra_x | bool\n".encode("utf-8"))
+    _editor_files(tasks, "main.yml")
+    (tmp_path / "playbooks").mkdir()
+    _editor_files(tmp_path / "playbooks", "site.yml")
+    monkeypatch.setattr(common, "COLLECTION", str(tmp_path))
+    common.bool_read_settings.cache_clear()
+    try:
+        assert common.bool_read_settings() == frozenset(["cassandra_x"])
+    finally:
+        common.bool_read_settings.cache_clear()
+
+
+def test_stock_names_skip_editor_files(monkeypatch, tmp_path):
+    """(the shareable copy) an editor's lock, swap and backup files in a role's templates: neither their paths nor
+    their names are stock ones."""
+    from ansible_collections.community.cassandra.plugins.filter import cassandra_import_shareable as shareable
+    for role in os.listdir(shareable.ROLES):  # (the real roles, but for cassandra_config's templates)
+        if role != "cassandra_config":
+            (tmp_path / role).symlink_to(os.path.abspath(os.path.join(shareable.ROLES, role)))
+    for kind in ("defaults", "vars"):
+        (tmp_path / "cassandra_config" / kind).parent.mkdir(exist_ok=True)
+        (tmp_path / "cassandra_config" / kind).symlink_to(os.path.abspath(os.path.join(shareable.ROLES, "cassandra_config", kind)))
+    templates = tmp_path / "cassandra_config" / "templates"
+    templates.mkdir(parents=True)
+    (templates / "x.yml.j2").write_bytes(u"# été\ndir: /var/real/x\n-Dorg.apache.cassandra.real=1\n".encode("utf-8"))
+    _editor_files(templates, "x.yml.j2")
+    monkeypatch.setattr(shareable, "ROLES", str(tmp_path))
+    for f in (shareable.stock_path_parts, shareable.stock_dotted_names):
+        f.cache_clear()
+    try:
+        parts = shareable.stock_path_parts()
+        assert "real" in parts and "x.yml" in parts
+        assert not {"swp", "backup", ".#x.yml.j2", "x.yml.j2~", ".x.yml.j2.swp"} & parts
+        assert all("swp" not in n and "backup" not in n for n in shareable.stock_dotted_names())
+    finally:
+        for f in (shareable.stock_path_parts, shareable.stock_dotted_names):
+            f.cache_clear()
 
 
 def test_layout_over_a_stock_50_pattern_alone():

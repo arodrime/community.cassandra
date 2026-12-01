@@ -1,0 +1,3 @@
+---
+bugfixes:
+- "drift playbook, import_cluster playbook - an editor's file left in the roles or playbooks (an emacs ``.#`` lock, a vim ``.swp``, a ``~`` backup) is no longer read: drift and the import failed on an emacs lock (a link to nothing), and the shareable report took the paths and names in such files for stock ones (shown in clear). Only the ``*.yml`` and ``*.j2`` files are read, as UTF-8."

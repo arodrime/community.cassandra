@@ -29,7 +29,7 @@ from ansible_collections.community.cassandra.plugins.filter import cassandra_jvm
 from ansible_collections.community.cassandra.plugins.filter.cassandra_settings import (
     QUANTITY_KEYS, canonical_quantity, former_names, former_value, yaml_rejected)
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_jvm_options as jvm
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file, role_files
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import (
     ALWAYS, APPENDERS, as_text, AUDIT_PARAMETERS, branch_not_run_note, BY_PATH, role_default, earlier_env,
     earlier_env_not_shown, END_KEYS, env_cmdline, extra_settings, G1_TUNING, HEAP_OPTIONS, IDENTITY, IDENTITY_OPTIONAL,
@@ -589,10 +589,7 @@ def cassandra_config_ignored_vars(names, cassandra_version):
     for key, value in role_file("cassandra_config", "vars").items():
         if key not in VARS_BY_SERIES:
             used.update(re.findall(r"\b(cassandra_\w+)", str(value)))
-    tasks_dir = os.path.join(ROLE, "tasks")
-    for name in os.listdir(tasks_dir):
-        if not name.endswith(".yml") or name.startswith("."):  # an editor's swap, backup or lock file
-            continue
-        with open(os.path.join(tasks_dir, name), encoding="utf-8") as f:
+    for path in role_files(os.path.join(ROLE, "tasks"), (".yml",)):
+        with open(path, encoding="utf-8") as f:
             used.update(re.findall(r"\b(cassandra_\w+)", f.read()))
     return sorted(n for n in names if n in role_vars and n not in used)

@@ -26,7 +26,7 @@ import yaml
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import written_for
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_layout import group_chains
 from ansible_collections.community.cassandra.plugins.filter.cassandra_settings import LATER_STOCK
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import ROLES
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import ROLES, role_files
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import mask
 
@@ -374,12 +374,11 @@ def stock_path_parts():
                  "cqlsh", "nodetool", "sstableloader", "keystore", "truststore", "rc.local") + STOCK_TUNED)
     for role in sorted(os.listdir(ROLES)):
         for kind in ("defaults", "vars", "templates"):
-            for top, dirs, files in os.walk(os.path.join(ROLES, role, kind)):
-                for name in files:
-                    with open(os.path.join(top, name), encoding="utf-8", errors="replace") as f:
-                        for path in re.findall(r"(?<![\w.])/[\w.@+-]+(?:/[\w.@+-]+)*", f.read()):
-                            parts.update(p for p in path.split("/") if p)
-                    parts.add(re.sub(r"\.j2$", "", name))
+            for name in role_files(os.path.join(ROLES, role, kind)):
+                with open(name, encoding="utf-8", errors="replace") as f:
+                    for path in re.findall(r"(?<![\w.])/[\w.@+-]+(?:/[\w.@+-]+)*", f.read()):
+                        parts.update(p for p in path.split("/") if p)
+                parts.add(re.sub(r"\.j2$", "", os.path.basename(name)))
     return frozenset(parts)
 
 
@@ -483,11 +482,10 @@ def stock_dotted_names():
     prefix is not one): the stock JVM properties and kernel settings (_stock_names), the role's logback names, the
     class names and -D properties its templates write -> frozenset (each also as -D<name>)."""
     names = set(_stock_names()) | set(stock_xml_names()) | set(STOCK_NAMES)
-    for top, dirs, files in os.walk(os.path.join(ROLES, "cassandra_config", "templates")):
-        for name in files:
-            with open(os.path.join(top, name), encoding="utf-8", errors="replace") as f:
-                names.update(m.group(0) for m in DOTTED_NAME.finditer(f.read())
-                             if re.sub(r"^-D", "", m.group(0)).startswith(STOCK_DOTTED))
+    for name in role_files(os.path.join(ROLES, "cassandra_config", "templates")):
+        with open(name, encoding="utf-8", errors="replace") as f:
+            names.update(m.group(0) for m in DOTTED_NAME.finditer(f.read())
+                         if re.sub(r"^-D", "", m.group(0)).startswith(STOCK_DOTTED))
     return frozenset(names | set("-D" + n for n in names if not n.startswith("-D")))
 
 

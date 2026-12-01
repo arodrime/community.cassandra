@@ -30,6 +30,7 @@ import jinja2
 from ansible.errors import AnsibleFilterError, AnsibleUndefinedVariable
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_secrets
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_files, source_file
 
 
 ROLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "roles", "cassandra_config")
@@ -79,18 +80,20 @@ def as_bool(value):
     return value
 
 
+# the collection's top directory (its roles and playbooks)
+COLLECTION = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+
+
 @functools.lru_cache(maxsize=None)
 def bool_read_settings():
     """The settings the roles and playbooks read with Ansible's bool filter (x | bool, x | default(y) | bool): their
     sources say it (a templated default too), not the type of the default."""
-    top = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+    top = COLLECTION
     found = set()
-    for base, dummy, names in os.walk(os.path.join(top, "roles")):
-        for name in names:
-            if name.endswith((".yml", ".yaml", ".j2")):
-                found |= _bool_reads(os.path.join(base, name))
+    for path in role_files(os.path.join(top, "roles")):
+        found |= _bool_reads(path)
     for name in os.listdir(os.path.join(top, "playbooks")):
-        if name.endswith(".yml"):
+        if source_file(name, (".yml",)):
             found |= _bool_reads(os.path.join(top, "playbooks", name))
     return frozenset(found)
 

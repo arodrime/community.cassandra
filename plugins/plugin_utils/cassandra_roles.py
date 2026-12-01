@@ -20,6 +20,25 @@ def _loaded(role, kind):
         return yaml.safe_load(f)
 
 
+SOURCES = (".yml", ".yaml", ".j2")
+
+
+def source_file(name, exts=SOURCES):
+    """Whether the file name is one of the collection's own (a *.yml task or variables file, a *.j2 template: exts),
+    not an editor's lock, swap or backup file (.#main.yml, a link to nothing; .main.yml.swp; main.yml~)."""
+    return name.endswith(exts) and not name.startswith(".")
+
+
+def role_files(top, exts=SOURCES):
+    """The paths of the collection's own files under the directory top (source_file), its subdirectories too,
+    sorted: what the filters read of the roles, never an editor's file."""
+    out = []
+    for base, dirs, names in os.walk(top):
+        dirs.sort()
+        out += [os.path.join(base, name) for name in sorted(names) if source_file(name, exts)]
+    return out
+
+
 def role_file(role, kind="defaults"):
     """A role's defaults/main.yml (kind: defaults) or vars/main.yml (vars) as YAML reads it, a copy of its own
     (the caller may change it): each file is read once. role_file("cassandra_config")["cassandra_heap_size"] -> ''."""

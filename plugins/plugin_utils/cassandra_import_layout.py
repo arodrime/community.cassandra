@@ -45,7 +45,7 @@ from ansible.module_utils.parsing.convert_bool import boolean
 from ansible_collections.community.cassandra.plugins.filter.cassandra_repository_import import SERIES_TOKEN
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_secrets
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file, roles_with_defaults
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file, role_files, roles_with_defaults
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import ALWAYS, RACKDC
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import (
     ADDRESSES, HOSTNAME, IMPORTED, IMPORTED_FOR, IPV4, KEEP, MISSING, ROLE, SET_UP_BY_THE_ROLES, value_shown,
@@ -874,12 +874,9 @@ def _template_keys():
     it does not write there is at the collection's default on the node."""
     if not _TEMPLATE_KEYS:
         keys = set()
-        for top, dummy, files in os.walk(os.path.join(ROLE, "templates")):
-            for name in files:
-                if not name.endswith(".j2") or name.startswith("."):  # an editor's swap, backup or lock file
-                    continue
-                with open(os.path.join(top, name), encoding="utf-8", errors="replace") as f:
-                    keys.update(re.findall(r"\b(cassandra_\w+)", f.read()))
+        for path in role_files(os.path.join(ROLE, "templates"), (".j2",)):
+            with open(path, encoding="utf-8") as f:
+                keys.update(re.findall(r"\b(cassandra_\w+)", f.read()))
         _TEMPLATE_KEYS.append(keys - set(NOT_READ))
     return _TEMPLATE_KEYS[0]
 
