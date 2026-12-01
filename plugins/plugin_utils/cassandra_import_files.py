@@ -1438,9 +1438,9 @@ def cassandra_import_clusters_stop(clusters, inventory=None, default_inventory=N
                                    diff=False, width=79):
     """[[cluster group, cluster name, hosts]] of an inventory none is named in (lookup
     community.cassandra.cassandra_hosts, clusters=true) -> the STOPPED screen of the import, before any node is
-    read: a row per cluster and its number of hosts (a cluster name no group holds alone: its group "(none)"), then
+    read: a row per cluster and its number of hosts, then
     the WAY OUT (_import_ways: inventory, default_inventory, cwd, check, diff)."""
-    rows = [[str(group) or "(none)", str(name), str(len(hosts))] for group, name, hosts in clusters]
+    rows = [[str(group), str(name), str(len(hosts))] for group, name, hosts in clusters]
     room = max([len("hosts")] + [len(count) for dummy, dummy, count in rows])
     lines = ["STOPPED  import_cluster  no cluster named",
              "  Why:  the inventory holds %s, by their cassandra_cluster_name" % plural(len(rows), "cluster")]

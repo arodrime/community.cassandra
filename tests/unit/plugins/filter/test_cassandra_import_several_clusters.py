@@ -55,19 +55,55 @@ def test_one_cluster_name_read_as_before():
     assert clusters_named({}, {}.get) == []
 
 
-def test_each_cluster_by_its_group_or_none():
-    # several names: each with the group CASSANDRA_CLUSTER=<name> picks; a name no group holds alone: none
+def test_the_name_every_host_inherits_is_no_cluster():
+    """An all-level cassandra_cluster_name (group_vars/all.yml: Test Cluster) under one cluster's own: a monitoring
+    host has it too, no cluster of its own: no stop, read as v3.0.0-rc5 did (confirmation audit 2026-12-01)."""
+    groups, names = inventory(SIZES[:1], monitoring=["mon1"])
+    names["mon1"] = "Test Cluster"
+    assert [row[:2] for row in found(groups, names)] == [["monitoring", "Test Cluster"], ["orders", "Orders"]]
+    assert clusters_named(groups, names.get, inherited="Test Cluster") == []
+    # two clusters of their own still stop, the monitoring host left out
+    groups, names = inventory(SIZES[:2], monitoring=["mon1"])
+    names["mon1"] = "Test Cluster"
+    rows = clusters_named(groups, names.get, inherited="Test Cluster")
+    assert [[group, name, len(hosts)] for group, name, hosts in rows] == [["orders", "Orders", 18],
+                                                                         ["payments", "Payments", 6]]
+
+
+def test_each_cluster_by_the_group_of_its_hosts_or_none():
+    # several names: each with the group of exactly its hosts
     groups, names = inventory(SIZES[:2], linux=["orders-n01", "payments-n01"])
-    names["stray"] = "Stray"
-    groups["all"].append("stray")
-    groups["ungrouped"] = ["stray"]
-    groups["lone"] = ["stray", "mon1"]
-    rows = found(groups, names)
-    assert rows == [["orders", "Orders", 18], ["payments", "Payments", 6], ["", "Stray", 1]]
+    assert found(groups, names) == [["orders", "Orders", 18], ["payments", "Payments", 6]]
     # a host in two clusters' groups by mistake: still each name with its hosts
     groups, names = inventory(SIZES[:2])
     groups["payments"] = groups["payments"] + ["orders-n01"]
     assert [row[1:] for row in found(groups, names)] == [["Orders", 18], ["Payments", 6]]
+    # the group of its hosts, not a group of that name (prod > cassandra_prod, kafka_prod: CASSANDRA_CLUSTER=prod
+    # would read kafka_prod too; confirmation audit 2026-12-01)
+    groups = {"all": ["cp1", "cp2", "kp1", "cs1"], "prod": ["cp1", "cp2", "kp1"], "cassandra_prod": ["cp1", "cp2"],
+              "cassandra_prod_dc1": ["cp1", "cp2"], "kafka_prod": ["kp1"], "stage": ["cs1"],
+              "cassandra_stage": ["cs1"], "cassandra_stage_dc1": ["cs1"]}
+    names = {"cp1": "prod", "cp2": "prod", "cs1": "stage"}
+    assert found(groups, names) == [["cassandra_prod", "prod", 2], ["cassandra_stage", "stage", 1]]
+
+
+def test_a_name_not_one_groups_hosts_no_stop():
+    """A name that is not one group's hosts exactly proves no other cluster: no stop, the rings tell as in
+    v3.0.0-rc5 (confirmation audit 2026-12-01: one cluster stopped as 3 "(none)" rows)."""
+    # one cluster, its name spelled otherwise on some hosts (case, a trailing space)
+    groups = {"all": ["p1", "p2", "p3"], "prod": ["p1", "p2", "p3"], "prod_dc1": ["p1", "p2", "p3"]}
+    assert found(groups, {"p1": "Prod Cluster", "p2": "prod cluster", "p3": "Prod Cluster "}) == []
+    # a host of no group but ungrouped / of a group with others (a stray name)
+    groups, names = inventory(SIZES[:2])
+    names["stray"] = "Stray"
+    groups.update(lone=["stray", "mon1"])
+    groups["all"] += ["stray", "mon1"]
+    assert found(groups, names) == []
+    # two clusters with one name (prod, dr), a third named on part of its hosts
+    groups, names = inventory(SIZES[:3])
+    names.update((h, "Test Cluster") for h in groups["orders"] + groups["payments"])
+    names.update((h, None) for h in groups["ledger"][1:])
+    assert found(groups, names) == []
 
 
 def hosts(count):
@@ -100,9 +136,9 @@ def test_the_stop_before_any_node_is_read():
     assert max(len(line) for line in lines) <= 79
     # the run's own --check, --diff only (none: the commands that write); its -i unless the configuration's, from
     # the current dir
-    two = [["a", "A", hosts(2)], ["", "B", hosts(3)]]
+    two = [["a", "A", hosts(2)], ["b", "B", hosts(3)]]
     lines = cassandra_import_clusters_stop(two)
-    assert lines[4] == "  (none)         B                 3"
+    assert lines[4] == "  b              B                 3"
     assert lines[8:] == [
         "     CASSANDRA_CLUSTER=<cluster group> \\",
         "       ansible-playbook community.cassandra.import_cluster -e import_force=true",

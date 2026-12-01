@@ -181,6 +181,17 @@ def test_one_cluster_named_or_alone_still_read(tmp_path):
     linux += "    monitoring:\n      children:\n        monitoring_servers:\n          hosts:\n            graf1: {}\n"
     rc, output = run_on(tmp_path, clusters(SEVEN[:1], linux))
     assert "no cluster named" not in output and "Reading the ring from 19 nodes: graf1, orders-n01..orders-n18..." in output, output
+    # an all-level cassandra_cluster_name under the clusters' own: the monitoring host has it, no cluster of its own
+    # (confirmation audit 2026-12-01: it stopped on "monitoring  Test Cluster")
+    default = "    cassandra_cluster_name: Test Cluster\n  children:\n"
+    rc, output = run_on(tmp_path, clusters(SEVEN[:1], monitoring).replace("  children:\n", default, 1))
+    assert "no cluster named" not in output and "Reading the ring from 20 nodes: " in output, output
+    rc, output = run_on(tmp_path, clusters(SEVEN[:2], monitoring).replace("  children:\n", default, 1))
+    assert "no cluster named" in output and "Test Cluster" not in output and "monitoring" not in output, output
+    # one cluster, its name in another case on a host: no stop, read as v3.0.0-rc5 did
+    one = clusters(SEVEN[:1]).replace("orders-n02: {}", "orders-n02: {cassandra_cluster_name: orders}")
+    rc, output = run_on(tmp_path, one)
+    assert "no cluster named" not in output and "Reading the ring from 18 nodes: " in output, output
     # several clusters by hand, no cassandra_cluster_name in the inventory: every host read, the rings tell (as before)
     rc, output = run_on(tmp_path, clusters(SEVEN[:2]).replace("        cassandra_cluster_name: ", "        x_name: "))
     assert "no cluster named" not in output and "Reading the ring from 24 nodes: " in output, output

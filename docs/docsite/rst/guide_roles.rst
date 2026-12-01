@@ -124,9 +124,11 @@ written). A cluster they name that is not in the inventory stops the import at o
 with ``-i <node>,``; with ``-i <node>,``, ``CASSANDRA_CLUSTER`` is left out. An inventory of files (``ansible.cfg``'s,
 ``ANSIBLE_INVENTORY``, ``-i <file or dir>``) whose hosts carry two ``cassandra_cluster_name`` values or more (as the
 import writes them in ``group_vars``), none named, stops the import before it contacts any node: a row per cluster,
-its group (the one ``CASSANDRA_CLUSTER`` set to its name picks), its name and its number of hosts, then the re-import
-of one of them (with the run's ``-i``, ``--check`` and ``--diff``) and the import of a new one. The hosts without a
-``cassandra_cluster_name`` (monitoring) are left out of it; an inventory without any is read whole, as before.
+its group (the one of exactly the hosts with that name), its name and its number of hosts, then the re-import of one
+of them (with the run's ``-i``, ``--check`` and ``--diff``) and the import of a new one. The hosts without a
+``cassandra_cluster_name`` (monitoring), or with the one every host inherits (the ``all`` group's), are left out of
+it; an inventory without any, or with a name that is not one group's hosts exactly (two groups, part of one, a
+spelling on one host), is read whole, as before: the rings tell.
 
 .. code-block:: text
 

@@ -48,10 +48,12 @@ options:
   clusters:
     description:
       - "Returns the clusters of the inventory when its hosts carry two C(cassandra_cluster_name) values or more (as
-        the inventory gives them, not a node's fact), C([cluster group, cluster name, hosts]) each, sorted (the group
-        C(CASSANDRA_CLUSTER) set to that name would pick, C('') when it picks none), else an empty list. The hosts
-        without a C(cassandra_cluster_name) (C(monitoring)) are left out. import_cluster stops on them, before any
-        node is read, when no cluster is named."
+        the inventory gives them, not a node's fact), C([cluster group, cluster name, hosts]) each, sorted by group
+        (the group of exactly the hosts with that name), else an empty list: also when a name is not one group's
+        hosts exactly (two groups, part of one, a spelling of one host), the rings telling then. The hosts
+        without a C(cassandra_cluster_name) (C(monitoring)) are left out, and so are those with the one every host
+        inherits (the C(all) group's, a C(monitoring) host's too). import_cluster stops on them, before any node
+        is read, when no cluster is named."
     type: bool
     default: false
     version_added: 3.0.0
@@ -221,10 +223,11 @@ def _same(given, env, groups, cluster_name):
                             "Name one: unset %s, or run without -e cassandra_hosts." % ENV))
 
 
-def _named(value, groups, cluster_name):
-    """The group ENV names: a group with hosts, else the one whose hosts are those with that cluster name."""
+def _named(value, groups, cluster_name, by_hosts=False):
+    """The group ENV names: a group with hosts (not with by_hosts), else the one whose hosts are those with that
+    cluster name."""
     cands = _candidates(groups)
-    if value in cands:
+    if value in cands and not by_hosts:
         return value
     names = dict((h, cluster_name(h) if cluster_name else None) for members in cands.values() for h in members)
     named = frozenset(h for h, name in names.items() if name == value)
@@ -257,25 +260,24 @@ def _named(value, groups, cluster_name):
                             "groups: %s" % (", ".join(tops) or "none"), *way_out(env=True, what="group")))
 
 
-def clusters_named(groups, cluster_name):
-    """groups: {name: [hosts]}; cluster_name(host): its cassandra_cluster_name (UNKNOWN when only the node knows it)
-    -> [[group, cluster name, hosts]] when the hosts carry two names or more (sorted by group, then name; group: the
-    one CASSANDRA_CLUSTER=<name> picks, '' when none), else []."""
+def clusters_named(groups, cluster_name, inherited=None):
+    """groups: {name: [hosts]}; cluster_name(host): its cassandra_cluster_name (UNKNOWN when only the node knows it);
+    inherited: the one every host inherits (the all group's: no cluster's own, a monitoring host has it too)
+    -> [[group, cluster name, hosts]] when the hosts carry two names or more, each name the hosts of one group
+    exactly (its group, sorted by group), else [] (a name in two groups, on part of one, or two names in one group:
+    not proven several clusters, the rings tell as before)."""
     by_name = {}
     for host in sorted(set(h for hosts in _candidates(groups).values() for h in hosts)):
         name = cluster_name(host)
-        if name is not UNKNOWN and name not in (None, ""):
+        if name is not UNKNOWN and name not in (None, "", inherited):
             by_name.setdefault(str(name), []).append(host)
     if len(by_name) < 2:
         return []
-    rows = []
-    for name, hosts in by_name.items():
-        try:
-            group = _named(name, groups, cluster_name)
-        except ValueError:
-            group = ""
-        rows.append([group, name, hosts])
-    return sorted(rows, key=lambda row: (row[0] == "", row[0], row[1]))
+    try:
+        rows = [[_named(name, groups, cluster_name, by_hosts=True), name, hosts] for name, hosts in by_name.items()]
+    except ValueError:
+        return []
+    return sorted(rows)
 
 
 def top_groups(groups):
@@ -382,7 +384,14 @@ class LookupModule(LookupBase):
 
         groups = dict(variables.get("groups") or {})
         if self.get_option("clusters"):
-            return clusters_named(groups, lambda host: read(host, "cassandra_cluster_name"))
+            # the run's own host (localhost) has the all group's value, as every host: no cluster's own
+            inherited = variables.get("cassandra_cluster_name")
+            try:
+                inherited = self._templar.template(inherited) if isinstance(inherited, str) else inherited
+            except AnsibleError:
+                inherited = None
+            return clusters_named(groups, lambda host: read(host, "cassandra_cluster_name"),
+                                  inherited=None if isinstance(inherited, Undefined) else inherited)
         try:
             if refused == EMPTY:  # said with the clusters found, as when none is named
                 picked("", groups, None, None)  # (several: refused, "-e cassandra_hosts is empty" said in it)
