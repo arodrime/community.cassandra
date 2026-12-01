@@ -986,11 +986,11 @@ def _find_a_setting(model, cwd):
              % ", ".join(series))
     greps = ["grep -n -B1 -A3 '<key>:' %s" % (template % s) for s in series]
     greps.append("grep -n '^<variable>:' %s" % os.path.join(role, "defaults", "main.yml"))
-    return (["## 4. Find a setting", "", intro, "", "```sh"] + greps + ["```", "",
-            "Where the inventory sets that variable:", "",
-            "```sh", "grep -Rnw <variable> %s" % _path(_inventory_dir(model), cwd), "```", "",
-            "A key no variable covers: `cassandra_extra_settings` (`<key>: <value>` under it, in the cluster's"
-            " group_vars).", ""])
+    inventory = "grep -Rnw <variable> %s" % _path(_inventory_dir(model), cwd)
+    return (["## 4. Find a setting", "", intro, "", "```sh"] + greps + ["```", ""]
+            + ["Where the inventory sets that variable:", "", "```sh", inventory, "```", ""]
+            + ["A key no variable covers: `cassandra_extra_settings` (`<key>: <value>` under it, in the cluster's"
+               " group_vars).", ""])
 
 
 def _topic(topic, header, model, clusters, cwd, flow=False, cut=True):
