@@ -101,7 +101,7 @@ COVERAGE = [
       r"|unlogged_batch_across_partitions_warn_threshold|user_defined_functions_enabled"
       r"|uuid_sstable_identifiers_enabled|windows_timer_interval)$"], RESTART, "cassandra.yaml settings: restart"),
     (["cassandra_config_template_overrides", "cassandra_config_template_snippets", "cassandra_config_normalize"],
-     RESTART, "the config files as the role renders them: restart (none for the role's header line alone)"),
+     RESTART, "the config files as the role renders them: restart (none for the role's header line or comments and layout alone)"),
     (["cassandra_config_user", "cassandra_config_group", "cassandra_config_mode", "cassandra_config_public_mode",
       "cassandra_config_file_permissions"], LIVE,
      "the owner, group and mode of the config files: live (read at start, no restart for them)"),

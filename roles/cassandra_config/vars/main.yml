@@ -313,7 +313,7 @@ _cassandra_config_shown: >-
                                                  | selectattr('rewrite', 'defined') | map(attribute='file') | list) | list)
      | list }}
 
-# the role's header added to the files left as they are (_cassandra_config_header), as the list of changes says it:
+# the role's header added to the files that lack only it (_cassandra_config_header), as the list of changes says it:
 # apart, no diff, no setting (confirm.yml, access.yml); a file rewritten whole is said with its diff (confirm.yml)
 _cassandra_config_header_items: >-
   {%- set out = [] -%}

@@ -926,8 +926,8 @@ HEAP_LINE = re.compile(r"^-Xm[snx]")
 
 def apply_config_writes(rendered, live, series="", java="", password_line=False, release=""):
     """What cassandra_config would write on a node whose files are live ({file: text}) from rendered ({file: the
-    role's text}), the files it leaves as they are aside (the same text, or the same settings and its header line
-    there): [{file, what: created | rewritten | header | unit, why: [reason], diff: [line]}], the files it creates
+    role's text}), the files it leaves as they are aside (the same text; a JMX file of the same users and rights with its
+    header line): [{file, what: created | rewritten | header | unit, why: [reason], diff: [line]}], the files it creates
     first (an options file of another Java the node lacks), then by file.
     A file that lacks only the role's header line gets that line (cassandra_config_header; a JMX file of the same
     users and rights too, else left as it is). Any other is rewritten (the self-check found no difference in its

@@ -6,7 +6,8 @@
 #     stopped it: started once written;
 #   none: an owner, group or mode alone, read when Cassandra started; the JMX
 #     password file (read at each login, written first by apply_config); the
-#     role's header line alone (a comment); Medusa (not read by Cassandra);
+#     role's header line alone or its comments and layout (the same
+#     settings); Medusa (not read by Cassandra);
 #     the AxonOps agent (its Java agent read at the next start);
 #   write: stopped on purpose, left stopped.
 # A unit restarting in a loop (Restart=on-failure) or past its start limit

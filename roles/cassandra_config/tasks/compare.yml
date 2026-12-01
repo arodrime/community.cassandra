@@ -13,8 +13,9 @@
                                                        | map('extract', _cassandra_config_templates)))) }}
   no_log: true  # passwords
 
-# On a node that is not blank, a file with the same settings is left as it is: the live ones that
-# differ read, their settings compared on the controller, as the import self-check does. Top-level keys
+# On a node that is not blank, a file with the same settings takes the role's text in place
+# (changes.yml): the live ones that differ read, their settings compared on the controller, as the
+# import self-check does. Top-level keys
 # and rackdc properties a joined node must keep: plain text, no YAML parser needed on the node. A file
 # left as the node has it (cassandra_config_keep_files) changes none of them.
 - name: Diff them against the live files
@@ -69,7 +70,7 @@
         {{ out }}
     # the live files that differ, read on a node that is not blank: {name: base64 content, none when unreadable}
     _cassandra_config_compared: "{{ _compare.live }}"
-    # (their sha1: the header is added to a file left as it is only when it is still as compared)
+    # (their sha1: a file with the same settings is written in place only when it is still as compared)
     _cassandra_config_live_sha1: "{{ _compare.live_sha1 | default({}) }}"
     cassandra_config_identity: "{{ {'stdout': _compare.identity.changes | to_json} if _compare.identity is not none else {'skipped': true} }}"
   vars:
