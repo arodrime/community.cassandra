@@ -397,10 +397,14 @@ def shell_words(line):
     """The words of a shell line as the shell sees them: split on unquoted
     blanks, a comment only at the start of a word; each written back so that
     two words mean the same when equal: quotes around plain text dropped
-    ("7199" is 7199), kept around what they change ('$X' is not "$X")."""
-    words, word, i, quote, start = [], None, 0, None, 0
+    ("7199" is 7199), kept around what they change ('$X' is not "$X"). A
+    first word quoted before its = ("MAX_HEAP_SIZE"=8G) is a command, not an
+    assignment: as it is written."""
+    words, word, i, quote, start, begin, named = [], None, 0, None, 0, 0, False
     while i < len(line):
         c = line[i]
+        if quote is None and word is None and c not in " \t#":
+            begin, named = i, False
         if quote == "'":
             if c == "'":
                 quote = None
@@ -416,12 +420,13 @@ def shell_words(line):
                     ("\\" + ch) if not (ch.isalnum() or ch in "_-./:=,+@%") else ch for ch in seg)
         elif c in " \t":
             if word is not None:
-                words.append(word)
+                words.append(line[begin:i] if named and "=" in word else word)
                 word = None
         elif c == "#" and word is None:
             break
         elif c in "'\"":
             word = word or ""
+            named = named or not words and "=" not in word
             quote = c
             start = i + 1
         elif c == "\\" and i + 1 < len(line):
@@ -433,7 +438,7 @@ def shell_words(line):
     if quote:
         raise ValueError("unclosed quote")
     if word is not None:
-        words.append(word)
+        words.append(line[begin:] if named and "=" in word else word)
     return words
 
 

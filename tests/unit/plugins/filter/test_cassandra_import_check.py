@@ -684,6 +684,10 @@ def test_a_tarball_storage_dir_is_imported():
     ('JVM_OPTS="$JVM_OPTS -Dx=a" b\n', 'JVM_OPTS="$JVM_OPTS -Dx=a b"\n', False),  # b: a command
     ("X=a#b\n", "X=a\n", False),  # # in a word: not a comment
     ("X='a b'\n", 'X="a b"\n', True),
+    # a name quoted: a command, not an assignment (bash: command not found), never the role's MAX_HEAP_SIZE
+    ("'MAX_HEAP_SIZE=8G'\n", 'MAX_HEAP_SIZE="8G"\n', False),
+    ('"MAX_HEAP_SIZE"=8G\n', 'MAX_HEAP_SIZE="8G"\n', False),
+    ('export "MAX_HEAP_SIZE=8G"\n', 'export MAX_HEAP_SIZE=8G\n', True),  # (an argument: export assigns it)
 ])
 def test_shell_words(node, role, same):
     name = "cassandra-env.sh"
