@@ -87,23 +87,28 @@
 
     # none named (no -e cassandra_hosts, no CASSANDRA_CLUSTER) on an inventory of files whose hosts carry several
     # cassandra_cluster_name (lookup community.cassandra.cassandra_hosts, clusters=true): stopped before any node is
-    # contacted, rather than every host read and stopped on their rings
-    - name: Stop on an inventory of several clusters, none named
-      ansible.builtin.assert:
-        that: _clusters | length == 0
-        fail_msg: >-
-          {{ _clusters | community.cassandra.cassandra_import_clusters_stop(inventory=ansible_inventory_sources,
-             default_inventory=lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST'),
-             cwd=lookup('ansible.builtin.env', 'PWD'), check=ansible_check_mode, diff=ansible_diff_mode) | join(_nl) }}
-        quiet: true
+    # contacted, rather than every host read and stopped on their rings (read once: the stop and its screen)
+    - name: Read the clusters of the inventory, none named
+      ansible.builtin.set_fact:
+        _import_cluster_clusters: "{{ query('community.cassandra.cassandra_hosts', clusters=true) }}"
       run_once: true
       when: >-
         not cassandra_hosts | default('', true) and not lookup('ansible.builtin.env', 'CASSANDRA_CLUSTER')
         and ansible_inventory_sources | reject('exists') | list | length == 0
+
+    - name: Stop on an inventory of several clusters, none named
+      ansible.builtin.assert:
+        that: _import_cluster_clusters | length == 0
+        fail_msg: >-
+          {{ _import_cluster_clusters | community.cassandra.cassandra_import_clusters_stop(
+             inventory=ansible_inventory_sources, default_inventory=lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST'),
+             cwd=lookup('ansible.builtin.env', 'PWD'), check=ansible_check_mode, diff=ansible_diff_mode) | join(_nl) }}
+        quiet: true
+      run_once: true
+      when: _import_cluster_clusters is defined
       vars:
         cassandra_output: true  # its message as is (the ops callback), no task dump
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
-        _clusters: "{{ query('community.cassandra.cassandra_hosts', clusters=true) }}"
 
     # in the inventory: what the next play reads, its own error if any (a name several groups have, a
     # cassandra_node_state neither present nor absent): the next play's hosts can't say it

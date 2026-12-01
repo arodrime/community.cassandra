@@ -125,9 +125,9 @@ with ``-i <node>,``; with ``-i <node>,``, ``CASSANDRA_CLUSTER`` is left out. An 
 ``ANSIBLE_INVENTORY``, ``-i <file or dir>``) whose hosts carry two ``cassandra_cluster_name`` values or more (as the
 import writes them in ``group_vars``), none named, stops the import before it contacts any node: a row per cluster,
 its group (the one of exactly the hosts with that name), its name and its number of hosts, then the re-import of one
-of them (with the run's ``-i``, ``--check`` and ``--diff``) and the import of a new one. The hosts without a
-``cassandra_cluster_name`` (monitoring), or with the one every host inherits (the ``all`` group's), are left out of
-it; an inventory without any, or with a name that is not one group's hosts exactly (two groups, part of one, a
+cluster of the inventory (with the run's ``-i``, ``--check`` and ``--diff``) and the import of a new one. The hosts
+without a ``cassandra_cluster_name`` (monitoring), or with the one every host inherits (the ``all`` group's), are left
+out of it; an inventory without any, or with a name that is not one group's hosts exactly (two groups, part of one, a
 spelling on one host), is read whole, as before: the rings tell.
 
 .. code-block:: text
@@ -139,7 +139,7 @@ spelling on one host), is read whole, as before: the rings tell.
       payments       Payments          6
       Nothing read on the nodes, nothing written.
     WAY OUT  either:
-      1. re-import one of them, its group in front of the command:
+      1. re-import one cluster of the inventory, its group in front of the command:
          CASSANDRA_CLUSTER=<cluster group> \
            ansible-playbook community.cassandra.import_cluster \
              -e import_force=true --check --diff
@@ -149,8 +149,8 @@ spelling on one host), is read whole, as before: the rings tell.
 
 Given nodes of two rings (``-i a,b,``, a group holding two clusters) stop the import before it reads them, the nodes
 not in the first node's ring a row per name or range, five rows at most and the other nodes counted; the line that
-says which nodes the ring is read from names five names or ranges at most too (``Reading the ring from 101 nodes:
-n1, n4, n7, n9, n12 and 96 more...``).
+says which nodes the ring is read from names five names or ranges at most too, fewer when long names would make it
+pass 79 columns (``Reading the ring from 101 nodes: n1, n4, n7, n9, n12 and 96 more...``).
 
 Ansible reads the ``group_vars`` and ``host_vars`` next to an inventory source only: with ``inventory =
 ./inventories``, the ones of a subdirectory (``inventories/orders/group_vars``) are not read. Hence one flat

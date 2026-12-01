@@ -224,8 +224,9 @@ def nodes(names, keep_order=False, full=False, all_nodes=None, most=None):
     if full:
         return full_list(names, keep_order)
     names = names if keep_order else sorted(set(names), key=_natural)
-    text = _ranges(names, most)
-    return ("%d nodes: %s" % (len(names), text)) if len(names) > 5 else text
+    shown, left = _parts(names, most)
+    text = ", ".join(shown) + (" and %d more" % left if left else "")
+    return ("%d nodes: %s" % (len(names), text)) if len(names) > 5 or left else text
 
 
 def ranges(names, most=None):
@@ -879,23 +880,32 @@ PHASES = {
 
 # the phases whose nodes are a set, not a run's order (the inventory's order means nothing there): sorted naturally
 SET_PHASES = ("import_given",)
-# their names said at most (a whole inventory given: a hundred names), then how many more
+# their names said at most (a whole inventory given: a hundred names), then how many more; fewer when their line
+# would pass PHASE_WIDTH columns (long names)
 NAMED_MOST = 5
+PHASE_WIDTH = 79
 
 
 def phase(name, names=None, node="", what="", count=None):
     """The phase line PHASES[name], e.g. "Decommissioning node3...". names:
     the nodes (one or a list, shown as nodes() does, in the order given: the run's, e.g. restart_rack's; sorted
-    naturally for SET_PHASES, NAMED_MOST of them said at most);
+    naturally for SET_PHASES, NAMED_MOST of them said at most, fewer when the line would pass PHASE_WIDTH);
     count: how many nodes (the number of names when not given). "" for a
     name PHASES does not have (a step that says nothing)."""
     if name not in PHASES:
         return ""
     names = [names] if isinstance(names, str) else list(names or [])
     number = len(names) if count is None else int(count)
-    return PHASES[name].format(nodes=nodes(names, keep_order=name not in SET_PHASES,
-                                           most=NAMED_MOST if name in SET_PHASES else None),
-                               node=node, what=what, count=plural(number, "node"))
+    def line(most=None):
+        return PHASES[name].format(nodes=nodes(names, keep_order=name not in SET_PHASES, most=most), node=node,
+                                   what=what, count=plural(number, "node"))
+
+    if name not in SET_PHASES:
+        return line()
+    for most in range(NAMED_MOST, 0, -1):
+        if len(line(most)) <= PHASE_WIDTH:
+            break
+    return line(most)
 
 
 def check_what(present, kind="", targets=None, replacing="", run=None, absent=None, left_out=None):
@@ -1387,6 +1397,15 @@ def _recap_done_rows(word, members, check, full, slow_factor):
 # --- what is left to do --------------------------------------------------------------------
 
 
+def same_sources(a, b):
+    """Two inventory sources (a list or a string each) -> whether they are the same paths (a command's -i left out
+    when the run's inventory is the configuration's)."""
+    def norm(sources):
+        sources = [sources] if isinstance(sources, str) else list(sources or [])
+        return sorted(os.path.realpath(os.path.expanduser(str(s))) for s in sources if s)
+    return norm(a) == norm(b)
+
+
 def path_from(path, cwd):
     """path relative to cwd when it is under it, else as given."""
     rel = os.path.relpath(path, cwd) if cwd and os.path.isabs(path) else path
@@ -1421,6 +1440,10 @@ def extra_var(name, value):
     return "-e " + shlex.quote(json.dumps({name: value}))
 
 
+# a placeholder in a command, said as is (not quoted): <node>, <cluster group>
+PLACEHOLDER = re.compile(r"^<[\w ]+>,?$")
+
+
 def command(playbook, inventory=None, hosts=None, limit=None, extra=None, options=None, cwd=None):
     """The full command of a collection playbook, ready to paste:
     "ansible-playbook -i inventory.yml community.cassandra.cleanup -e
@@ -1429,9 +1452,11 @@ def command(playbook, inventory=None, hosts=None, limit=None, extra=None, option
     is used); hosts: the cluster's group (none: left out, the playbooks find
     it); limit: the hosts, every one named (no range); extra: {name: value}
     or a list of ready arguments; options: other arguments as given
-    (--check, --vault-id...), after the playbook; cwd: paths shown relative to it."""
+    (--check, --vault-id...), after the playbook; cwd: paths shown relative to it. A placeholder source
+    (<node>,: the operator puts a name there) is said as is."""
     sources = [inventory] if isinstance(inventory, str) else list(inventory or [])
-    parts = ["ansible-playbook"] + ["-i %s" % shlex.quote(path_from(s, cwd)) for s in sources if s]
+    parts = ["ansible-playbook"] + ["-i %s" % (s if PLACEHOLDER.match(s) else shlex.quote(path_from(s, cwd)))
+                                    for s in sources if s]
     name = playbook if "." in playbook else "community.cassandra." + playbook
     parts.append(name)
     parts += [str(o) for o in options or []]

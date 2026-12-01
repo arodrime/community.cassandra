@@ -140,18 +140,11 @@ def cassandra_normal_wait_line(mode, waited=0, timeout=0, index=0, steps=0, node
     return out.wait_line(out.step_head(index, steps, node, operation), what, waited, timeout)
 
 
-def _same_sources(a, b):
-    def norm(sources):
-        sources = [sources] if isinstance(sources, str) else list(sources or [])
-        return sorted(os.path.realpath(os.path.expanduser(str(s))) for s in sources if s)
-    return norm(a) == norm(b)
-
-
 def cassandra_ping_command(names, inventory=None, default_inventory=None, cwd=None):
     """Hosts (names), the run's inventory -> the command that shows all of Ansible's error reaching them: "ansible -i
     inv.yml node3 -m ping -vvv" (no -i when the run's inventory is ansible.cfg's, default_inventory)."""
     names = [names] if isinstance(names, str) else [str(h) for h in names or []]
-    if default_inventory and _same_sources(inventory, default_inventory):
+    if default_inventory and out.same_sources(inventory, default_inventory):
         inventory = None
     sources = [inventory] if isinstance(inventory, str) else list(inventory or [])
     return " ".join(["ansible"] + ["-i %s" % shlex.quote(out.path_from(i, cwd)) for i in sources if i]
@@ -209,7 +202,7 @@ def cassandra_command(playbook, inventory=None, hosts=None, limit=None, extra=No
     cassandra_command(inventory='inv.yml', limit=['n1']) -> "ansible-playbook -i inv.yml
     community.cassandra.rolling_restart --limit n1". default_inventory: ansible.cfg's (lookup('config',
     'DEFAULT_HOST_LIST')): no -i when the run's inventory is that one."""
-    if default_inventory and _same_sources(inventory, default_inventory):
+    if default_inventory and out.same_sources(inventory, default_inventory):
         inventory = None
     return out.command(playbook, inventory=inventory, hosts=hosts or None, limit=limit or None, extra=extra,
                        options=options, cwd=cwd)
@@ -223,7 +216,7 @@ def cassandra_removed_todo(removed, reimport_from="", inventory=None, hosts=None
     ansible.cfg's (lookup('config', 'DEFAULT_HOST_LIST')): no -i when the run's inventory is that one.
     reimport_hosts: see cassandra_reimport_hosts."""
     sources = inventory
-    if default_inventory and _same_sources(inventory, default_inventory):
+    if default_inventory and out.same_sources(inventory, default_inventory):
         inventory = None
     return removed_todo(removed, reimport_from, inventory=inventory, hosts=hosts or None,
                         inventory_dir=inventory_dir or None, cwd=cwd, in_git=in_git, unreachable=unreachable,

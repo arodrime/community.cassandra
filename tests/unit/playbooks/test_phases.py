@@ -58,13 +58,30 @@ def test_the_words():
     # sorted the natural way, runs merged (2026-11-25: import_cluster's line listed the nodes as the inventory has them)
     given = ["node%02d" % i for i in (9, 10, 11, 12, 13, 14, 15, 16, 1, 2, 3, 4, 5, 6, 7, 8)]
     assert out.phase("import_given", given) == "Reading the ring from 16 nodes: node01..node16..."
-    # a whole inventory given (2026-12-01: a hundred names on one line): 5 names or ranges said, the rest counted
+    # a whole inventory given (2026-12-01: a hundred names on one line): 5 names or ranges said at most, the rest
+    # counted, within 79 columns (5 of these would make 81)
     given = ["db%d-%s" % (i, c) for c in "abcdefghij" for i in (1, 3, 5, 7, 9, 11, 13, 15, 17, 19)]
-    assert out.phase("import_given", given) == "Reading the ring from 100 nodes: db1-a, db1-b, db1-c, db1-d, db1-e" \
+    assert out.phase("import_given", given) == "Reading the ring from 100 nodes: db1-a, db1-b, db1-c, db1-d" \
+        " and 96 more..."
+    given = ["db%d" % i for i in range(1, 200, 2)]
+    assert out.phase("import_given", given) == "Reading the ring from 100 nodes: db1, db3, db5, db7, db9" \
         " and 95 more..."
     given = ["node%d" % i for i in range(1, 6)] + ["x%d" % i for i in (1, 3, 5, 7, 9, 11)]
     assert out.phase("import_given", given) == "Reading the ring from 11 nodes: node1..node5, x1, x3, x5, x7" \
         " and 2 more..."
+    # long names: fewer of them, the line within 79 columns, still counted
+    given = ["cassandra-orders-eu-west-%02d.example.internal" % i for i in range(1, 40, 2)]
+    line = out.phase("import_given", given)
+    assert line == "Reading the ring from 20 nodes: cassandra-orders-eu-west-01.example.internal" \
+        " and 19 more...", line
+    given = ["orders-eu-%02d.db" % i for i in range(1, 40, 2)]
+    line = out.phase("import_given", given)
+    assert line == "Reading the ring from 20 nodes: orders-eu-01.db, orders-eu-03.db" \
+        " and 18 more...", line
+    assert len(line) <= 79
+    # fewer than 6 nodes, names left out: counted too
+    given = ["cassandra-node-%d.a-very-long-datacenter-name.example" % i for i in (1, 3)]
+    assert out.phase("import_given", given) == "Reading the ring from 2 nodes: " + given[0] + " and 1 more..."
     # a run's order kept (audit round 2): restart_rack's nodes as it restarts them
     assert out.phase("restart_rack", ["node3", "node1", "node2"], what="rack dc1/r1").count("node3, node1, node2") == 1
     # each one in the ops callback's phase colour, a line of its own

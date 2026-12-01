@@ -31,7 +31,7 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_names impo
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import (
     BULLET, NBSP, command as _full_command, command_flow, extra_var as _e, flow as _flow, is_command,
-    is_import_dir_default, laid_out, path_from as _path)
+    is_import_dir_default, laid_out, path_from as _path, same_sources)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_operation_texts import seed_layout
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
 
@@ -431,12 +431,6 @@ def _options(model, cwd):
     return out
 
 
-def _same_sources(a, b):
-    def norm(sources):
-        return sorted(os.path.realpath(os.path.expanduser(str(s))) for s in sources or [] if s)
-    return norm(a) == norm(b)
-
-
 def _command(op, model, cluster, cwd, extra=(), markdown=False):
     """The command of op for this cluster, its placeholders filled; extra: arguments added (an example); no -i
     when the inventory is the configuration's (ansible.cfg), no -e cassandra_hosts when the playbooks take
@@ -469,7 +463,7 @@ def _sources_shown(model, markdown):
     """The inventory sources a command gives with -i: none when they are the configuration's (RUNBOOK.md: only
     when ansible.cfg gives them)."""
     sources = model.get("sources") or []
-    if model.get("default_sources") and _same_sources(sources, model["default_sources"]) and (
+    if model.get("default_sources") and same_sources(sources, model["default_sources"]) and (
             not markdown or model.get("default_sources_origin") == "cfg"):
         sources = []
     return sources

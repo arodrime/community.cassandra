@@ -35,7 +35,7 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_import_con
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_report import (
     COLLECTION_DEFAULT, DASH, NOT_COUNTED, REPORT_WIDTH, aligned_rows, fill_text, named_groups,
     report_sections, who_text)
-from ansible_collections.community.cassandra.plugins.filter.cassandra_output import _same_sources, terminal_width
+from ansible_collections.community.cassandra.plugins.filter.cassandra_output import terminal_width
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_drift_fix as fix
@@ -353,7 +353,7 @@ def _commands(inventory, default_inventory, hosts, cwd):
     """What the screens' commands need: the -i (none when it is ansible.cfg's), the cluster's group, the dir they
     are run from, the paths the grep reads."""
     paths = _grep_paths(inventory or ([default_inventory] if default_inventory else []), cwd)
-    if default_inventory and _same_sources(inventory, default_inventory):
+    if default_inventory and out.same_sources(inventory, default_inventory):
         inventory = None
     return {"inventory": inventory or None, "hosts": hosts or None, "cwd": cwd, "paths": paths}
 

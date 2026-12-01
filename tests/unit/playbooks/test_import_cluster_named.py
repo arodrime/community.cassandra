@@ -10,8 +10,12 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
-from ansible_collections.community.cassandra.tests.unit.helpers import run_playbook
+from ansible_collections.community.cassandra.tests.unit.helpers import run_playbook, templar_for, trust_as_template
+from ansible_collections.community.cassandra.tests.unit.task_files import find_task
+
+PLAYBOOK = os.path.join(os.path.dirname(__file__), "..", "..", "..", "playbooks", "import_cluster.yml")
 
 INVENTORY = """all:
   vars:
@@ -150,12 +154,13 @@ def test_several_clusters_none_named_stop_before_any_node(tmp_path):
     assert not (tmp_path / "out").exists()
     # the inventory given with -i <dir> (or a file in it): the same stop, the re-import with that -i (ANSIBLE_INVENTORY
     # names the dir: said again for the file only)
-    for given, said in ((tmp_path / "inventories", " -e import_force=true\n"),
-                        (tmp_path / "inventories" / "hosts.yml", " \\\n         -i inventories/hosts.yml -e import_force=true\n")):
+    for given, said in ((tmp_path / "inventories", " community.cassandra.import_cluster -e import_force=true\n"),
+                        (tmp_path / "inventories" / "hosts.yml",
+                         " -i inventories/hosts.yml \\\n         community.cassandra.import_cluster -e import_force=true\n")):
         rc, output = run_on(tmp_path, clusters(SEVEN), "-i", str(given))
         assert rc != 0 and "STOPPED  import_cluster  no cluster named" in output, output
         assert "Reading the ring" not in output
-        assert "\n       ansible-playbook community.cassandra.import_cluster" + said in output, output
+        assert "\n       ansible-playbook" + said in output, output
 
 
 @pytest.mark.playbook
@@ -195,3 +200,21 @@ def test_one_cluster_named_or_alone_still_read(tmp_path):
     # several clusters by hand, no cassandra_cluster_name in the inventory: every host read, the rings tell (as before)
     rc, output = run_on(tmp_path, clusters(SEVEN[:2]).replace("        cassandra_cluster_name: ", "        x_name: "))
     assert "no cluster named" not in output and "Reading the ring from 24 nodes: " in output, output
+
+
+def test_the_clusters_read_with_an_inventory_of_files_only(monkeypatch):
+    # -i <node>, (with an inventory dir too: -i new1, -i inventories): not an inventory of files, no stop on its
+    # clusters, read as v3.0.0-rc5 did; a cluster named: none either
+    with open(PLAYBOOK, encoding="utf-8") as f:
+        read = find_task(yaml.safe_load(f), "Read the clusters of the inventory, none named")
+    monkeypatch.delenv("CASSANDRA_CLUSTER", raising=False)
+
+    def reads(sources, **variables):
+        variables["ansible_inventory_sources"] = sources
+        return templar_for(variables).template(trust_as_template("{{ " + read["when"] + " }}"))
+
+    assert reads([PLAYBOOK]) is True
+    assert reads(["new1,"]) is False and reads(["new1,", PLAYBOOK]) is False
+    assert reads([PLAYBOOK], cassandra_hosts="orders") is False
+    monkeypatch.setenv("CASSANDRA_CLUSTER", "orders")
+    assert reads([PLAYBOOK]) is False

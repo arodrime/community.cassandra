@@ -126,7 +126,7 @@ def test_the_stop_before_any_node_is_read():
         "  search         Search           12",
         "  Nothing read on the nodes, nothing written.",
         "WAY OUT  either:",
-        "  1. re-import one of them, its group in front of the command:",
+        "  1. re-import one cluster of the inventory, its group in front of the command:",
         "     CASSANDRA_CLUSTER=<cluster group> \\",
         "       ansible-playbook community.cassandra.import_cluster \\",
         "         -e import_force=true --check --diff",
@@ -147,8 +147,8 @@ def test_the_stop_before_any_node_is_read():
     assert cassandra_import_clusters_stop(two, check=True)[10] == "         -e import_force=true --check"
     sources = ["/srv/ops/inventories", "/etc/my inv.yml"]
     lines = cassandra_import_clusters_stop(two, inventory=sources, default_inventory=["/srv/ops/other"], cwd="/srv/ops")
-    assert lines[9:11] == ["       ansible-playbook community.cassandra.import_cluster -i inventories \\",
-                           "         -i '/etc/my inv.yml' -e import_force=true"]
+    assert lines[9:11] == ["       ansible-playbook -i inventories -i '/etc/my inv.yml' \\",
+                           "         community.cassandra.import_cluster -e import_force=true"]
     # the configuration's (ansible.cfg, ANSIBLE_INVENTORY), in any order: no -i
     lines = cassandra_import_clusters_stop(two, inventory=sources, default_inventory=sources[::-1], cwd="/srv/ops")
     assert lines[9] == "       ansible-playbook community.cassandra.import_cluster -e import_force=true"
@@ -184,7 +184,7 @@ def test_the_stop_on_given_nodes_of_two_rings():
         "WAY OUT  either:",
         "  1. give one node of one cluster:",
         "     ansible-playbook -i <node>, community.cassandra.import_cluster --check",
-        "  2. re-import one of them, its group in front of the command:",
+        "  2. re-import one cluster of the inventory, its group in front of the command:",
         "     CASSANDRA_CLUSTER=<cluster group> \\",
         "       ansible-playbook community.cassandra.import_cluster \\",
         "         -e import_force=true --check"]
