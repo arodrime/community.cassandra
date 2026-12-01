@@ -580,7 +580,7 @@ def cassandra_config_ignored_vars(names, cassandra_version):
     files = role_file("cassandra_config", "vars")["_cassandra_config_files"][SERIES[cassandra_version]]
     used = set()
     for name in files:
-        with open(os.path.join(ROLE, "templates", SERIES[cassandra_version], name + ".j2")) as f:
+        with open(os.path.join(ROLE, "templates", SERIES[cassandra_version], name + ".j2"), encoding="utf-8") as f:
             used.update(re.findall(r"\b(cassandra_\w+)", f.read()))
     # variables other variables' defaults are built from count as used
     for value in role_file("cassandra_config").values():
@@ -591,6 +591,8 @@ def cassandra_config_ignored_vars(names, cassandra_version):
             used.update(re.findall(r"\b(cassandra_\w+)", str(value)))
     tasks_dir = os.path.join(ROLE, "tasks")
     for name in os.listdir(tasks_dir):
-        with open(os.path.join(tasks_dir, name)) as f:
+        if not name.endswith(".yml") or name.startswith("."):  # an editor's swap, backup or lock file
+            continue
+        with open(os.path.join(tasks_dir, name), encoding="utf-8") as f:
             used.update(re.findall(r"\b(cassandra_\w+)", f.read()))
     return sorted(n for n in names if n in role_vars and n not in used)

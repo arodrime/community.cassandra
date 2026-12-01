@@ -876,7 +876,9 @@ def _template_keys():
         keys = set()
         for top, dummy, files in os.walk(os.path.join(ROLE, "templates")):
             for name in files:
-                with open(os.path.join(top, name)) as f:
+                if not name.endswith(".j2") or name.startswith("."):  # an editor's swap, backup or lock file
+                    continue
+                with open(os.path.join(top, name), encoding="utf-8", errors="replace") as f:
                     keys.update(re.findall(r"\b(cassandra_\w+)", f.read()))
         _TEMPLATE_KEYS.append(keys - set(NOT_READ))
     return _TEMPLATE_KEYS[0]

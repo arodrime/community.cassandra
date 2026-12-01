@@ -143,7 +143,7 @@ SNIPPET_TEXT = ((APPENDERS, "_cassandra_config_snippet_appenders"), (ENV_END, "_
 
 
 def render_template(env, series, name, ctx):
-    with open(os.path.join(ROLE, "templates", SERIES[series], name + ".j2")) as f:
+    with open(os.path.join(ROLE, "templates", SERIES[series], name + ".j2"), encoding="utf-8") as f:
         src = f.read()
     ctx = dict(ctx)
     for key in DERIVED:  # (lists of lines, as Ansible gives them)
@@ -786,7 +786,7 @@ def _carried(name, series, tpl, lines):
     folder = os.path.join(ROLE, "templates", SERIES[series])
     for f in sorted(os.listdir(folder)):
         if f == "cassandra-env.sh.j2" or f.endswith("-server.options.j2"):
-            with open(os.path.join(folder, f)) as text:
+            with open(os.path.join(folder, f), encoding="utf-8") as text:
                 for line in text.read().split("\n"):
                     if any(o in line for o in JMX_TLS_OPTIONS):
                         continue
@@ -1198,7 +1198,7 @@ def _without_extras(rendered, live, extras, rejected=()):
 @functools.lru_cache(maxsize=None)
 def _declared_lines(series):
     """The template's lines of the settings the stock file has no line for (after DECLARED_HEADER)."""
-    with open(os.path.join(ROLE, "templates", SERIES[series], "cassandra.yaml.j2")) as f:
+    with open(os.path.join(ROLE, "templates", SERIES[series], "cassandra.yaml.j2"), encoding="utf-8") as f:
         tpl = f.read().split("\n")  # (its own lines: blocks that add a line each)
     if DECLARED_HEADER not in tpl:
         return ()

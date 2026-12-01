@@ -462,7 +462,7 @@ def template_vars(name):
     for series in SERIES.values():
         path = os.path.join(ROLE, "templates", series, name + ".j2")
         if os.path.exists(path):
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 used.update(re.findall(r"\b(cassandra_\w+)", f.read()))
     return frozenset(used)
 

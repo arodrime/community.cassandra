@@ -83,7 +83,7 @@ def cassandra_medusa_ini_changes(old_text, new_text, name="medusa.ini"):
 
 
 def role_settings():
-    with open(os.path.join(ROLE, "templates", "medusa.ini.j2")) as f:
+    with open(os.path.join(ROLE, "templates", "medusa.ini.j2"), encoding="utf-8") as f:
         mapping = {(section, key.lower()): var for section, key, var in SETTING.findall(f.read())}
     return mapping, role_file("cassandra_medusa")
 

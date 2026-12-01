@@ -1946,6 +1946,36 @@ def test_a_default_made_of_the_roles_vars_and_none_of_their_templates():
         assert import_layout.resolved(key, {}, defaults) is import_layout.MISSING, key
 
 
+def _ascii_open(*args, **kwargs):
+    """open() as under an ASCII locale (LANG=C on Python 3.6): an implicit encoding is ASCII."""
+    kwargs.setdefault("encoding", "ascii")
+    return open(*args, **kwargs)
+
+
+def test_template_keys_skip_an_editor_swap_file_and_read_utf8(monkeypatch, tmp_path):
+    """(rc5 bastion) a vim swap file (binary, not UTF-8) and a backup left in the role's templates, a template with a
+    non-ASCII comment, an ASCII locale: the template's variables are read, the editor's files are not."""
+    folder = tmp_path / "templates" / "5.0"
+    folder.mkdir(parents=True)
+    (folder / "cassandra.yaml.j2").write_bytes(u"# été\ncluster_name: {{ cassandra_cluster_name }}\n".encode("utf-8"))
+    (folder / ".cassandra.yaml.j2.swp").write_bytes(b"b0VIM 9.0\xff\xfe\x00 {{ cassandra_from_swap }}")
+    (folder / "cassandra.yaml.j2~").write_bytes(b"\xff {{ cassandra_from_backup }}")
+    monkeypatch.setattr(import_layout, "ROLE", str(tmp_path))
+    monkeypatch.setattr(import_layout, "_TEMPLATE_KEYS", [])
+    monkeypatch.setattr(import_layout, "open", _ascii_open, raising=False)
+    assert import_layout._template_keys() == {"cassandra_cluster_name"}
+
+
+def test_ignored_vars_skip_an_editor_swap_file_in_the_tasks(monkeypatch, tmp_path):
+    """A vim swap file left in the role's tasks, an ASCII locale: cassandra_config_ignored_vars does not open it."""
+    (tmp_path / "templates").symlink_to(os.path.abspath(os.path.join(import_config.ROLE, "templates")))
+    (tmp_path / "tasks").mkdir()
+    (tmp_path / "tasks" / ".main.yml.swp").write_bytes(b"b0VIM 9.0\xff\xfe\x00 cassandra_from_swap")
+    monkeypatch.setattr(import_config, "ROLE", str(tmp_path))
+    monkeypatch.setattr(import_config, "open", _ascii_open, raising=False)
+    assert cassandra_config_ignored_vars(["cassandra_cluster_name"], "50x") == []
+
+
 def test_layout_over_a_stock_50_pattern_alone():
     """A 5.0 node at its stock pattern, no value of the user's: nothing written (the default)."""
     layout, written, differences = _stock_node_over("50x", [])

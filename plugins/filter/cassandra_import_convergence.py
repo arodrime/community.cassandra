@@ -309,7 +309,7 @@ def _template_lines(name):
             path = os.path.join(ROLE, "templates", series, name + ".j2")
             if not os.path.exists(path):
                 continue
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 # (each branch of a block: a line it may write)
                 # (and the lines a block adds after a line: auto_bootstrap)
                 for line in [text for logical in fold(f.read().split("\n"))
@@ -365,7 +365,7 @@ def _template_text(name):
     for series in SERIES.values():
         path = os.path.join(ROLE, "templates", series, name + ".j2")
         if os.path.exists(path):
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 texts.append(f.read())
     return "\n".join(texts)
 

@@ -50,7 +50,7 @@ def _template_options(series, name):
     if series not in SERIES or not os.path.exists(path):
         return ()
     out = []
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         for line in f.read().split("\n"):
             m = REMOVABLE.match(line)
             if m or "{{" not in line:

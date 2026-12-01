@@ -22,12 +22,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 def version(root=ROOT):
     """The collection's version: MANIFEST.json's (installed), else galaxy.yml's (a git tree); "" when neither."""
     try:
-        with open(os.path.join(root, "MANIFEST.json")) as f:
+        with open(os.path.join(root, "MANIFEST.json"), encoding="utf-8") as f:
             return str(json.load(f)["collection_info"]["version"])
     except (OSError, IOError, ValueError, KeyError, TypeError):
         pass
     try:
-        with open(os.path.join(root, "galaxy.yml")) as f:
+        with open(os.path.join(root, "galaxy.yml"), encoding="utf-8") as f:
             found = re.search(r"^version:\s*['\"]?([^'\"\s#]+)", f.read(), re.M)
         return found.group(1) if found else ""
     except (OSError, IOError):

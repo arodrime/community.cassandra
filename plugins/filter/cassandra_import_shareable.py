@@ -455,7 +455,7 @@ def vocabulary():
         for name in files:
             if name.endswith(VOCABULARY_FILES) and name != os.path.basename(__file__):  # (its examples are site words)
                 try:
-                    with open(os.path.join(top, name), errors="replace") as f:
+                    with open(os.path.join(top, name), encoding="utf-8", errors="replace") as f:
                         words.update(w.lower() for w in WORD.findall(f.read()))
                 except OSError:
                     continue

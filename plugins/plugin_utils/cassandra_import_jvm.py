@@ -146,7 +146,7 @@ def jmx_leftovers(env, users, live_files):
     "jmxremote.access: <role>", its line "  - " (the role's) and "  + " (the node's); passwords masked."""
     hand = []
     for name in ("jmxremote.password", "jmxremote.access"):
-        with open(os.path.join(ROLE, "templates", name + ".j2")) as f:
+        with open(os.path.join(ROLE, "templates", name + ".j2"), encoding="utf-8") as f:
             role = env.from_string(f.read()).render(cassandra_jmx_users=users)
         mine, node = [dict((w[0], w[1:]) for w in _jmx_lines(text)) for text in (role, live_files.get(name, ""))]
         for key in [k for k in list(node) + [k for k in mine if k not in node]
