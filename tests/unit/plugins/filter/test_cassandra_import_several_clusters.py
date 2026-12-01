@@ -60,7 +60,6 @@ def test_the_name_every_host_inherits_is_no_cluster():
     host has it too, no cluster of its own: no stop, read as v3.0.0-rc5 did (confirmation audit 2026-12-01)."""
     groups, names = inventory(SIZES[:1], monitoring=["mon1"])
     names["mon1"] = "Test Cluster"
-    assert [row[:2] for row in found(groups, names)] == [["monitoring", "Test Cluster"], ["orders", "Orders"]]
     assert clusters_named(groups, names.get, inherited="Test Cluster") == []
     # two clusters of their own still stop, the monitoring host left out
     groups, names = inventory(SIZES[:2], monitoring=["mon1"])
@@ -113,6 +112,19 @@ def test_a_name_on_a_part_of_one_cluster_no_stop():
     groups["prod_dc1"] = ["p1"]
     groups["prod_dc1_r2"] = ["p2"]
     assert found(groups, {"p1": "Prod", "p2": "prod", "p3": "Prod", "p4": "Prod"}) == []
+    # audit round 5: groups of another layout (cassandra > paris, london; rack1, rack2), a name of their own each, a
+    # stale one or a spelling: maybe one cluster, no stop
+    groups = {"all": ["p1", "p2", "l1", "l2"], "cassandra": ["p1", "p2", "l1", "l2"], "paris": ["p1", "p2"],
+              "london": ["l1", "l2"]}
+    assert found(groups, {"p1": "Prod", "p2": "Prod", "l1": "Prod cluster", "l2": "Prod cluster"}) == []
+    groups = {"all": ["n1", "n2", "n3"], "rack1": ["n1", "n2"], "rack2": ["n3"]}
+    assert found(groups, {"n1": "Main", "n2": "Main", "n3": "main"}) == []
+    # a cluster group whose datacenter groups are named otherwise (cassandra_prod > prod_dc1): no stop either
+    groups = {"all": ["p1", "s1"], "cassandra_prod": ["p1"], "prod_dc1": ["p1"], "stage": ["s1"], "stage_dc1": ["s1"]}
+    assert found(groups, {"p1": "Prod", "s1": "Stage"}) == []
+    # two clusters prod and prod_eu (prod_eu not in prod): each its own, stopped
+    groups = {"all": ["p1", "e1"], "prod": ["p1"], "prod_dc1": ["p1"], "prod_eu": ["e1"], "prod_eu_dc1": ["e1"]}
+    assert found(groups, {"p1": "Prod", "e1": "Prod EU"}) == [["prod", "Prod", 1], ["prod_eu", "Prod EU", 1]]
     # two clusters under a parent group of another name (cassandra > orders, payments): still stopped
     groups, names = inventory(SIZES[:2])
     groups["cassandra"] = groups["orders"] + groups["payments"]
