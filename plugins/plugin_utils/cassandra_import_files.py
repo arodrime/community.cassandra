@@ -1466,7 +1466,7 @@ def cassandra_import_rings_stop(apart, first, named=False, inventory=None, defau
     apart = [str(name) for name in apart or []]
     rows = range_rows(apart, most=NAMED_MOST)
     if len(rows) > NAMED_MOST:
-        rows[-1] += " nodes"  # ("and 8 more nodes": not rows)
+        rows[-1] += " node" if rows[-1] == "and 1 more" else " nodes"  # ("and 8 more nodes": not rows)
     lines = ["STOPPED  import_cluster  nodes of several clusters",
              "  Why:  %s not in the ring of %s" % (plural(len(apart), "given node is", "given nodes are"), first)]
     # (the rows under the Why's text: apart from a long first name wrapped on the next line)

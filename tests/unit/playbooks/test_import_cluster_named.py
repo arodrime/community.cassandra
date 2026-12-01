@@ -199,10 +199,15 @@ def test_one_cluster_named_or_alone_still_read(tmp_path):
     assert "no cluster named" not in output and "Reading the ring from 18 nodes: " in output, output
     # audit round 3: a retired cluster's hosts kept marked absent (cassandra_node_state: absent) are no cluster: one
     # cluster left, read as v3.0.0-rc5 did (it never reads them)
-    legacy = "    legacy:\n      vars:\n        cassandra_cluster_name: Legacy\n        cassandra_node_state: absent\n" \
+    # (" Absent" read as the cassandra_nodes lookup reads it: audit round 4)
+    legacy = "    legacy:\n      vars:\n        cassandra_cluster_name: Legacy\n        cassandra_node_state: ' Absent'\n" \
         "      hosts:\n        old1: {}\n        old2: {}\n"
     rc, output = run_on(tmp_path, clusters(SEVEN[:1], legacy))
     assert "no cluster named" not in output and "Reading the ring from 18 nodes: " in output, output
+    # a node being removed in one of two clusters: still stopped, that cluster's live nodes counted (audit round 4)
+    two = clusters(SEVEN[:2]).replace("orders-n18: {}", "orders-n18: {cassandra_node_state: absent}")
+    rc, output = run_on(tmp_path, two)
+    assert "no cluster named" in output and "  orders            17  Orders" in output, output
     # one datacenter of one cluster with a stale name of its own (prod_dc2): no cluster of its own, read as before
     stale = clusters(SEVEN[:1]).replace("            orders-n18: {}\n", "            orders-n18: {}\n"
                                         "        orders_dc2:\n          vars:\n            cassandra_cluster_name: Old\n"

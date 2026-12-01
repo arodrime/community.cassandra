@@ -88,6 +88,21 @@ def test_each_cluster_by_the_group_of_its_hosts_or_none():
     assert found(groups, names) == [["cassandra_prod", "prod", 2], ["cassandra_stage", "stage", 1]]
 
 
+def test_the_hosts_marked_absent_left_out():
+    """Audit round 4: a host marked absent (being removed) left in its cluster's groups: the cluster still found,
+    by its group, its live hosts counted; a retired cluster all absent: no cluster (one left: no stop)."""
+    groups, names = inventory(SIZES[:2])
+    rows = clusters_named(groups, names.get, absent=["orders-n18"])
+    assert [[group, name, len(hosts)] for group, name, hosts in rows] == [
+        ["orders", "Orders", 17], ["payments", "Payments", 6]]
+    assert clusters_named(groups, names.get, absent=groups["payments"]) == []
+    # each host's name read once, whatever the number of clusters and groups
+    groups, names = inventory()
+    reads = []
+    clusters_named(groups, lambda host: reads.append(host) or names.get(host))
+    assert len(reads) == len(set(reads)) == 100
+
+
 def test_a_name_on_a_part_of_one_cluster_no_stop():
     """Audit round 3: one cluster, a stale name on one of its datacenters (group_vars/prod_dc2.yml) or on a host
     alone in its rack: the name is the hosts of prod_dc2 exactly, a part of prod laid out as the import writes it,
@@ -222,6 +237,8 @@ def test_the_stop_on_given_nodes_of_two_rings():
             "    -e import_force=true"]
     # none apart (the task's message is templated when it passes too): no error
     assert cassandra_import_rings_stop([], "")[1] == "  Why:  0 given nodes are not in the ring of "
+    # one node left out: "and 1 more node"
+    assert cassandra_import_rings_stop(["b1", "b3", "b5", "b7", "b9", "b11"], "a1")[7] == "        and 1 more node"
     many = cassandra_import_rings_stop(["n%d-x" % i for i in range(1, 201, 2)], "a" * 60)
     at = [i for i, line in enumerate(many) if line == "        n1-x"][0]
     assert many[at:at + 6] == ["        n1-x", "        n3-x", "        n5-x", "        n7-x", "        n9-x", "        and 95 more nodes"]

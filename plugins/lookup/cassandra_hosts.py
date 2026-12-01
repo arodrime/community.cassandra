@@ -262,22 +262,32 @@ def _named(value, groups, cluster_name, by_hosts=False):
                             "groups: %s" % (", ".join(tops) or "none"), *way_out(env=True, what="group")))
 
 
-def clusters_named(groups, cluster_name, inherited=None):
+def clusters_named(groups, cluster_name, inherited=None, absent=()):
     """groups: {name: [hosts]}; cluster_name(host): its cassandra_cluster_name (UNKNOWN when only the node knows it);
-    inherited: the one every host inherits (the all group's: no cluster's own, a monitoring host has it too)
+    inherited: the one every host inherits (the all group's: no cluster's own, a monitoring host has it too);
+    absent: the hosts marked absent (no longer part of their cluster: left out of every group)
     -> [[group, cluster name, hosts]] when the hosts carry two names or more, each name the hosts of one group
     exactly (its group, sorted by group), else [] (a name in two groups, on part of one, or two names in one group,
     or a name on a part of a group laid out as the import writes it, <group>_<dc>: not proven several clusters, the
     rings tell as before)."""
+    absent = frozenset(absent)
+    groups = dict((group, [h for h in hosts if h not in absent]) for group, hosts in groups.items())
+    names = {}  # each host's name read once (a hostvars read, maybe templated): _named reads them again per name
+
+    def name_of(host):
+        if host not in names:
+            names[host] = cluster_name(host)
+        return names[host]
+
     by_name = {}
     for host in sorted(set(h for hosts in _candidates(groups).values() for h in hosts)):
-        name = cluster_name(host)
+        name = name_of(host)
         if name is not UNKNOWN and name not in (None, "", inherited):
             by_name.setdefault(str(name), []).append(host)
     if len(by_name) < 2:
         return []
     try:
-        rows = [[_named(name, groups, cluster_name, by_hosts=True), name, hosts] for name, hosts in by_name.items()]
+        rows = [[_named(name, groups, name_of, by_hosts=True), name, hosts] for name, hosts in by_name.items()]
     except ValueError:
         return []
     cands = _candidates(groups)
@@ -397,9 +407,10 @@ class LookupModule(LookupBase):
                 inherited = self._templar.template(inherited) if isinstance(inherited, str) else inherited
             except AnsibleError:
                 inherited = None
-            # (a host marked absent: no longer part of a cluster, as the cassandra_nodes lookup reads them)
-            return clusters_named(groups, lambda host: None if read(host, "cassandra_node_state") == "absent"
-                                  else read(host, "cassandra_cluster_name"),
+            # (a host marked absent, as the cassandra_nodes lookup reads it: " Absent" too)
+            absent = [h for h in (groups.get("all") or [])
+                      if str(read(h, "cassandra_node_state") or "").strip().lower() == "absent"]
+            return clusters_named(groups, lambda host: read(host, "cassandra_cluster_name"), absent=absent,
                                   inherited=None if isinstance(inherited, Undefined) else inherited)
         try:
             if refused == EMPTY:  # said with the clusters found, as when none is named
