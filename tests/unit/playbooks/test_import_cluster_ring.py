@@ -125,7 +125,7 @@ def _status(*addresses):
 def screen(stop, variables):
     """The stop's message for these variables, its own vars templated in turn as the play would."""
     variables = dict(variables)
-    for name in ("_files", "_named", "_configured", "_cwd", "_screen"):
+    for name in ("_files", "_named", "_configured", "_cwd", "_dir", "_first", "_screen"):
         variables[name] = templar_for(variables).template(trust_as_template(stop["vars"][name]))
     return templar_for(variables).template(trust_as_template(stop["ansible.builtin.assert"]["fail_msg"])).split("\n")
 

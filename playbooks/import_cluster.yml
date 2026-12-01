@@ -101,15 +101,18 @@
         that: _import_cluster_clusters | length == 0
         fail_msg: >-
           {{ _import_cluster_clusters | community.cassandra.cassandra_import_clusters_stop(
-             inventory=ansible_inventory_sources, default_inventory=lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST'),
-             cwd=lookup('ansible.builtin.env', 'PWD'), check=ansible_check_mode, diff=ansible_diff_mode,
-             import_dir=import_dir | default('', true)) | join(_nl) }}
+             inventory=ansible_inventory_sources, default_inventory=_configured, cwd=_cwd, check=ansible_check_mode,
+             diff=ansible_diff_mode, import_dir=_dir) | join(_nl) }}
         quiet: true
       run_once: true
       when: _import_cluster_clusters is defined
       vars:
         cassandra_output: true  # its message as is (the ops callback), no task dump
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+        # the configuration's inventory (ansible.cfg, ANSIBLE_INVENTORY), the current dir, the run's -e import_dir
+        _configured: "{{ lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') }}"
+        _cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
+        _dir: "{{ import_dir | default('', true) }}"
 
     # in the inventory: what the next play reads, its own error if any (a name several groups have, a
     # cassandra_node_state neither present nor absent): the next play's hosts can't say it
@@ -304,18 +307,20 @@
         cassandra_output: true
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
         # a cluster named (CASSANDRA_CLUSTER: read with an inventory of files only), an inventory of files (not -i
-        # <node>,), the configuration's inventory (ansible.cfg, ANSIBLE_INVENTORY: no -i said), the current dir
+        # <node>,), the configuration's inventory (ansible.cfg, ANSIBLE_INVENTORY: no -i said), the current dir, the
+        # run's -e import_dir
         _named: >-
           {{ cassandra_hosts | default('', true) | length > 0
              or (_files and lookup('ansible.builtin.env', 'CASSANDRA_CLUSTER') | length > 0) }}
         _files: "{{ ansible_inventory_sources | reject('exists') | list | length == 0 }}"
         _configured: "{{ lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST') }}"
         _cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
+        _dir: "{{ import_dir | default('', true) }}"
+        _first: "{{ _rings | list | first | default('') }}"  # the node whose ring the others are not in
         _screen: >-
-          {{ _apart | community.cassandra.cassandra_import_rings_stop(_rings | list | first | default(''), named=_named,
+          {{ _apart | community.cassandra.cassandra_import_rings_stop(_first, named=_named,
              files=_files, inventory=ansible_inventory_sources, default_inventory=_configured, cwd=_cwd,
-             check=ansible_check_mode, diff=ansible_diff_mode, force=import_force | default(false),
-             import_dir=import_dir | default('', true)) }}
+             check=ansible_check_mode, diff=ansible_diff_mode, force=import_force | default(false), import_dir=_dir) }}
         # each given node that answered: the addresses of its ring
         _rings: >-
           {%- set out = {} -%}
