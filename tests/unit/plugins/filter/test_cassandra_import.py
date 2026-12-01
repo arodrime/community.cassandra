@@ -1947,14 +1947,14 @@ def test_a_default_made_of_the_roles_vars_and_none_of_their_templates():
 
 
 def _ascii_open(*args, **kwargs):
-    """open() as under an ASCII locale (LANG=C on Python 3.6): an implicit encoding is ASCII."""
+    """open() with an ASCII default encoding: the reads must not depend on the locale."""
     kwargs.setdefault("encoding", "ascii")
     return open(*args, **kwargs)
 
 
 def test_template_keys_skip_an_editor_swap_file_and_read_utf8(monkeypatch, tmp_path):
-    """(rc5 bastion) a vim swap file (binary, not UTF-8) and a backup left in the role's templates, a template with a
-    non-ASCII comment, an ASCII locale: the template's variables are read, the editor's files are not."""
+    """A vim swap file (binary, not UTF-8) and a backup left in the role's templates, a template with a non-ASCII
+    comment, an ASCII default encoding: the template's variables are read, the editor's files are not."""
     folder = tmp_path / "templates" / "5.0"
     folder.mkdir(parents=True)
     (folder / "cassandra.yaml.j2").write_bytes(u"# été\ncluster_name: {{ cassandra_cluster_name }}\n".encode("utf-8"))
@@ -1967,13 +1967,17 @@ def test_template_keys_skip_an_editor_swap_file_and_read_utf8(monkeypatch, tmp_p
 
 
 def test_ignored_vars_skip_an_editor_swap_file_in_the_tasks(monkeypatch, tmp_path):
-    """A vim swap file left in the role's tasks, an ASCII locale: cassandra_config_ignored_vars does not open it."""
+    """A vim swap file left in the role's tasks, a task file with a non-ASCII comment, an ASCII default encoding: the
+    task file's variables are read (cassandra_config_backup used), the swap file's are not (cassandra_config_confirm
+    still ignored)."""
     (tmp_path / "templates").symlink_to(os.path.abspath(os.path.join(import_config.ROLE, "templates")))
     (tmp_path / "tasks").mkdir()
-    (tmp_path / "tasks" / ".main.yml.swp").write_bytes(b"b0VIM 9.0\xff\xfe\x00 cassandra_from_swap")
+    (tmp_path / "tasks" / "main.yml").write_bytes(u"# été\n- debug: var=cassandra_config_backup\n".encode("utf-8"))
+    (tmp_path / "tasks" / ".main.yml.swp").write_bytes(b"b0VIM 9.0\xff\xfe\x00 cassandra_config_confirm")
     monkeypatch.setattr(import_config, "ROLE", str(tmp_path))
     monkeypatch.setattr(import_config, "open", _ascii_open, raising=False)
-    assert cassandra_config_ignored_vars(["cassandra_cluster_name"], "50x") == []
+    names = ["cassandra_cluster_name", "cassandra_config_backup", "cassandra_config_confirm"]
+    assert cassandra_config_ignored_vars(names, "50x") == ["cassandra_config_confirm"]
 
 
 def test_layout_over_a_stock_50_pattern_alone():
