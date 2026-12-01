@@ -229,14 +229,27 @@ def nodes(names, keep_order=False, full=False, all_nodes=None, most=None):
 
 
 def ranges(names, most=None):
-    """Node names sorted, 3 or more consecutive numbered ones as a range (node1..node5, node7), never counted;
-    most: that many names or ranges at most, then "and <the names left> more"."""
+    """Node names sorted, 3 or more consecutive numbered ones as a range (node1..node5, node7), with no "N nodes: "
+    first; most: that many names or ranges at most, then "and <the names left> more"."""
     return _ranges(sorted(set(str(n) for n in names or []), key=_natural), most)
 
 
+def range_rows(names, most=None):
+    """ranges() as a list, a name or range each, "and <the names left> more" last when most leaves some out (a stop's
+    rows)."""
+    shown, left = _parts(sorted(set(str(n) for n in names or []), key=_natural), most)
+    return shown + (["and %d more" % left] if left else [])
+
+
 def _ranges(names, most=None):
-    """Names in the order given, 3 or more consecutive numbered ones as a range; most: that many parts at most,
-    then "and <the names left> more"."""
+    """Names in the order given, 3 or more consecutive numbered ones as a range; most: as ranges()."""
+    shown, left = _parts(names, most)
+    return ", ".join(shown) + (" and %d more" % left if left else "")
+
+
+def _parts(names, most=None):
+    """Names in the order given, 3 or more consecutive numbered ones as a range -> ([a name or range each, most of
+    them at most], how many names are left out)."""
     parts, run, place = [], [], None
 
     def flush():
@@ -255,7 +268,7 @@ def _ranges(names, most=None):
     flush()
     shown = parts[:most] if most and len(parts) > most else parts
     left = sum(count for dummy, count in parts[len(shown):])
-    return ", ".join(text for text, dummy in shown) + (" and %d more" % left if left else "")
+    return [text for text, dummy in shown], left
 
 
 # --- a value as shown ----------------------------------------------------------------------

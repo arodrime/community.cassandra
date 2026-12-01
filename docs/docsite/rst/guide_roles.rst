@@ -121,28 +121,34 @@ import is given every host of the inventory, with their variables (the JMX login
 this cluster alone; with other clusters there, add ``-e cassandra_hosts=orders`` or ``CASSANDRA_CLUSTER=orders``
 (``--limit`` is refused: it would leave out the nodes found in the ring and the controller, where the inventory is
 written). A cluster they name that is not in the inventory stops the import at once, saying to give one of its nodes
-with ``-i <node>,``; with ``-i <node>,``, ``CASSANDRA_CLUSTER`` is left out. An inventory of several clusters laid out
-as the import writes them, none named, stops the import before it contacts any node, a row per cluster group and its
-hosts, then the re-import command of one of them and the import of a new one:
+with ``-i <node>,``; with ``-i <node>,``, ``CASSANDRA_CLUSTER`` is left out. An inventory of files (``ansible.cfg``'s,
+``ANSIBLE_INVENTORY``, ``-i <file or dir>``) holding several clusters laid out as the import writes them, each with
+hosts of its own, none named, stops the import before it contacts any node: a row per cluster group and its hosts,
+then the re-import of one of them (with the run's ``-i``, ``--check`` and ``--diff``) and the import of a new one.
+A group holding hosts of two clusters or more (``linux``), or within another (``dc1`` within ``prod``), is no
+cluster there; any other group laid out as ``<group>_...`` with hosts of its own (``axonops`` > ``axonops_server``)
+counts as one: name the cluster.
 
 .. code-block:: text
 
     STOPPED  import_cluster  no cluster named
-      Why:  the inventory holds 2 clusters
+      Why:  the inventory holds 2 cluster groups
       cluster group  hosts
       orders            18
       payments           6
       Nothing read on the nodes, nothing written.
     WAY OUT  either:
-      1. re-import one cluster of the inventory, named in front of the command:
-         CASSANDRA_CLUSTER=<cluster group> ansible-playbook \
-           community.cassandra.import_cluster -e import_force=true
+      1. re-import one cluster of the inventory:
+         ansible-playbook community.cassandra.import_cluster \
+           -e cassandra_hosts=<cluster group> -e import_force=true --check --diff
       2. import a new cluster from one of its nodes:
-         ansible-playbook -i <node>, community.cassandra.import_cluster
+         ansible-playbook -i <node>, community.cassandra.import_cluster --check \
+           --diff
 
-Given nodes of two rings (``-i a,b,``, a group holding two clusters) stop the import before it reads them, the first
-five not in the first node's ring named and the others counted; the line that says which nodes the ring is read from
-names five at most too (``Reading the ring from 101 nodes: n1, n4, n7, n9, n12 and 96 more...``).
+Given nodes of two rings (``-i a,b,``, a group holding two clusters) stop the import before it reads them, the nodes
+not in the first node's ring a row per name or range, five rows at most and the others counted; the line that says
+which nodes the ring is read from names five names or ranges at most too (``Reading the ring from 101 nodes: n1, n4,
+n7, n9, n12 and 96 more...``).
 
 Ansible reads the ``group_vars`` and ``host_vars`` next to an inventory source only: with ``inventory =
 ./inventories``, the ones of a subdirectory (``inventories/orders/group_vars``) are not read. Hence one flat
