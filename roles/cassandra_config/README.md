@@ -59,7 +59,10 @@ Ansible (community.cassandra.cassandra_config): change the role variables,
 not this file.`, an XML comment in `logback.xml`) is all it lacks, that line
 alone is added on top (after a `#!` or `<?xml` first line), the rest of the
 file kept byte for byte; else the role's text is written whole (comments and
-layout), shown with its diff. The next run finds nothing to do. Its owner,
+layout), shown with its diff, the file kept first as `cassandra_config_backup`
+says. A file that cannot be written (e.g. the disk full) is put back as it
+was and said so; one that could not be put back stops the run. The next run
+finds nothing to do. Its owner,
 group and mode are set all the same. The JMX users' files with the same
 users and rights get the header line alone, and are otherwise left as they
 are. `cassandra_config_normalize: true` compares nothing: every file that

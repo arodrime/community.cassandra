@@ -159,6 +159,84 @@ def test_the_node_rewrites_a_shorter_file_whole(tmp_path):
     assert path.read_bytes() == new.encode()  # (nothing of the longer file left after it)
 
 
+def test_the_node_keeps_a_copy_of_a_file_rewritten_whole_when_asked(tmp_path):
+    path = tmp_path / "cassandra.yaml"
+    live = b"# my notes\nnum_tokens: 16\n"
+    path.write_bytes(live)
+    done = run([{"path": str(path), "text": "num_tokens: 16\n", "sha1": sha1(live), "backup": True}])[str(path)]
+    copies = [p for p in tmp_path.iterdir() if p.name != "cassandra.yaml"]
+    assert [str(p) for p in copies] == [done["backup"]] and copies[0].read_bytes() == live
+    assert copies[0].name.startswith("cassandra.yaml.") and copies[0].name.endswith("~")
+    # not asked (cassandra_config_backup: false), or the header alone: no copy
+    path.write_bytes(live)
+    copies[0].unlink()
+    run([{"path": str(path), "text": "num_tokens: 16\n", "sha1": sha1(live), "backup": False}])
+    path.write_bytes(b"num_tokens: 16\n")
+    run([{"path": str(path), "header": YAML_HEADER, "mark": HEADER_MARK, "sha1": sha1(b"num_tokens: 16\n"),
+          "backup": True}])
+    assert [p.name for p in tmp_path.iterdir()] == ["cassandra.yaml"]
+
+
+def full_disk(after, calls=None):
+    """os.write that writes after bytes, then fails as on a full disk (calls: how many calls fail, None all)."""
+    left = {"bytes": after, "calls": calls}
+
+    def write(fd, data):
+        if left["calls"] == 0:
+            return os.write(fd, data)
+        n = min(len(data), left["bytes"])
+        if n:
+            left["bytes"] -= n
+            return os.write(fd, data[:n])
+        if left["calls"] is not None:
+            left["calls"] -= 1
+        raise OSError(28, "No space left on device")
+    return write
+
+
+class Os(object):
+    """The os module the node program sees, its write replaced."""
+    def __init__(self, write):
+        self.write = write
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+
+def test_the_node_puts_a_file_back_when_the_disk_is_full(tmp_path, monkeypatch):
+    # (the role's text longer than the file: written in part, then the disk full; never left cut)
+    path = tmp_path / "cassandra.yaml"
+    live = b"# notes\nnum_tokens: 16\n"
+    path.write_bytes(live)
+    monkeypatch.setattr(config_header, "os", Os(full_disk(10, calls=1)))
+    done = config_header.add({"path": str(path), "text": "# " + "x" * 200 + "\nnum_tokens: 16\n", "sha1": sha1(live)})
+    assert done == {"status": "failed", "before": sha1(live), "after": sha1(live), "error": "No space left on device"}
+    assert path.read_bytes() == live
+
+
+def test_the_node_says_a_file_it_could_not_put_back(tmp_path, monkeypatch):
+    path = tmp_path / "cassandra.yaml"
+    live = b"# notes\nnum_tokens: 16\n"
+    path.write_bytes(live)
+    monkeypatch.setattr(config_header, "os", Os(full_disk(10)))
+    done = config_header.add({"path": str(path), "text": "# " + "x" * 200 + "\n", "sha1": sha1(live)})
+    assert done["status"] == "cut" and done["error"] == "No space left on device"
+
+
+def test_the_node_writes_nothing_when_the_copy_cannot_be_kept(tmp_path, monkeypatch):
+    path = tmp_path / "cassandra.yaml"
+    live = b"# notes\nnum_tokens: 16\n"
+    path.write_bytes(live)
+
+    def copy2(src, dst):
+        open(dst, "wb").close()
+        raise IOError(28, "No space left on device")
+    monkeypatch.setattr(config_header.shutil, "copy2", copy2)
+    done = config_header.add({"path": str(path), "text": "num_tokens: 16\n", "sha1": sha1(live), "backup": True})
+    assert done["status"] == "failed" and done["error"] == "No space left on device"
+    assert [p.name for p in tmp_path.iterdir()] == ["cassandra.yaml"] and path.read_bytes() == live
+
+
 def test_find_lists_the_files_without_the_mark_with_their_sha1(tmp_path):
     # (what access.yml asks before the plan: the JMX files left as they are that get the header; nothing written)
     without, having = tmp_path / "jmxremote.access", tmp_path / "jmxremote.password"

@@ -183,16 +183,19 @@ def test_a_file_rewritten_whole_is_sent_with_the_role_s_text_never_logged():
     write = find(header, "Write in place the files with the role's settings")
     files = [{"file": "cassandra.yaml", "path": CONF + "/cassandra.yaml", "sha1": "a", "rewrite": True},
              {"file": "logback.xml", "path": CONF + "/logback.xml", "sha1": "b", "header": "<!-- h -->", "mark": "h"}]
-    sent = json.loads(render(write["ansible.builtin.command"]["stdin"], {
-        "_cassandra_config_header_files": files, "_cassandra_config_new": {"cassandra.yaml": "num_tokens: 16\n"}}))
-    assert sent == [dict(files[0], text="num_tokens: 16\n"), files[1]]
+    for backup in (True, False):
+        sent = json.loads(render(write["ansible.builtin.command"]["stdin"], {
+            "_cassandra_config_header_files": files, "_cassandra_config_new": {"cassandra.yaml": "num_tokens: 16\n"},
+            "cassandra_config_backup": backup}))
+        # (a file rewritten whole kept first as cassandra_config_backup says, as the template task keeps one)
+        assert sent == [dict(files[0], text="num_tokens: 16\n", backup=backup), files[1]]
     assert write["no_log"] is True  # (cassandra.yaml's passwords)
 
 
 def test_the_diffs_shown_are_the_changes_and_the_files_rewritten_whole():
     shown = load("roles", "cassandra_config", "vars", "main.yml")["_cassandra_config_shown"]
     changed = ("cassandra.yaml", "logback.xml", "jvm-server.options")
-    preview = {"results": [{"cassandra_config_file": f, "stdout": "-a\n+b"} for f in changed]
+    preview = {"results": [{"cassandra_config_file": f, "stdout": "-a\n+b", "stdout_lines": ["-a", "+b"]} for f in changed]
                + [{"cassandra_config_file": "cassandra-env.sh", "stdout": ""}]}
     header = [{"file": "logback.xml", "header": "h"}, {"file": "jvm-server.options", "rewrite": True}]
     variables = {"cassandra_config_preview": preview, "_cassandra_config_kept": ["logback.xml", "jvm-server.options"],
@@ -212,6 +215,30 @@ def test_the_header_command_skipped_under_check_is_read_as_nothing_added():
     skipped = {"cassandra_config_header_added": {"skipped": True, "changed": False, "rc": 0, "stdout": ""}}
     assert render(say["vars"]["_result"], skipped) == {}
     assert render(record["loop"], skipped) == []
+
+
+def test_a_file_not_written_says_why_and_one_only_partly_written_stops_the_run():
+    header = load("roles", "cassandra_config", "tasks", "header.yml")
+    say = find(header, "Say the files not written in place")
+    stop = find(header, "Stop, a file is only partly written")
+    names = [t["name"] for t in header]
+    assert names.index(stop["name"]) < names.index("Record them as written as the files the running Cassandra runs with")
+    result = {CONF + "/cassandra.yaml": {"status": "failed", "error": "No space left on device"},
+              CONF + "/logback.xml": {"status": "added"},
+              CONF + "/jvm-server.options": {"status": "cut", "error": "No space left on device",
+                                             "backup": CONF + "/jvm-server.options.1.x~"}}
+    variables = {"cassandra_config_header_added": {"stdout": json.dumps(result)}, "inventory_hostname": "n1"}
+    items = render(say["loop"], with_task_vars(say, variables))
+    assert [i["key"] for i in items] == [CONF + "/cassandra.yaml"]
+    assert render(say["ansible.builtin.debug"]["msg"], with_task_vars(say, dict(variables, item=items[0]))) == (
+        "n1: " + CONF + "/cassandra.yaml could not be written (No space left on device): not written, left as it is")
+    when = "{{ %s }}" % stop["when"]
+    assert render(when, with_task_vars(stop, variables)) is True
+    msg = render(stop["ansible.builtin.fail"]["msg"], with_task_vars(stop, variables))
+    assert CONF + "/jvm-server.options only partly written: No space left on device" in msg
+    assert "from " + CONF + "/jvm-server.options.1.x~" in msg
+    variables["cassandra_config_header_added"]["stdout"] = json.dumps({CONF + "/cassandra.yaml": {"status": "added"}})
+    assert render(when, with_task_vars(stop, variables)) is False
 
 
 def test_the_header_is_added_after_the_seed_and_not_to_the_jmx_files_kept_by_hand():

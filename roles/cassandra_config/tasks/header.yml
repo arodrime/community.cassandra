@@ -19,7 +19,8 @@
     stdin: >-
       {%- set out = [] -%}
       {%- for h in _cassandra_config_header_files -%}
-      {%-   set _ = out.append(h | combine({'text': _cassandra_config_new[h.file]}) if h.rewrite | default(false) else h) -%}
+      {%-   set _ = out.append(h | combine({'text': _cassandra_config_new[h.file], 'backup': cassandra_config_backup | bool})
+                               if h.rewrite | default(false) else h) -%}
       {%- endfor -%}
       {{ out | to_json }}
   register: cassandra_config_header_added
@@ -31,8 +32,9 @@
 - name: Say the files not written in place
   ansible.builtin.debug:
     msg: >-
-      {{ inventory_hostname }}: {{ item.key }} {{ _why[item.value.status] }}: not written, left as it is
-  loop: "{{ _result | dict2items | rejectattr('value.status', 'in', ['added', 'present']) | list }}"
+      {{ inventory_hostname }}: {{ item.key }} {{ _why[item.value.status] | default('could not be written ('
+      ~ item.value.error | default('') ~ ')') }}: not written, left as it is
+  loop: "{{ _result | dict2items | rejectattr('value.status', 'in', ['added', 'present', 'cut']) | list }}"
   loop_control:
     label: "{{ item.key }}"
   vars:
@@ -40,7 +42,19 @@
     _result: "{{ cassandra_config_header_added.stdout | default('{}', true) | from_json }}"
     _why: {changed: changed since it was compared, link: is a link, missing: is gone}
 
-# (the file read at the next start has its header: the sha1 of its rendering recorded with it, config_snapshot.yml)
+# (a write that failed and could not put the file back: only part of the role's text in it)
+- name: Stop, a file is only partly written
+  ansible.builtin.fail:
+    msg: |-
+      {{ inventory_hostname }}: {{ _cut | map(attribute='key') | join(', ') }} only partly written: {{ _cut | map(attribute='value.error') | unique | join(', ') }}
+      Cassandra not restarted: it still runs with the file as it was
+      WAY OUT  put the file back from {{ _cut | map(attribute='value.backup') | select('defined') | join(', ') or 'your copy' }}
+               before Cassandra restarts, then run the same command again
+  vars:
+    _cut: "{{ cassandra_config_header_added.stdout | default('{}', true) | from_json | dict2items | selectattr('value.status', 'equalto', 'cut') | list }}"
+  when: _cut | length > 0
+
+# (the file read at the next start is the one written: the sha1 of its rendering recorded with it, config_snapshot.yml)
 - name: Note the files written in place
   ansible.builtin.set_fact:
     _cassandra_config_same_as: >-
@@ -69,7 +83,7 @@
       jvm: {pid: "{{ cassandra_jvm.pid }}", start: "{{ cassandra_jvm.start }}"}
       before: "{{ {item.key: item.value.before} }}"
       files: "{{ {item.key: item.value.after} }}"
-      # (the sha1 of the role's rendering of the same settings, for a file left as it is)
+      # (the sha1 of the role's rendering of the same settings, for a file written in place)
       same: >-
         {{ {item.key: (_cassandra_config_same_as | default({})).get(item.key | basename, {}).same | default('')}
            if (item.key | dirname | regex_replace('/+$', '')) == (cassandra_conf_dir | regex_replace('/+$', '')) else {} }}
