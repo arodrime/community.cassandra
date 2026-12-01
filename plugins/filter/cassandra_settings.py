@@ -2,9 +2,9 @@
 # GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
 """The settings of the files cassandra_config writes, read as the program
 that reads each one does: one "same settings" test for cassandra_config (a
-file with the same settings as the role's is left as it is on a running
-node) and the import_cluster self-check (which must not pass a file the role
-would rewrite).
+file with the same settings as the role's takes the role's text on a running
+node, without a restart: comments and layout) and the import_cluster
+self-check (which must not pass a file whose settings the role would change).
 
 cassandra_same_settings: the text of a live file, the role's, the file name
     (its type: .yaml, .sh, .options, .properties, .xml) and the directory of
@@ -13,10 +13,10 @@ cassandra_same_settings: the text of a live file, the role's, the file name
     settings from both.
 cassandra_yaml_rejected: top-level cassandra.yaml keys, a Cassandra version
     -> the ones it refuses to start with (not one of its properties).
-cassandra_config_header: the text of a live file left as it is (same
-    settings), the role's, the file name -> the role's header line to add to
-    it ("Managed by Ansible..."), "" when it has one, the role's file has none,
-    or the file with it would not have the same settings.
+cassandra_config_header: the text of a live file with the same settings,
+    the role's -> the role's header line to add to it ("Managed by
+    Ansible..."), when that line is all they differ by; else "" (the role
+    rewrites the file whole: comments and layout).
 """
 
 from __future__ import absolute_import, division, print_function
@@ -669,19 +669,17 @@ def header_line(new):
     return ""
 
 
-def cassandra_config_header(live, new, name, storage_dir=""):
-    """Filter: see the module. The header line goes where the node puts it (cassandra_config_header.py); the file with it
-    must have the same settings as the role's (its proof that the header changes nothing: no restart).
-    "num_tokens: 16\n", "# Managed by Ansible (community.cassandra.cassandra_config): ...\nnum_tokens: 16\n",
-    "cassandra.yaml" -> "# Managed by Ansible (community.cassandra.cassandra_config): ..."."""
+def cassandra_config_header(live, new):
+    """Filter: see the module. The header line goes where the node puts it (cassandra_config_header.py): it is the
+    only difference when the file with it is the role's, byte for byte.
+    "num_tokens: 16\n", "# Managed by Ansible (community.cassandra.cassandra_config): ...\nnum_tokens: 16\n"
+    -> "# Managed by Ansible (community.cassandra.cassandra_config): ..."."""
     live, new = str(live or ""), str(new or "")
     line = header_line(new)
     if not live or not line or HEADER_MARK in live:
         return ""
     added = config_header.with_header(live.encode("utf-8", "surrogateescape"), line.encode("utf-8"))
-    if not same_settings(str(name), added.decode("utf-8", "surrogateescape"), new, str(storage_dir or "")):
-        return ""
-    return line
+    return line if added == new.encode("utf-8", "surrogateescape") else ""
 
 
 class FilterModule(object):

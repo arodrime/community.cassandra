@@ -910,7 +910,7 @@ def _compare_files(rendered, live, node_environment=None, role_environment=None,
         differences = _apply_config_restarts(as_written[0], as_written[1], storage_dir, series, java, running,
                                              node_environment)
     return {"differences": differences + heap, "notes": notes,
-            "writes": apply_config_writes(as_written[0], as_written[1], storage_dir, series, java,
+            "writes": apply_config_writes(as_written[0], as_written[1], series, java,
                                           password_line=PASSWORD_FILE_NOTE in notes, release=release)}
 
 
@@ -924,15 +924,16 @@ UNIT = "cassandra.service"
 HEAP_LINE = re.compile(r"^-Xm[snx]")
 
 
-def apply_config_writes(rendered, live, storage_dir="", series="", java="", password_line=False, release=""):
+def apply_config_writes(rendered, live, series="", java="", password_line=False, release=""):
     """What cassandra_config would write on a node whose files are live ({file: text}) from rendered ({file: the
     role's text}), the files it leaves as they are aside (the same text, or the same settings and its header line
     there): [{file, what: created | rewritten | header | unit, why: [reason], diff: [line]}], the files it creates
     first (an options file of another Java the node lacks), then by file.
-    A file of the same settings gets the role's header line (cassandra_config_header). One with other settings (the
-    self-check found no difference, else it is one) is rewritten, why: "heap placement" (an options file whose -Xms,
-    -Xmx, -Xmn lines differ), "Java N does not read it" (the options file of another Java), the keys of cassandra.yaml
-    its Cassandra (release) rejects removed (the import leaves them out), "layout" (any other difference); and for
+    A file that lacks only the role's header line gets that line (cassandra_config_header; a JMX file of the same
+    users and rights too, else left as it is). Any other is rewritten (the self-check found no difference in its
+    settings, else it is one), why: "heap placement" (an options file whose -Xms, -Xmx, -Xmn lines differ), "Java N
+    does not read it" (the options file of another Java), the keys of cassandra.yaml its Cassandra (release) rejects
+    removed (the import leaves them out), "layout" (any other difference: comments and layout too); and for
     cassandra-env.sh whose stock JMX password file line is commented out (password_line: the JVM never reads it,
     PASSWORD_FILE_NOTE) that line back, an option of its next start. diff: its unified diff, secrets masked (none for
     jmxremote.password). Whether a node restarts for them is apply_config's to say (its own proof, at its run)."""
@@ -949,15 +950,14 @@ def apply_config_writes(rendered, live, storage_dir="", series="", java="", pass
         node, role = live[name], rendered[name]
         if node == role:
             continue
-        if name.startswith("jmxremote."):
+        if name.startswith("jmxremote."):  # (the same users and rights: left as they are, but for the header)
             same = _jmx_entries(node) == _jmx_entries(role)
-            header = same and HEADER_MARK not in node and HEADER_MARK in role
-        else:
-            same = same_settings(name, node, role, storage_dir)
-            header = same and bool(cassandra_config_header(node, role, name, storage_dir))
-        if same:
-            if header:
+            if same and HEADER_MARK not in node and HEADER_MARK in role:
                 out.append({"file": name, "what": "header", "why": [], "diff": []})
+            if same:
+                continue
+        elif cassandra_config_header(node, role):
+            out.append({"file": name, "what": "header", "why": [], "diff": []})
             continue
         why = []
         other = re.match(r"^jvm(\d+)-server\.options$", name)

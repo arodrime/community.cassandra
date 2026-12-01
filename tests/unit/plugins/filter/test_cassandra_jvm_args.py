@@ -1656,7 +1656,8 @@ def test_the_next_apply_config_s_rewrites_are_announced_and_then_none(tmp_path):
         ["layout", "the JMX password file option back (never read)"]]
     assert writes["jvm17-server.options"] == ("rewritten", ["heap placement"])
     assert writes["jvm11-server.options"] == ("rewritten", ["Java 17 does not read it"])
-    assert writes["cassandra.yaml"] == ("header", [])
+    # (the node's stock comments, not the role's: rewritten whole, not given the header line alone)
+    assert writes["cassandra.yaml"] == ("rewritten", ["layout"])
     assert writes["jmxremote.access"] == ("header", []) and writes["jmxremote.password"] == ("header", [])
     diff = next(w["diff"] for w in out["writes"] if w["file"] == "jvm17-server.options")
     assert "--Xms23552m" in diff and "--Xmx23552m" in diff

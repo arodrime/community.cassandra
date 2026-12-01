@@ -156,7 +156,8 @@ def role_compare(tmp_path, series, deleted, keep=False):
     variables.update(set_facts({"ansible.builtin.set_fact": dict((k, perms[k]) for k in (
         "_cassandra_config_perm_changes", "_cassandra_config_write"))}, variables))
     variables.update({"_cassandra_config_dir_changes": [],
-                      "_cassandra_config_header_items": ROLE_VARS["_cassandra_config_header_items"]})
+                      "_cassandra_config_header_items": ROLE_VARS["_cassandra_config_header_items"],
+                      "_cassandra_config_shown": ROLE_VARS["_cassandra_config_shown"]})
     variables.update(set_facts(find(ROLE, "Record the changes for the report"), variables))
     return variables
 

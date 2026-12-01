@@ -87,6 +87,8 @@ _WRITTEN_BACK = " written back as the running Cassandra started with "  # (apply
 _PENDING = "restart pending ("
 # the reason a node whose files only get the role's header line is not restarted (apply_config's _header_added)
 HEADER_ADDED = "the role's header line added: a comment, no setting changes"
+# and one whose files only get the role's text for their comments and layout (apply_config's _layout_only)
+LAYOUT_ONLY = "comments and layout rewritten: no setting changes"
 # Medusa's changes (cassandra_medusa_enabled): a section of the view, and the reason a node is not restarted for them
 MEDUSA_SECTION = "Medusa (no restart)"
 MEDUSA_LIVE = "Medusa: not read by Cassandra"
@@ -987,9 +989,9 @@ def _later(reason):
 
 def _proven(reason):
     """Whether reason (a node's, why it is not restarted) is one of cassandra_apply_config_no_effect's, or the role's
-    header line added (no setting changes), Medusa's changes, the repository, packages and firewall (not read by
-    Cassandra), the AxonOps agent: said in the recap too."""
-    return reason in (SAME_JVM_ARGUMENTS, SAME_JVM_ARGUMENTS_BUT, LOGBACK_SCANS, HEADER_ADDED, MEDUSA_LIVE,
+    header line added or comments and layout rewritten (no setting changes), Medusa's changes, the repository,
+    packages and firewall (not read by Cassandra), the AxonOps agent: said in the recap too."""
+    return reason in (SAME_JVM_ARGUMENTS, SAME_JVM_ARGUMENTS_BUT, LOGBACK_SCANS, HEADER_ADDED, LAYOUT_ONLY, MEDUSA_LIVE,
                       EXTRAS_LIVE, AXONOPS_LIVE, EXTRAS_AXONOPS_LIVE) or bool(
         re.match("^%s$" % (re.escape(NOT_READ_BY_JAVA) % (r"\S+", r"\S+")), reason)) or bool(
         re.match("^%s$" % (re.escape(DORMANT_BRANCH) % (r"\d+ lines?", r"\w+", r"\w+")), reason))

@@ -2,8 +2,9 @@
 # The plan's lists (plan.yml): what the role would change on the node, from what read.yml, node_state.yml
 # and compare.yml found; nothing written, nothing said (confirm.yml says them).
 # On a node that is not blank, a file with the same settings (only comments,
-# blank lines or their layout differ, e.g. no header: set up by hand) is left as it is
-# (but for the role's header line, added below)
+# blank lines or their layout differ, e.g. no header: set up by hand) is not
+# written by the template task: it takes the role's text in place, no restart
+# for it (_cassandra_config_header below)
 - name: List the files to change and whether to ask first
   ansible.builtin.set_fact:
     _cassandra_config_kept: "{{ _kept }}"
@@ -53,20 +54,19 @@
 # node a build of its variables)
 - name: List the header, audit log, owner, group and mode changes
   ansible.builtin.set_fact:
-    # A file left as it is (same settings) without the role's header line ("Managed by Ansible ...: change the
-    # role variables, not this file"): the header added, nothing else (header.yml), no restart for it: a comment,
-    # the file with it has the same settings (cassandra_config_header checks it). Not a file kept by hand
-    # (cassandra_config_keep_files): left exactly as it is
+    # A file not written by the template task for its same settings: written in place (header.yml), no restart for
+    # it (its settings are the role's): the role's header line ("Managed by Ansible ...: change the role variables,
+    # not this file") alone when it is all the file lacks (cassandra_config_header), else the role's text whole
+    # (rewrite: comments and layout, shown with its diff). Not a file kept by hand (cassandra_config_keep_files):
+    # left exactly as it is
     _cassandra_config_header: >-
       {%- set out = [] -%}
       {%- set compared = _cassandra_config_compared | default({}) -%}
       {%- for f in _cassandra_config_kept if f not in cassandra_config_keep_files and compared.get(f) is not none -%}
-      {%-   set line = compared[f] | b64decode | community.cassandra.cassandra_config_header(
-                         _cassandra_config_new[f], f, cassandra_config_storage_dir or cassandra_jvm.storagedir | default('')) -%}
-      {%-   if line -%}
-      {%-     set _ = out.append({'file': f, 'path': cassandra_conf_dir ~ '/' ~ f, 'header': line, 'mark': _cassandra_config_header_mark,
-                                  'sha1': (_cassandra_config_live_sha1 | default({})).get(f, '')}) -%}
-      {%-   endif -%}
+      {%-   set line = compared[f] | b64decode | community.cassandra.cassandra_config_header(_cassandra_config_new[f]) -%}
+      {%-   set _ = out.append({'file': f, 'path': cassandra_conf_dir ~ '/' ~ f,
+                              'sha1': (_cassandra_config_live_sha1 | default({})).get(f, '')}
+                             | combine({'header': line, 'mark': _cassandra_config_header_mark} if line else {'rewrite': true})) -%}
       {%- endfor -%}
       {{ out }}
     # cassandra_log_audit_file left to its default (on with FileAuditLogger) while the node's logback.xml has the

@@ -2110,6 +2110,24 @@ def test_a_file_apply_config_creates_is_in_the_writes():
     assert apply_config_writes({"jvm11-server.options": "-XX:+UseG1GC\n"}, {}, series="41x", java="11") == []
 
 
+def test_a_file_of_the_same_settings_with_other_comments_is_announced_rewritten_whole():
+    # (the owner's rule, 2026-11-25) what has no effect on Cassandra takes the role's text at the first apply_config,
+    # announced by the import with its diff: the header line alone only when it is all the file lacks
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_import_check import apply_config_writes
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_settings import HEADER_MARK
+    header = "# %s: change the role variables, not this file." % HEADER_MARK
+    role = {"cassandra.yaml": header + "\n# the Paxos settings\nnum_tokens: 16\n",
+            "cassandra-rackdc.properties": header + "\ndc=dc1\nrack=r1\n"}
+    node = {"cassandra.yaml": "# cdc_raw_directory: /srv/cdc\nnum_tokens: 16\n",
+            "cassandra-rackdc.properties": "dc=dc1\nrack=r1\n"}
+    out = apply_config_writes(role, node)
+    assert [(w["file"], w["what"], w["why"]) for w in out] == [
+        ("cassandra-rackdc.properties", "header", []), ("cassandra.yaml", "rewritten", ["layout"])]
+    assert "-# cdc_raw_directory: /srv/cdc" in out[1]["diff"] and "+# the Paxos settings" in out[1]["diff"]
+    # the file as the role writes it: nothing (the apply after it is a no-op)
+    assert apply_config_writes(role, dict(role)) == []
+
+
 def test_the_unit_written_for_its_layout_is_listed():
     # (audit round 5) the unit of the same keys in another layout: cassandra_service writes it (apply_config --check
     # says when), listed with the config files; medusa.ini is not (Medusa's compare says it)

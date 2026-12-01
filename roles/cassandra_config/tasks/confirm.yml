@@ -28,22 +28,19 @@
     - _cassandra_config_keep_missing | length > 0
     - not _cassandra_config_quiet | default(false)  # said by the caller (apply_config: in its plan and recap)
 
+# (with the files rewritten for their comments and layout: _cassandra_config_shown)
 - name: Show the config changes
   ansible.builtin.debug:
-    msg: >-
-      {{ cassandra_config_preview.results | selectattr('stdout') | rejectattr('cassandra_config_file', 'in', _cassandra_config_kept)
-         | map(attribute='stdout_lines') | flatten }}
+    msg: "{{ _cassandra_config_shown | map(attribute='stdout_lines') | flatten }}"
   when:
-    - _cassandra_config_changes | length > 0
+    - _cassandra_config_shown | length > 0
     - not _cassandra_config_quiet | default(false)  # shown by the caller (apply_config: before its run)
     - not (_cassandra_config_ask | bool and not ansible_check_mode)  # asked below: shown with its question
 
 # the diffs the question below is about: printed by the ops callback too, each node's under its name
 - name: Show the config changes to confirm
   ansible.builtin.debug:
-    msg: >-
-      {{ [inventory_hostname ~ ':'] + cassandra_config_preview.results | selectattr('stdout')
-         | rejectattr('cassandra_config_file', 'in', _cassandra_config_kept) | map(attribute='stdout_lines') | flatten }}
+    msg: "{{ [inventory_hostname ~ ':'] + _cassandra_config_shown | map(attribute='stdout_lines') | flatten }}"
   when:
     - _cassandra_config_changes | length > 0
     - not _cassandra_config_quiet | default(false)
@@ -51,16 +48,16 @@
   vars:
     cassandra_output: true
 
-- name: Say which files are left as they are
+- name: Say which files get the role's text with the same settings
   ansible.builtin.debug:
     msg: >-
-      {{ inventory_hostname }}: {{ _same | join(', ') }} left as they are: same settings as the
-      role's, written another way (cassandra_config_normalize: true rewrites them){{
-      ("; the role's header line added to " ~ _header | join(', ') ~ ' (a comment, nothing else changed)') if _header else '' }}.
+      {{ inventory_hostname }}: {{ ((_header | join(', ') ~ ": the role's header line added (a comment)") if _header else '',
+                                     (_rewritten | join(', ') ~ ': rewritten, comments and layout only') if _rewritten else '')
+                                    | select | join('; ') }}; the same settings: no restart needed.
   vars:
-    _same: "{{ _cassandra_config_kept | reject('in', cassandra_config_keep_files) | list }}"
-    _header: "{{ _cassandra_config_header | default([]) | map(attribute='file') | list }}"
-  when: _same | length > 0
+    _header: "{{ _cassandra_config_header | default([]) | selectattr('header', 'defined') | map(attribute='file') | list }}"
+    _rewritten: "{{ _cassandra_config_header | default([]) | selectattr('rewrite', 'defined') | map(attribute='file') | list }}"
+  when: (_header + _rewritten) | length > 0
 
 - name: Say which files are kept as they are (cassandra_config_keep_files)
   ansible.builtin.debug:
@@ -91,7 +88,7 @@
   vars:
     _conf_target: "{{ cassandra_config_conf_target.stat.lnk_source | default('') if cassandra_config_conf_target is not skipped else '' }}"
     _files: >-
-      {% set out = [] %}{% for r in cassandra_config_preview.results if r.stdout and r.cassandra_config_file not in _cassandra_config_kept %}{% set _ = out.append({
+      {% set out = [] %}{% for r in _cassandra_config_shown %}{% set _ = out.append({
         'item': cassandra_conf_dir ~ '/' ~ r.cassandra_config_file,
         'before': 'current',
         'after': '%d line(s) changed' % (r.stdout_lines | select('match', '^[-+](?![-+]{2} )') | list | length),

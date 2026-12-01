@@ -1,18 +1,21 @@
 from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
-# apply_config and the role's header line: a file cassandra_config leaves as it is (the same settings, e.g. taken
-# over by import_cluster) gets the header alone, shown apart in the plan, no restart for it; a file kept by hand
-# (cassandra_config_keep_files, import_keep_hand_edits) is not touched. And Medusa (cassandra_medusa_enabled): compared
+# apply_config and a file with the role's settings written another way (e.g. taken over by import_cluster): it gets
+# the role's header line alone when that is all it lacks, shown apart in the plan, else the role's text whole
+# (comments and layout, shown with its diff), no restart for either; a file kept by hand (cassandra_config_keep_files,
+# import_keep_hand_edits) is not touched. And Medusa (cassandra_medusa_enabled): compared
 # in the plan, applied at the node's turn, no restart for it, nothing on a node where it is false. Rendered by Ansible.
 
 import base64
 import hashlib
+import json
 import os
 
 import pytest
 
-from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config import HEADER_ADDED, MEDUSA_LIVE
+from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config import (
+    HEADER_ADDED, LAYOUT_ONLY, MEDUSA_LIVE)
 from ansible_collections.community.cassandra.tests.unit.playbooks.test_apply_config_permissions import (
     FIND, NOTE, ROLE, TOP, find, load, render, with_task_vars)
 from ansible_collections.community.cassandra.tests.unit.task_files import load_tasks
@@ -45,17 +48,29 @@ def test_a_file_left_as_it_is_gets_the_header_not_one_kept_by_hand():
     found = headers(["cassandra.yaml", "logback.xml"], live, keep_files=["logback.xml"])
     assert found == [{"file": "cassandra.yaml", "path": CONF + "/cassandra.yaml", "header": YAML_HEADER, "mark": MARK,
                       "sha1": hashlib.sha1(b"num_tokens: 16\n").hexdigest()}]
-    # it has one already: nothing (idempotent)
-    assert headers(["cassandra.yaml"], {"cassandra.yaml": YAML_HEADER + "\nnum_tokens: 16  # x\n"},
-                   new={"cassandra.yaml": YAML_HEADER + "\nnum_tokens: 16\n"}) == []
     # cassandra_config_normalize (nothing compared: every file rewritten from the template), a new node: nothing
     assert headers([], {}) == []
 
 
-def needs(changes=(), header=(), medusa=None, enabled=True, running=True):
+@pytest.mark.parametrize("live", [
+    YAML_HEADER + "\nnum_tokens: 16  # x\n",  # the header there, another comment
+    "# cdc_raw_directory: /srv/cdc\nnum_tokens: 16\n",  # a hand comment, no header
+])
+def test_a_file_with_other_comments_is_rewritten_whole_not_given_the_header_alone(live):
+    # (the owner's rule: what has no effect on Cassandra takes the role's text at the first apply, announced)
+    found = headers(["cassandra.yaml"], {"cassandra.yaml": live}, new={"cassandra.yaml": YAML_HEADER + "\nnum_tokens: 16\n"})
+    assert found == [{"file": "cassandra.yaml", "path": CONF + "/cassandra.yaml", "rewrite": True,
+                      "sha1": hashlib.sha1(live.encode()).hexdigest()}]
+    # kept by hand: never
+    assert headers(["cassandra.yaml"], {"cassandra.yaml": live}, keep_files=["cassandra.yaml"],
+                   new={"cassandra.yaml": YAML_HEADER + "\nnum_tokens: 16\n"}) == []
+
+
+def needs(changes=(), header=(), medusa=None, enabled=True, running=True, layout=()):
     """(todo, then, kept_running, steps, medusa) of a running node imported, with no record of its start."""
     variables = {"_cassandra_config_changes": list(changes), "_cassandra_config_new": {}, "cassandra_conf_dir": CONF,
-                 "_cassandra_config_header": [{"file": f} for f in header],
+                 "_cassandra_config_header": [{"file": f, "header": "#"} for f in header]
+                 + [{"file": f, "rewrite": True} for f in layout],
                  "_cassandra_medusa_items": MEDUSA if medusa is None else medusa, "cassandra_medusa_enabled": enabled,
                  "cassandra_pending_snapshot": {"failed": True}, "_cassandra_config_perm_changes": [],
                  "_cassandra_config_dir_notes": [], "cassandra_config_restart_pending": False,
@@ -77,6 +92,14 @@ def test_after_an_import_the_header_alone_is_no_restart():
     assert needs(header=["cassandra.yaml", "logback.xml"], enabled=False) == (True, "none", [HEADER_ADDED], [], [])
     # nothing at all: up to date
     assert needs(enabled=False)[:2] == (False, "none")
+
+
+def test_after_an_import_comments_and_layout_rewritten_are_no_restart():
+    assert needs(layout=["cassandra.yaml"], enabled=False) == (True, "none", [LAYOUT_ONLY], [], [])
+    assert needs(header=["logback.xml"], layout=["cassandra.yaml"], enabled=False) == (
+        True, "none", [LAYOUT_ONLY], [], [])  # (one reason: the header line is a comment too)
+    # never sparing a restart another file needs
+    assert needs(changes=["jvm-server.options"], layout=["cassandra.yaml"], enabled=False)[:3] == (True, "restart", [])
 
 
 def test_the_header_never_spares_a_restart_another_file_needs():
@@ -141,7 +164,7 @@ def test_the_header_is_recorded_as_the_running_cassandra_s_file_by_file():
     header = load("roles", "cassandra_config", "tasks", "header.yml")
     names = [t["name"] for t in header]
     assert names[0] == "Record the config the running Cassandra started with"  # before anything is written
-    record = header[names.index("Record them with their header as the files the running Cassandra runs with")]
+    record = header[names.index("Record them as written as the files the running Cassandra runs with")]
     request = record["vars"]["_cassandra_service_record_request"]
     item = {"key": CONF + "/cassandra.yaml", "value": {"status": "added", "before": "a" * 40, "after": "b" * 40}}
     variables = {"item": item, "cassandra_jvm": {"pid": "42", "start": "100.00"}}
@@ -149,16 +172,43 @@ def test_the_header_is_recorded_as_the_running_cassandra_s_file_by_file():
     assert render(request["before"], variables) == {CONF + "/cassandra.yaml": "a" * 40}
     assert render(request["files"], variables) == {CONF + "/cassandra.yaml": "b" * 40}
     assert "cassandra_jvm.pid is defined" in record["when"]
-    added = {"stdout": '{"/etc/cassandra/cassandra.yaml": {"status": "added"}, "/etc/cassandra/logback.xml": {"status": "present"}}'}
-    assert len(render(record["loop"], {"cassandra_config_header_added": added})) == 1
+    added = {"stdout": '{"/etc/cassandra/cassandra.yaml": {"status": "added"}, "/etc/cassandra/logback.xml": {"status": "present"},'
+                       ' "/etc/cassandra/jvm-server.options": {"status": "added"}}'}
+    done = {"cassandra_config_header_added": added}
+    assert [i["key"] for i in render(record["loop"], done)] == [CONF + "/cassandra.yaml", CONF + "/jvm-server.options"]
+
+
+def test_a_file_rewritten_whole_is_sent_with_the_role_s_text_never_logged():
+    header = load("roles", "cassandra_config", "tasks", "header.yml")
+    write = find(header, "Write in place the files with the role's settings")
+    files = [{"file": "cassandra.yaml", "path": CONF + "/cassandra.yaml", "sha1": "a", "rewrite": True},
+             {"file": "logback.xml", "path": CONF + "/logback.xml", "sha1": "b", "header": "<!-- h -->", "mark": "h"}]
+    sent = json.loads(render(write["ansible.builtin.command"]["stdin"], {
+        "_cassandra_config_header_files": files, "_cassandra_config_new": {"cassandra.yaml": "num_tokens: 16\n"}}))
+    assert sent == [dict(files[0], text="num_tokens: 16\n"), files[1]]
+    assert write["no_log"] is True  # (cassandra.yaml's passwords)
+
+
+def test_the_diffs_shown_are_the_changes_and_the_files_rewritten_whole():
+    shown = load("roles", "cassandra_config", "vars", "main.yml")["_cassandra_config_shown"]
+    changed = ("cassandra.yaml", "logback.xml", "jvm-server.options")
+    preview = {"results": [{"cassandra_config_file": f, "stdout": "-a\n+b"} for f in changed]
+               + [{"cassandra_config_file": "cassandra-env.sh", "stdout": ""}]}
+    header = [{"file": "logback.xml", "header": "h"}, {"file": "jvm-server.options", "rewrite": True}]
+    variables = {"cassandra_config_preview": preview, "_cassandra_config_kept": ["logback.xml", "jvm-server.options"],
+                 "_cassandra_config_header": header}
+    # (logback.xml: the header alone, said apart, no diff)
+    assert [r["cassandra_config_file"] for r in render(shown, variables)] == ["cassandra.yaml", "jvm-server.options"]
+    confirm = load_tasks(os.path.join(TOP, "roles", "cassandra_config", "tasks", "confirm.yml"))
+    assert "_cassandra_config_shown" in find(confirm, "Record the changes for the report")["vars"]["_files"]
 
 
 def test_the_header_command_skipped_under_check_is_read_as_nothing_added():
     # (--check: the command is skipped, its stdout empty; apply_config --check stopped on from_json of '')
     header = load("roles", "cassandra_config", "tasks", "header.yml")
     names = [t["name"] for t in header]
-    say = header[names.index("Say the files the header was not added to")]
-    record = header[names.index("Record them with their header as the files the running Cassandra runs with")]
+    say = header[names.index("Say the files not written in place")]
+    record = header[names.index("Record them as written as the files the running Cassandra runs with")]
     skipped = {"cassandra_config_header_added": {"skipped": True, "changed": False, "rc": 0, "stdout": ""}}
     assert render(say["vars"]["_result"], skipped) == {}
     assert render(record["loop"], skipped) == []
@@ -203,10 +253,13 @@ def test_the_tuned_profile_has_the_header_from_its_lines():
 def test_the_files_that_get_the_header_are_said_by_one_rule():
     # (confirm.yml's config files and access.yml's JMX files: one list of changes, the same words)
     items = load("roles", "cassandra_config", "vars", "main.yml")["_cassandra_config_header_items"]
-    header = [{"file": "cassandra.yaml", "path": CONF + "/cassandra.yaml"},
-              {"file": "jmxremote.access", "path": CONF + "/jmxremote.access"}]
+    header = [{"file": "cassandra.yaml", "path": CONF + "/cassandra.yaml", "header": YAML_HEADER},
+              {"file": "jmxremote.access", "path": CONF + "/jmxremote.access", "header": YAML_HEADER}]
     assert render(items, {"_cassandra_config_header": header}) == [
         {"item": h["path"], "before": "no header", "after": "header added", "header": True} for h in header]
+    # a file rewritten whole: not among them (said with its diff)
+    assert render(items, {"_cassandra_config_header": [{"file": "logback.xml", "path": CONF + "/logback.xml",
+                                                        "rewrite": True}]}) == []
     confirm = load_tasks(os.path.join(TOP, "roles", "cassandra_config", "tasks", "confirm.yml"))
     access = load_tasks(os.path.join(TOP, "roles", "cassandra_config", "tasks", "access.yml"))
     assert "_cassandra_config_header_items" in find(confirm, "Record the changes for the report")[

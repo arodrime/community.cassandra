@@ -50,8 +50,9 @@
   vars:
     _cassandra_config_perm_file: "{{ cassandra_config_file }}"
 
-# their content stays, but for the role's header line where they lack it (a comment: no restart)
-- name: Add the role's header to the files left as they are
+# their settings stay: the role's header line where they lack only it, else the role's text (comments and layout;
+# no restart for either)
+- name: Write the files with the role's settings in place
   ansible.builtin.include_tasks: header.yml
   vars:
     _cassandra_config_header_files: "{{ _cassandra_config_header }}"

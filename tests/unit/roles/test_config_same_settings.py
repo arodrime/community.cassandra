@@ -1,9 +1,10 @@
 from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
-# cassandra_config leaves a running node's file alone when its settings are the
-# same as the role's (a config written by hand: no header, other comments or
-# layout), and writes remote JMX users the way the node has them.
+# cassandra_config does not write a running node's file with its template when
+# its settings are the same as the role's (a config written by hand: no header,
+# other comments or layout): it takes the role's text in place, no restart
+# (header.yml), and writes remote JMX users the way the node has them.
 
 import base64
 import json
@@ -463,7 +464,7 @@ def test_the_files_left_as_they_are_carry_the_sha1_of_their_rendering():
     assert render(confirm["ansible.builtin.set_fact"]["_cassandra_config_same_as"], **variables) == {
         "cassandra.yaml": {"disk": "d1", "same": hashlib.sha1(new["cassandra.yaml"].encode()).hexdigest()}}
     # the role's header added to it: the file read at the next start is the one with it
-    note = task("Note the files left as they are with their header", "header.yml")
+    note = task("Note the files written in place", "header.yml")
     header = dict(_cassandra_config_same_as={"cassandra.yaml": {"disk": "d1", "same": "r1"}},
                   _cassandra_config_header_files=[{"file": "cassandra.yaml", "path": "/etc/cassandra/conf/cassandra.yaml"},
                                                   {"file": "jmxremote.access", "path": "/etc/cassandra/jmxremote.access"}],
@@ -473,7 +474,7 @@ def test_the_files_left_as_they_are_carry_the_sha1_of_their_rendering():
     header["_result"] = trust_as_template(note["vars"]["_result"])
     assert render(note["ansible.builtin.set_fact"]["_cassandra_config_same_as"], **header) == {
         "cassandra.yaml": {"disk": "d2", "same": "r1"}}
-    record = task("Record them with their header as the files the running Cassandra runs with", "header.yml")
+    record = task("Record them as written as the files the running Cassandra runs with", "header.yml")
     same = record["vars"]["_cassandra_service_record_request"]["same"]
     for path, expected in (("/etc/cassandra/conf/cassandra.yaml", {"/etc/cassandra/conf/cassandra.yaml": "r1"}),
                            ("/etc/cassandra/conf/logback.xml", {"/etc/cassandra/conf/logback.xml": ""}),

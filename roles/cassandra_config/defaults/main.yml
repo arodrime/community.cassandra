@@ -23,8 +23,9 @@ cassandra_config_confirm: auto
 # On a node that is not blank, a file with the same settings as the role's
 # (read as Cassandra, bash, the JVM and logback read them: comments, layout,
 # the order of the JVM options and quotes that change nothing do not count,
-# e.g. a config written by hand, without the role's header) is left as it
-# is. true rewrites it.
+# e.g. a config written by hand, without the role's header) takes the role's
+# text in place, no restart needed for it. true compares nothing: written as
+# any change.
 cassandra_config_normalize: false
 # Where the directories a cassandra.yaml leaves out are (-Dcassandra.storagedir
 # of the node, e.g. $CASSANDRA_HOME/data for a tarball), for the test above.

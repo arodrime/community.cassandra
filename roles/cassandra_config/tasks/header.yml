@@ -1,31 +1,37 @@
 ---
-# The role's header line added to files left as they are (_cassandra_config_header_files: [{file, path, header, mark,
-# sha1}], from confirm.yml or access.yml): the header alone, in place, the rest of the file byte for byte
-# (plugins/plugin_utils/cassandra_config_header.py), only to a file still as it was compared. A comment: no restart
-# for it. When the running Cassandra started with that file (the record of its start has it as it was), it is
-# recorded with its header, so that no restart is said pending for it later.
+# The files with the role's settings written another way, written in place (_cassandra_config_header_files: [{file,
+# path, sha1, header, mark} or {file, path, sha1, rewrite}], from changes.yml or access.yml;
+# plugins/plugin_utils/cassandra_config_header.py), only a file still as it was compared: the role's header line
+# alone, the rest of the file byte for byte; or (rewrite) the role's text whole, comments and layout. The same
+# settings: no restart for it. When the running Cassandra started with that file (the record of its start has it as
+# it was), it is recorded as written, so that no restart is said pending for it later.
 - name: Record the config the running Cassandra started with
   ansible.builtin.include_tasks: config_seed.yml
   when: not ansible_check_mode
 
-# (no diff: a line added, said by the caller; skipped under --check, as a command is: its stdout empty, read as {})
-- name: Add the role's header line to the files left as they are
+# (no diff: shown by the caller; skipped under --check, as a command is: its stdout empty, read as {})
+- name: Write in place the files with the role's settings
   ansible.builtin.command:
     argv:
       - "{{ _cassandra_config_python }}"
       - -c
       - "{{ lookup('ansible.builtin.file', role_path ~ '/../../plugins/plugin_utils/cassandra_config_header.py') }}"
-    stdin: "{{ _cassandra_config_header_files | to_json }}"
+    stdin: >-
+      {%- set out = [] -%}
+      {%- for h in _cassandra_config_header_files -%}
+      {%-   set _ = out.append(h | combine({'text': _cassandra_config_new[h.file]}) if h.rewrite | default(false) else h) -%}
+      {%- endfor -%}
+      {{ out | to_json }}
   register: cassandra_config_header_added
   changed_when: >-
     cassandra_config_header_added.stdout | default('{}', true) | from_json | dict2items | map(attribute='value')
     | selectattr('status', 'equalto', 'added') | list | length > 0
+  no_log: true  # the role's text of a file rewritten holds passwords
 
-- name: Say the files the header was not added to
+- name: Say the files not written in place
   ansible.builtin.debug:
     msg: >-
-      {{ inventory_hostname }}: {{ item.key }} {{ _why[item.value.status] }}: the role's header line not added, the
-      file left as it is
+      {{ inventory_hostname }}: {{ item.key }} {{ _why[item.value.status] }}: not written, left as it is
   loop: "{{ _result | dict2items | rejectattr('value.status', 'in', ['added', 'present']) | list }}"
   loop_control:
     label: "{{ item.key }}"
@@ -35,7 +41,7 @@
     _why: {changed: changed since it was compared, link: is a link, missing: is gone}
 
 # (the file read at the next start has its header: the sha1 of its rendering recorded with it, config_snapshot.yml)
-- name: Note the files left as they are with their header
+- name: Note the files written in place
   ansible.builtin.set_fact:
     _cassandra_config_same_as: >-
       {%- set out = dict(_cassandra_config_same_as | default({})) -%}
@@ -54,7 +60,7 @@
 
 # one file at a time: a file the record has otherwise (written since that start, a restart pending for it) is
 # not recorded, the others are
-- name: Record them with their header as the files the running Cassandra runs with
+- name: Record them as written as the files the running Cassandra runs with
   ansible.builtin.include_role:
     name: community.cassandra.cassandra_service
     tasks_from: config_record_update.yml

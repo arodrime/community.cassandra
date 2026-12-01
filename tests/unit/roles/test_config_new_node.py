@@ -200,11 +200,17 @@ def test_the_question_comes_after_the_diffs_it_is_about():
     assert "cassandra_output" not in (shown.get("vars") or {}) and asked["vars"]["cassandra_output"] is True
     preview = {"results": [{"stdout": "-a\n+b", "stdout_lines": ["-a", "+b"], "cassandra_config_file": "cassandra.yaml"},
                            {"stdout": "", "stdout_lines": [], "cassandra_config_file": "logback.xml"}]}
-    variables = dict(inventory_hostname="n4", cassandra_config_preview=preview, _cassandra_config_kept=[])
+    with open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "roles", "cassandra_config", "vars", "main.yml"),
+              encoding="utf-8") as f:
+        diffs = yaml.safe_load(f)["_cassandra_config_shown"]  # (the changes' diffs, and the files rewritten whole)
+    variables = dict(inventory_hostname="n4", cassandra_config_preview=preview, _cassandra_config_kept=[],
+                     _cassandra_config_header=[])
+    variables["_cassandra_config_shown"] = render(diffs, **variables)
     assert render(shown["ansible.builtin.debug"]["msg"], **variables) == ["-a", "+b"]
     assert render(asked["ansible.builtin.debug"]["msg"], **variables) == ["n4:", "-a", "+b"]
     for ask, check, says in ((True, False, (False, True)), (False, False, (True, False)), (True, True, (True, False))):
-        variables = dict(_cassandra_config_changes=["cassandra.yaml"], _cassandra_config_ask=ask, ansible_check_mode=check)
+        variables = dict(_cassandra_config_changes=["cassandra.yaml"], _cassandra_config_ask=ask, ansible_check_mode=check,
+                         _cassandra_config_shown=[{"cassandra_config_file": "cassandra.yaml"}])
         assert tuple(all(render("{{ %s }}" % c, **variables) for c in t["when"]) for t in (shown, asked)) == says
 
 

@@ -305,11 +305,19 @@ _cassandra_config_jvm_agent: >-
 # agent its arguments on (=)
 _cassandra_config_exporter_path: '^/[^\s"''=]*$'
 
+# the diffs of the files the role writes (confirm.yml): its changes, and the files rewritten whole for their comments
+# and layout alone (their settings the same: changes.yml's _cassandra_config_header)
+_cassandra_config_shown: >-
+  {{ cassandra_config_preview.results | selectattr('stdout')
+     | rejectattr('cassandra_config_file', 'in', _cassandra_config_kept | reject('in', _cassandra_config_header | default([])
+                                                 | selectattr('rewrite', 'defined') | map(attribute='file') | list) | list)
+     | list }}
+
 # the role's header added to the files left as they are (_cassandra_config_header), as the list of changes says it:
-# apart, no diff, no setting (confirm.yml, access.yml)
+# apart, no diff, no setting (confirm.yml, access.yml); a file rewritten whole is said with its diff (confirm.yml)
 _cassandra_config_header_items: >-
   {%- set out = [] -%}
-  {%- for h in _cassandra_config_header | default([]) -%}
+  {%- for h in _cassandra_config_header | default([]) if h.header is defined -%}
   {%-   set _ = out.append({'item': h.path, 'before': 'no header', 'after': 'header added', 'header': true}) -%}
   {%- endfor -%}
   {{ out }}

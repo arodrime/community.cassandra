@@ -1045,12 +1045,14 @@ checked before and after each one. Nodes whose configuration does not change are
 running with an older configuration than the one on disk (written by the role, or by a run that stopped before the
 restart), or with an older systemd unit (e.g. a new ``cassandra_group`` written by ``cassandra_service``): it is
 restarted too. A node whose files only need another owner, group or mode gets them without a restart (Cassandra reads
-its config when it starts). A file with the same settings as the role's but without its header line (``Managed by
-Ansible ...: change the role variables, not this file``; e.g. taken over by ``import_cluster``) gets that line alone,
-the rest of the file as it is, without a restart: shown apart in the table (``Header "Managed by Ansible" (a comment,
-no restart)``, each file with its nodes) and in what the node gets (``write, no restart (the role's header line added:
-a comment, no setting changes)``). That line is written in place, in the same file (its owner, mode and SELinux
-context kept), not by a new file renamed over it: a write cut short (a full disk, a crash of the host) may leave the
+its config when it starts). A file with the same settings as the role's written another way (e.g. taken over by
+``import_cluster``) takes the role's text without a restart: when the role's header line (``Managed by Ansible ...:
+change the role variables, not this file``) is all it lacks, that line alone, the rest of the file as it is, shown
+apart in the table (``Header "Managed by Ansible" (a comment, no restart)``, each file with its nodes) and in what the
+node gets (``write, no restart (the role's header line added: a comment, no setting changes)``); else the role's text
+whole, shown with its diff (``(comments, layout)``) and ``write, no restart (comments and layout rewritten: no setting
+changes)``. It is written in place, in the same file (its owner, mode and SELinux context kept), not by a new file
+renamed over it: a write cut short (a full disk, a crash of the host) may leave the
 file part written, which Cassandra reads at its next start; the plan says the files it goes to. After an import, the
 first ``apply_config`` rewrites the files that differ from the role's only where Cassandra reads nothing (the header
 line, comments and layout, the heap in ``jvm-server.options`` rather than the options file of the node's Java, a

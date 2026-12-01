@@ -902,10 +902,14 @@
         _files: "{{ _cassandra_config_changes | default([]) }}"
         # the files the role's template task writes (cassandra_config apply.yml): the ones it does not leave as they are
         _stage_files: "{{ _cassandra_config_write | default([]) | reject('in', _cassandra_config_kept | default([])) | list }}"
-        # the files left as they are that get the role's header line, nothing else: a comment, no restart for it
-        # (cassandra_config_header: the file with it has the same settings; recorded as the running Cassandra's)
+        # the files with the role's settings written another way, written in place, no restart for them (the same
+        # settings; recorded as the running Cassandra's): the role's header line alone, or the role's text whole
+        # (comments and layout: said so, the header line too then)
         _header: "{{ _cassandra_config_header | default([]) | map(attribute='file') | list }}"
-        _header_added: "the role's header line added: a comment, no setting changes"
+        _header_added: >-
+          {{ 'comments and layout rewritten: no setting changes'
+             if _cassandra_config_header | default([]) | selectattr('rewrite', 'defined') | list
+             else "the role's header line added: a comment, no setting changes" }}
         # Medusa's changes (cassandra_medusa, on a node with cassandra_medusa_enabled): applied at the node's turn, no
         # restart for them
         _medusa: "{{ _cassandra_medusa_items | default([]) if cassandra_medusa_enabled | default(false) | bool else [] }}"

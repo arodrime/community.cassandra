@@ -51,8 +51,8 @@ WRITES = {
     "Select the alternative conf dir": "conf directory",
     "Template Cassandra config files": "files",
     "Set the owner and mode of the files left as they are": "owner, group, mode",
-    "Add the role's header line to the files left as they are": "header",
-    "Record them with their header as the files the running Cassandra runs with": "header",
+    "Write in place the files with the role's settings": "header",
+    "Record them as written as the files the running Cassandra runs with": "header",
     "Find the running Cassandra JVM": "read",
     "Create the parents of the missing ones": "directories",
     "Create the missing ones": "directories",
@@ -80,19 +80,19 @@ SAID = {
     "Warn that a file kept by hand is missing": "quiet",
     "Show the config changes": "quiet",
     "Show the config changes to confirm": "check mode",
-    "Say which files are left as they are": "no operator message",
+    "Say which files get the role's text with the same settings": "no operator message",
     "Say which files are kept as they are (cassandra_config_keep_files)": "no operator message",
     "Show the owner, group and mode changes": "quiet",
     "Confirm config changes": "check mode",
     "Refuse to load an AxonOps Java agent not installed": "check mode",  # (its look is a command: skipped)
     "Say the change cannot be told pending": "check mode",
-    "Say the files the header was not added to": "header",
+    "Say the files not written in place": "header",
     "Say the seed reload failed": "files",
     "Warn that a restart is needed": "quiet",
     "Say what the exporter's agent in a file still needs is left in place": "exporter",
     "Say which JMX files are kept as they are (cassandra_config_keep_files)": "no operator message",
     "Report": "quiet",  # (cassandra_change_report: its "Show changes")
-    "Record them with their header as the files the running Cassandra runs with": "header",
+    "Record them as written as the files the running Cassandra runs with": "header",
 }
 SILENT = {"quiet": "said by apply_config itself (_cassandra_config_quiet, _cassandra_change_report_quiet, no restart warning)",
           "no operator message": "no cassandra_output: the ops callback does not print it",
@@ -188,6 +188,11 @@ def test_every_fact_of_the_rest_the_run_reads_is_set_by_the_gate_or_checked():
     assert set(COMPARE["vars"]["_gate_values"]) == gate_sets
 
 
+def role_vars():
+    with open(os.path.join(TOP, "roles", "cassandra_config", "vars", "main.yml"), encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
 def test_the_gate_sets_what_the_rest_leaves():
     gate = find_task(COMPARE, "Note what the rest of the config role leaves on a node it would not change")
     facts = gate["ansible.builtin.set_fact"]
@@ -206,7 +211,8 @@ def test_the_gate_sets_what_the_rest_leaves():
         record["vars"], cassandra_rpm_conf_alternative="", cassandra_config_conf_target={"skipped": True},
         cassandra_config_preview={"results": [{"cassandra_config_file": "cassandra.yaml", "stdout": "", "rc": 0}]},
         _cassandra_config_kept=[], _cassandra_config_perm_changes=[], _cassandra_config_dir_changes=[],
-        _cassandra_config_header=[], _cassandra_config_header_items=[], cassandra_conf_dir="/etc/cassandra"))
+        _cassandra_config_header=[], _cassandra_config_header_items=[], cassandra_conf_dir="/etc/cassandra",
+        _cassandra_config_shown=role_vars()["_cassandra_config_shown"]))
     assert items == []
 
 

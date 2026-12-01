@@ -52,16 +52,18 @@ Cassandra: when it changed files of a running node, it says so.
 
 On a node that is not blank, a file whose settings are the same as the
 role's (only comments, blank lines or their layout differ, e.g. a config
-written by hand, without the role's header line) is left as it is:
-`cassandra_config_normalize: true` rewrites it. Its owner, group and mode
-are set all the same. When it lacks the role's header line (`# Managed by
+written by hand, or imported) takes the role's text once, in place, with no
+restart needed for it (the same settings; it is recorded as the file the
+running Cassandra runs with): when the role's header line (`# Managed by
 Ansible (community.cassandra.cassandra_config): change the role variables,
-not this file.`, an XML comment in `logback.xml`), that line alone is added
-on top (after a `#!` or `<?xml` first line), the rest of the file kept byte
-for byte, in place: a comment, so no restart is needed for it (the file with
-it is checked to have the same settings, and is recorded as the one the
-running Cassandra runs with). The JMX users' files left as they are get it
-too. A file kept by hand (`cassandra_config_keep_files`) is never touched,
+not this file.`, an XML comment in `logback.xml`) is all it lacks, that line
+alone is added on top (after a `#!` or `<?xml` first line), the rest of the
+file kept byte for byte; else the role's text is written whole (comments and
+layout), shown with its diff. The next run finds nothing to do. Its owner,
+group and mode are set all the same. The JMX users' files with the same
+users and rights get the header line alone, and are otherwise left as they
+are. `cassandra_config_normalize: true` compares nothing: every file that
+differs is written as a change. A file kept by hand (`cassandra_config_keep_files`) is never touched,
 nor a file changed since it was compared, nor a link.
 
 Values of keys named like `*password*` or `*secret*` are shown as `****` in

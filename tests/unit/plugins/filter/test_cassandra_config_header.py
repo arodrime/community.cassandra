@@ -1,10 +1,10 @@
 from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
-# cassandra_config adds its header line ("Managed by Ansible ...: change the role variables, not this file") to a
-# file it leaves as it is (the same settings as the role's, written another way, e.g. imported): the header alone,
-# the rest of the file byte for byte (config_header.py, on the node), never when the file with it would not
-# have the same settings (cassandra_config_header: the proof that no restart is needed for it).
+# cassandra_config writes a file with its settings written another way (e.g. imported) in place, no restart: its
+# header line ("Managed by Ansible ...: change the role variables, not this file") alone when that line is all the
+# file lacks, the rest byte for byte (cassandra_config_header.py, on the node); else the role's text whole (comments
+# and layout), once: the next run finds the file as the role writes it.
 
 import hashlib
 import json
@@ -25,7 +25,7 @@ XML_HEADER = "<!-- Managed by Ansible (community.cassandra.cassandra_config): ch
 # the program the role sends to the node (python -c)
 SCRIPT = node_program("cassandra_config", find_task(load_tasks(os.path.join(
     os.path.dirname(__file__), "..", "..", "..", "..", "roles", "cassandra_config", "tasks", "header.yml")),
-    "Add the role's header line to the files left as they are"))
+    "Write in place the files with the role's settings"))
 H = b"# header"
 
 
@@ -44,24 +44,36 @@ def test_the_header_goes_first_the_rest_byte_for_byte(data, added):
 
 
 @pytest.mark.parametrize("name, live, new, header", [
-    # imported as the node had it: same settings, no header
-    ("cassandra.yaml", "cluster_name: 'X'  # prod\nnum_tokens: 16\n",
-     YAML_HEADER + "\ncluster_name: 'X'\nnum_tokens: 16\n", YAML_HEADER),
-    ("jvm-server.options", "-Xss256k\n", YAML_HEADER + "\n# stack\n-Xss256k\n", YAML_HEADER),
+    # imported as the node had it: the role's file but for its header
+    ("cassandra.yaml", "cluster_name: 'X'\nnum_tokens: 16\n", YAML_HEADER + "\ncluster_name: 'X'\nnum_tokens: 16\n",
+     YAML_HEADER),
+    ("jvm-server.options", "# stack\n-Xss256k\n", YAML_HEADER + "\n# stack\n-Xss256k\n", YAML_HEADER),
     ("cassandra-env.sh", 'MAX_HEAP_SIZE="8G"\n', YAML_HEADER + '\nMAX_HEAP_SIZE="8G"\n', YAML_HEADER),
     ("cassandra-rackdc.properties", "dc=dc1\nrack=r1\n", YAML_HEADER + "\ndc=dc1\nrack=r1\n", YAML_HEADER),
     # logback.xml: its XML comment, after an XML declaration that must stay first
     ("logback.xml", '<?xml version="1.0"?>\n<configuration scan="true"/>\n',
-     XML_HEADER + '\n<configuration scan="true"/>\n', XML_HEADER),
+     '<?xml version="1.0"?>\n' + XML_HEADER + '\n<configuration scan="true"/>\n', XML_HEADER),
     ("logback.xml", '<configuration scan="true"/>\n', XML_HEADER + '\n<configuration scan="true"/>\n', XML_HEADER),
 ])
-def test_a_file_with_the_same_settings_gets_the_header_and_keeps_them(name, live, new, header):
-    assert cassandra_same_settings(live, new, name)
-    assert cassandra_config_header(live, new, name) == header
-    # the file with it: the same settings still (no restart), and no header to add again
+def test_a_file_that_lacks_only_the_header_gets_it_alone(name, live, new, header):
+    assert cassandra_config_header(live, new) == header
+    # the file with it: the role's, the same settings (no restart), no header to add again
     added = config_header.with_header(live.encode(), header.encode()).decode()
-    assert cassandra_same_settings(added, new, name)
-    assert cassandra_config_header(added, new, name) == ""
+    assert added == new and cassandra_same_settings(added, new, name)
+    assert cassandra_config_header(added, new) == ""
+
+
+@pytest.mark.parametrize("name, live, new", [
+    # the same settings, other comments or layout: the role's text whole, not the header alone
+    ("cassandra.yaml", "cluster_name: 'X'  # prod\nnum_tokens: 16\n", YAML_HEADER + "\ncluster_name: 'X'\nnum_tokens: 16\n"),
+    ("cassandra.yaml", "# cdc_raw_directory: /srv/cdc\nnum_tokens: 16\n", YAML_HEADER + "\nnum_tokens: 16\n"),
+    ("jvm-server.options", "-Xss256k\n", YAML_HEADER + "\n# stack\n-Xss256k\n"),
+    ("cassandra-rackdc.properties", "rack=r1\ndc=dc1\n", YAML_HEADER + "\ndc=dc1\nrack=r1\n"),
+    ("cassandra.yaml", "num_tokens: 16\r\n", YAML_HEADER + "\nnum_tokens: 16\n"),  # CRLF
+])
+def test_a_file_that_differs_beyond_the_header_gets_no_header_alone(name, live, new):
+    assert cassandra_same_settings(live, new, name)
+    assert cassandra_config_header(live, new) == ""
 
 
 @pytest.mark.parametrize("live, new", [
@@ -72,14 +84,7 @@ def test_a_file_with_the_same_settings_gets_the_header_and_keeps_them(name, live
     (None, YAML_HEADER + "\nnum_tokens: 16\n"),
 ])
 def test_no_header_added(live, new):
-    assert cassandra_config_header(live, new, "cassandra.yaml") == ""
-
-
-def test_no_header_when_the_file_with_it_would_not_have_the_same_settings():
-    # (a template of your own whose header line is a setting too: first, it would set X before the others)
-    live, new = "X=2\nX=1\n", "X=2\nX=1  # " + HEADER_MARK + "\n"
-    assert cassandra_same_settings(live, new, "cassandra-env.sh")
-    assert cassandra_config_header(live, new, "cassandra-env.sh") == ""
+    assert cassandra_config_header(live, new) == ""
 
 
 def run(request):
@@ -126,6 +131,32 @@ def test_the_node_follows_no_link_and_says_a_missing_file(tmp_path):
     done = run(items)
     assert done[str(link)]["status"] == "link" and done[str(tmp_path / "gone.yaml")]["status"] == "missing"
     assert target.read_bytes() == b"num_tokens: 16\n"
+
+
+def test_the_node_rewrites_a_file_whole_in_place_once(tmp_path):
+    # the same settings, other comments (a hand comment, the header there already): the role's text whole
+    path = tmp_path / "cassandra.yaml"
+    live = (YAML_HEADER + "\n# cdc_raw_directory: /srv/cdc\nnum_tokens: 16\n").encode()
+    new = YAML_HEADER + "\n# the number of tokens\nnum_tokens: 16\n"
+    path.write_bytes(live)
+    os.chmod(path, 0o640)
+    inode = os.stat(path).st_ino
+    item = {"path": str(path), "text": new, "sha1": sha1(live)}
+    assert run([item])[str(path)] == {"status": "added", "before": sha1(live), "after": sha1(new.encode())}
+    assert path.read_bytes() == new.encode()
+    assert os.stat(path).st_ino == inode and os.stat(path).st_mode & 0o777 == 0o640
+    # again: no longer the file compared, left as it is
+    assert run([item])[str(path)]["status"] == "changed"
+    assert path.read_bytes() == new.encode()
+
+
+def test_the_node_rewrites_a_shorter_file_whole(tmp_path):
+    path = tmp_path / "cassandra.yaml"
+    live = b"# a long hand comment, longer than the role's whole file\nnum_tokens: 16\n"
+    path.write_bytes(live)
+    new = "num_tokens: 16\n"
+    assert run([{"path": str(path), "text": new, "sha1": sha1(live)}])[str(path)]["status"] == "added"
+    assert path.read_bytes() == new.encode()  # (nothing of the longer file left after it)
 
 
 def test_find_lists_the_files_without_the_mark_with_their_sha1(tmp_path):
