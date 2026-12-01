@@ -223,6 +223,21 @@ def test_the_node_says_a_file_it_could_not_put_back(tmp_path, monkeypatch):
     assert done["status"] == "cut" and done["error"] == "No space left on device"
 
 
+def test_the_node_says_a_file_it_cannot_open_to_write(tmp_path):
+    path = tmp_path / "cassandra.yaml"
+    live = b"# notes\nnum_tokens: 16\n"
+    path.write_bytes(live)
+    os.chmod(path, 0o440)
+    try:
+        if os.access(str(path), os.W_OK):
+            pytest.skip("root writes a read-only file")
+        done = run([{"path": str(path), "text": "num_tokens: 16\n", "sha1": sha1(live)}])[str(path)]
+    finally:
+        os.chmod(path, 0o640)
+    assert done == {"status": "failed", "before": sha1(live), "after": sha1(live), "error": "Permission denied"}
+    assert path.read_bytes() == live
+
+
 def test_the_node_writes_nothing_when_the_copy_cannot_be_kept(tmp_path, monkeypatch):
     path = tmp_path / "cassandra.yaml"
     live = b"# notes\nnum_tokens: 16\n"

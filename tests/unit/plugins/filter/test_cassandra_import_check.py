@@ -687,6 +687,7 @@ def test_a_tarball_storage_dir_is_imported():
     # a name quoted: a command, not an assignment (bash: command not found), never the role's MAX_HEAP_SIZE
     ("'MAX_HEAP_SIZE=8G'\n", 'MAX_HEAP_SIZE="8G"\n', False),
     ('"MAX_HEAP_SIZE"=8G\n', 'MAX_HEAP_SIZE="8G"\n', False),
+    ("'MY_OPT=1'\n", "MY_OPT=1\n", False),
     ('export "MAX_HEAP_SIZE=8G"\n', 'export MAX_HEAP_SIZE=8G\n', True),  # (an argument: export assigns it)
 ])
 def test_shell_words(node, role, same):

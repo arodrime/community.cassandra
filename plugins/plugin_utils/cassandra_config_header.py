@@ -80,7 +80,10 @@ def add(item):
         new = with_header(data, item["header"].encode("utf-8"))
     # in place: the same file, its owner, mode and context; when it cannot be written whole (the disk full), put
     # back as it was
-    fd = os.open(path, os.O_WRONLY)
+    try:
+        fd = os.open(path, os.O_WRONLY)
+    except OSError as e:  # (read only: a read-only file system, an immutable file)
+        return dict(done, status="failed", after=before, error=error(e))
     try:
         try:
             write(fd, new)
