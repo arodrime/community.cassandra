@@ -57,7 +57,7 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_repository
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_config_read as config_read
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_secrets
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import (
-    NAMED_MOST, command, fit, path_from, plural, range_rows, same_sources, table)
+    NAMED_MOST, command, extra_var, fit, is_import_dir_default, path_from, plural, range_rows, same_sources, table)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import (
     APPENDERS, ENV_END, LOGBACK_END)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import (
@@ -1419,31 +1419,40 @@ def _review(check, diff):
     return [option for option, on in (("--check", check), ("--diff", diff)) if boolean(on, strict=False)]
 
 
-def _reimport_way(inventory, default_inventory, cwd, check, diff):
+def _dir_kept(import_dir, sources, default_inventory, cwd):
+    """The run's -e import_dir said again in a way out's command run with these sources, unless that command
+    writes there without it."""
+    if not import_dir or is_import_dir_default(import_dir, sources, cwd, default_inventory):
+        return []
+    return [extra_var("import_dir", path_from(os.path.expanduser(str(import_dir)), cwd))]
+
+
+def _reimport_way(inventory, default_inventory, cwd, check, diff, import_dir=None):
     """The way out that re-imports one cluster of the inventory (its files are there: import_force), named by
     CASSANDRA_CLUSTER, with the run's -i (inventory: its sources, left out when they are the configuration's,
-    default_inventory), --check and --diff."""
+    default_inventory), -e import_dir, --check and --diff."""
+    extra = ["-e import_force=true"] + _dir_kept(import_dir, inventory, default_inventory, cwd) + _review(check, diff)
     if default_inventory and same_sources(inventory, default_inventory):
         inventory = None
     return ["re-import one cluster of the inventory, its group in front of the command:",
             "CASSANDRA_CLUSTER=<cluster group> \\",
-            "  " + command("import_cluster", inventory=inventory, cwd=cwd,
-                           extra=["-e import_force=true"] + _review(check, diff))]
+            "  " + command("import_cluster", inventory=inventory, cwd=cwd, extra=extra)]
 
 
-def _new_way(text, check, diff, force=False):
+def _new_way(text, check, diff, force=False, import_dir=None, default_inventory=None, cwd=None):
     """The way out that gives a node of one cluster (text: what it says), with the run's import_force (force: a
-    cluster imported already), --check and --diff."""
-    return [text, command("import_cluster", inventory="<node>,",
-                          extra=(["-e import_force=true"] if boolean(force, strict=False) else []) + _review(check, diff))]
+    cluster imported already), -e import_dir, --check and --diff."""
+    extra = (["-e import_force=true"] if boolean(force, strict=False) else []) \
+        + _dir_kept(import_dir, ["<node>,"], default_inventory, cwd) + _review(check, diff)
+    return [text, command("import_cluster", inventory="<node>,", extra=extra)]
 
 
 def cassandra_import_clusters_stop(clusters, inventory=None, default_inventory=None, cwd=None, check=False,
-                                   diff=False, width=79):
+                                   diff=False, import_dir=None, width=79):
     """[[cluster group, cluster name, hosts]] of an inventory none is named in (lookup
     community.cassandra.cassandra_hosts, clusters=true) -> the STOPPED screen of the import, before any node is
     read: a row per cluster (its group, number of hosts, name), then the WAY OUT: one cluster re-imported (_reimport_way:
-    inventory, default_inventory, cwd, check, diff), a new one imported."""
+    inventory, default_inventory, cwd, check, diff, import_dir: the run's -e import_dir), a new one imported."""
     rows = [[str(group), str(len(hosts)), str(name)] for group, name, hosts in clusters]
     room = max([len("hosts")] + [len(count) for dummy, count, dummy in rows])
     lines = ["STOPPED  import_cluster  no cluster named",
@@ -1452,17 +1461,19 @@ def cassandra_import_clusters_stop(clusters, inventory=None, default_inventory=N
     lines += table([["cluster group", "hosts".rjust(room), "cluster name"]]
                    + [[group, count.rjust(room), name] for group, count, name in rows], indent="  ", width=width)
     lines += ["  Nothing read on the nodes, nothing written."]
-    ways = [_reimport_way(inventory, default_inventory, cwd, check, diff),
-            _new_way("import a new cluster from one of its nodes:", check, diff)]
+    ways = [_reimport_way(inventory, default_inventory, cwd, check, diff, import_dir),
+            _new_way("import a new cluster from one of its nodes:", check, diff, import_dir=import_dir,
+                     default_inventory=default_inventory, cwd=cwd)]
     return fit(lines + _ways(ways), width)
 
 
 def cassandra_import_rings_stop(apart, first, named=False, inventory=None, default_inventory=None, cwd=None,
-                                check=False, diff=False, force=False, files=True, width=79):
+                                check=False, diff=False, force=False, files=True, import_dir=None, width=79):
     """The given nodes not in the ring of the first one read (first) -> the STOPPED screen of the import: how many,
     a row per name or range (NAMED_MOST at most, the rest counted), then the WAY OUT: a node of one cluster given
     (force: the run's import_force), and with an inventory of files (files) and no cluster named (named), one
-    cluster of it re-imported (_reimport_way: inventory, default_inventory, cwd, check, diff)."""
+    cluster of it re-imported (_reimport_way: inventory, default_inventory, cwd, check, diff, import_dir: the run's
+    -e import_dir)."""
     apart = [str(name) for name in apart or []]
     rows = range_rows(apart, most=NAMED_MOST)
     if len(rows) > NAMED_MOST:
@@ -1471,7 +1482,8 @@ def cassandra_import_rings_stop(apart, first, named=False, inventory=None, defau
              "  Why:  %s not in the ring of %s" % (plural(len(apart), "given node is", "given nodes are"), first)]
     # (the rows under the Why's text: apart from a long first name wrapped on the next line)
     lines += ["        " + row for row in rows] + ["  Nothing written."]
-    ways = [_new_way("give one node of one cluster:", check, diff, force=force)]
+    ways = [_new_way("give one node of one cluster:", check, diff, force=force, import_dir=import_dir,
+                     default_inventory=default_inventory, cwd=cwd)]
     if files and not boolean(named, strict=False):
-        ways.append(_reimport_way(inventory, default_inventory, cwd, check, diff))
+        ways.append(_reimport_way(inventory, default_inventory, cwd, check, diff, import_dir))
     return fit(lines + _ways(ways), width)

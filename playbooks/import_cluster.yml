@@ -102,7 +102,8 @@
         fail_msg: >-
           {{ _import_cluster_clusters | community.cassandra.cassandra_import_clusters_stop(
              inventory=ansible_inventory_sources, default_inventory=lookup('ansible.builtin.config', 'DEFAULT_HOST_LIST'),
-             cwd=lookup('ansible.builtin.env', 'PWD'), check=ansible_check_mode, diff=ansible_diff_mode) | join(_nl) }}
+             cwd=lookup('ansible.builtin.env', 'PWD'), check=ansible_check_mode, diff=ansible_diff_mode,
+             import_dir=import_dir | default('', true)) | join(_nl) }}
         quiet: true
       run_once: true
       when: _import_cluster_clusters is defined
@@ -313,7 +314,8 @@
         _screen: >-
           {{ _apart | community.cassandra.cassandra_import_rings_stop(_rings | list | first | default(''), named=_named,
              files=_files, inventory=ansible_inventory_sources, default_inventory=_configured, cwd=_cwd,
-             check=ansible_check_mode, diff=ansible_diff_mode, force=import_force | default(false)) }}
+             check=ansible_check_mode, diff=ansible_diff_mode, force=import_force | default(false),
+             import_dir=import_dir | default('', true)) }}
         # each given node that answered: the addresses of its ring
         _rings: >-
           {%- set out = {} -%}

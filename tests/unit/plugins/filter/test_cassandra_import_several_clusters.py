@@ -143,6 +143,14 @@ def test_two_groups_in_one_no_stop():
     groups = {"all": ["p1", "p2", "l1"], "cassandra": ["p1", "p2", "l1"], "paris": ["p1", "p2"], "paris_r1": ["p1"],
               "paris_r2": ["p2"], "london": ["l1"], "london_r1": ["l1"]}
     assert found(groups, {"p1": "Prod", "p2": "Prod", "l1": "Prod cluster"}) == []
+    # top groups laid out as clusters, in fact the datacenters of one (paris > paris_r1, london > london_r1), their
+    # names but for case or spaces around: no stop
+    groups = {"all": ["p1", "p2", "l1"], "paris": ["p1", "p2"], "paris_r1": ["p1", "p2"], "london": ["l1"],
+              "london_r1": ["l1"]}
+    assert found(groups, {"p1": "Shop Cluster", "p2": "Shop Cluster", "l1": "shop cluster"}) == []
+    groups = {"all": ["p1", "q1"], "prod_dc1": ["p1"], "prod_dc1_r1": ["p1"], "prod_dc2": ["q1"], "prod_dc2_r1": ["q1"]}
+    assert found(groups, {"p1": "Prod", "q1": "Prod "}) == []
+    assert found(groups, {"p1": "Prod", "q1": "Stage"}) == [["prod_dc1", "Prod", 1], ["prod_dc2", "Stage", 1]]
     # two clusters under one group, a third apart: no stop either (the rings tell)
     groups, names = inventory(SIZES[:3])
     groups["cassandra"] = groups["orders"] + groups["payments"]
@@ -217,6 +225,17 @@ def test_the_stop_before_any_node_is_read():
     # the configuration's (ansible.cfg, ANSIBLE_INVENTORY), in any order: no -i
     lines = cassandra_import_clusters_stop(two, inventory=sources, default_inventory=sources[::-1], cwd="/srv/ops")
     assert lines[9] == "       ansible-playbook community.cassandra.import_cluster -e import_force=true"
+    # the run's -e import_dir said again in both ways, unless the command writes there without it (audit round 6:
+    # pasted, the re-import wrote a copy to ./inventories)
+    lines = cassandra_import_clusters_stop(two, inventory=["/srv/ops/hosts.yml"], cwd="/srv/ops", import_dir="/srv/ops/inv")
+    assert lines[9:] == ["       ansible-playbook -i hosts.yml community.cassandra.import_cluster \\",
+                         "         -e import_force=true -e import_dir=inv",
+                         "  2. import a new cluster from one of its nodes:",
+                         "     ansible-playbook -i <node>, community.cassandra.import_cluster \\",
+                         "       -e import_dir=inv"], lines
+    for default in ("/srv/ops/inventories", "inventories", ""):
+        lines = cassandra_import_clusters_stop(two, inventory=["/srv/ops/hosts.yml"], cwd="/srv/ops", import_dir=default)
+        assert "import_dir" not in "".join(lines), (default, lines)
     # a long group name and a big cluster: the columns follow, still within 79
     lines = cassandra_import_clusters_stop([["a" * 40, "A", hosts(1200)], ["b", "B", hosts(2)]])
     assert lines[3:5] == ["  " + "a" * 40 + "   1200  A", "  b" + " " * 41 + "    2  B"]
@@ -268,6 +287,14 @@ def test_the_stop_on_given_nodes_of_two_rings():
             "WAY OUT  give one node of one cluster:",
             "  ansible-playbook -i <node>, community.cassandra.import_cluster \\",
             "    -e import_force=true"]
+    # the run's -e import_dir kept in both ways (audit round 6)
+    lines = cassandra_import_rings_stop(["b1"], "a1", cwd="/srv/ops", import_dir="/srv/ops/inv")
+    assert lines[-6:] == ["     ansible-playbook -i <node>, community.cassandra.import_cluster \\",
+                          "       -e import_dir=inv",
+                          "  2. re-import one cluster of the inventory, its group in front of the command:",
+                          "     CASSANDRA_CLUSTER=<cluster group> \\",
+                          "       ansible-playbook community.cassandra.import_cluster \\",
+                          "         -e import_force=true -e import_dir=inv"], lines
     # none apart (the task's message is templated when it passes too): no error
     assert cassandra_import_rings_stop([], "")[1] == "  Why:  0 given nodes are not in the ring of "
     # one node left out: "and 1 more node"

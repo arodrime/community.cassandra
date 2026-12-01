@@ -142,21 +142,24 @@ def test_several_clusters_none_named_stop_before_any_node(tmp_path):
                          "  Why:  the inventory holds 7 clusters, by their cassandra_cluster_name",
                          "  cluster group  hosts  cluster name"], output
     assert "  orders            18  Orders" in lines and "  payments           6  Payments" in lines
+    # (the run's -e import_dir said again: audit round 6)
     assert lines[-6:] == ["     CASSANDRA_CLUSTER=<cluster group> \\",
                           "       ansible-playbook community.cassandra.import_cluster \\",
-                          "         -e import_force=true --check --diff",
+                          "         -e import_force=true -e import_dir=out --check --diff",
                           "  2. import a new cluster from one of its nodes:",
-                          "     ansible-playbook -i <node>, community.cassandra.import_cluster --check \\",
-                          "       --diff"], output
+                          "     ansible-playbook -i <node>, community.cassandra.import_cluster \\",
+                          "       -e import_dir=out --check --diff"], output
     assert max(len(line) for line in output.splitlines()) <= 79
     # no node contacted, no host named
     assert "Reading the ring" not in output and "-n01" not in output and "nodetool" not in output, output
     assert not (tmp_path / "out").exists()
     # the inventory given with -i <dir> (or a file in it): the same stop, the re-import with that -i (ANSIBLE_INVENTORY
     # names the dir: said again for the file only)
-    for given, said in ((tmp_path / "inventories", " community.cassandra.import_cluster -e import_force=true\n"),
+    for given, said in ((tmp_path / "inventories", " community.cassandra.import_cluster \\\n"
+                         "         -e import_force=true -e import_dir=out\n"),
                         (tmp_path / "inventories" / "hosts.yml",
-                         " -i inventories/hosts.yml \\\n         community.cassandra.import_cluster -e import_force=true\n")):
+                         " -i inventories/hosts.yml \\\n         community.cassandra.import_cluster -e import_force=true \\\n"
+                         "         -e import_dir=out\n")):
         rc, output = run_on(tmp_path, clusters(SEVEN), "-i", str(given))
         assert rc != 0 and "STOPPED  import_cluster  no cluster named" in output, output
         assert "Reading the ring" not in output
