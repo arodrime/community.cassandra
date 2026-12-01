@@ -183,7 +183,7 @@ def hosts(count):
     return ["h%d" % i for i in range(count)]
 
 
-def test_the_stop_before_any_node_is_read():
+def test_the_stop_before_any_node_is_read(tmp_path):
     groups, names = inventory()
     lines = cassandra_import_clusters_stop(clusters_named(groups, names.get), check=True, diff=True)
     assert lines == [
@@ -236,6 +236,19 @@ def test_the_stop_before_any_node_is_read():
     for default in ("/srv/ops/inventories", "inventories", ""):
         lines = cassandra_import_clusters_stop(two, inventory=["/srv/ops/hosts.yml"], cwd="/srv/ops", import_dir=default)
         assert "import_dir" not in "".join(lines), (default, lines)
+    # an inventory dir given (-i inv, no -e import_dir): the re-import writes there by itself, a new cluster from
+    # -i <node>, would go to ./inventories: said (audit round 7)
+    (tmp_path / "inv").mkdir()
+    lines = cassandra_import_clusters_stop(two, inventory=[str(tmp_path / "inv")], cwd=str(tmp_path))
+    assert lines[-5:] == ["       ansible-playbook -i inv community.cassandra.import_cluster \\",
+                          "         -e import_force=true",
+                          "  2. import a new cluster from one of its nodes:",
+                          "     ansible-playbook -i <node>, community.cassandra.import_cluster \\",
+                          "       -e import_dir=inv"], lines
+    # ansible.cfg's inventory dir: the default of both
+    lines = cassandra_import_clusters_stop(two, inventory=[str(tmp_path / "inv")], default_inventory=[str(tmp_path / "inv")],
+                                           cwd=str(tmp_path))
+    assert "import_dir" not in "".join(lines), lines
     # a long group name and a big cluster: the columns follow, still within 79
     lines = cassandra_import_clusters_stop([["a" * 40, "A", hosts(1200)], ["b", "B", hosts(2)]])
     assert lines[3:5] == ["  " + "a" * 40 + "   1200  A", "  b" + " " * 41 + "    2  B"]

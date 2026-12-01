@@ -57,7 +57,8 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_repository
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_config_read as config_read
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_secrets
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import (
-    NAMED_MOST, command, extra_var, fit, is_import_dir_default, path_from, plural, range_rows, same_sources, table)
+    NAMED_MOST, command, extra_var, fit, import_dir_default, is_import_dir_default, path_from, plural, range_rows,
+    same_sources, table)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_read import (
     APPENDERS, ENV_END, LOGBACK_END)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import (
@@ -1419,19 +1420,21 @@ def _review(check, diff):
     return [option for option, on in (("--check", check), ("--diff", diff)) if boolean(on, strict=False)]
 
 
-def _dir_kept(import_dir, sources, default_inventory, cwd):
-    """The run's -e import_dir said again in a way out's command run with these sources, unless that command
-    writes there without it."""
-    if not import_dir or is_import_dir_default(import_dir, sources, cwd, default_inventory):
+def _dir_kept(import_dir, inventory, sources, default_inventory, cwd):
+    """The dir the run writes to (import_dir, else its inventory's default) said as -e import_dir in a way out's
+    command run with these sources, unless that command writes there without it."""
+    where = import_dir or import_dir_default(inventory, default_inventory, cwd)
+    if is_import_dir_default(where, sources, cwd, default_inventory):
         return []
-    return [extra_var("import_dir", path_from(os.path.expanduser(str(import_dir)), cwd))]
+    return [extra_var("import_dir", path_from(os.path.expanduser(str(where)), cwd))]
 
 
 def _reimport_way(inventory, default_inventory, cwd, check, diff, import_dir=None):
     """The way out that re-imports one cluster of the inventory (its files are there: import_force), named by
     CASSANDRA_CLUSTER, with the run's -i (inventory: its sources, left out when they are the configuration's,
     default_inventory), -e import_dir, --check and --diff."""
-    extra = ["-e import_force=true"] + _dir_kept(import_dir, inventory, default_inventory, cwd) + _review(check, diff)
+    extra = ["-e import_force=true"] + _dir_kept(import_dir, inventory, inventory, default_inventory, cwd) \
+        + _review(check, diff)
     if default_inventory and same_sources(inventory, default_inventory):
         inventory = None
     return ["re-import one cluster of the inventory, its group in front of the command:",
@@ -1439,11 +1442,11 @@ def _reimport_way(inventory, default_inventory, cwd, check, diff, import_dir=Non
             "  " + command("import_cluster", inventory=inventory, cwd=cwd, extra=extra)]
 
 
-def _new_way(text, check, diff, force=False, import_dir=None, default_inventory=None, cwd=None):
+def _new_way(text, check, diff, force=False, import_dir=None, inventory=None, default_inventory=None, cwd=None):
     """The way out that gives a node of one cluster (text: what it says), with the run's import_force (force: a
-    cluster imported already), -e import_dir, --check and --diff."""
+    cluster imported already), the dir it writes to (import_dir, else its inventory's default), --check and --diff."""
     extra = (["-e import_force=true"] if boolean(force, strict=False) else []) \
-        + _dir_kept(import_dir, ["<node>,"], default_inventory, cwd) + _review(check, diff)
+        + _dir_kept(import_dir, inventory, ["<node>,"], default_inventory, cwd) + _review(check, diff)
     return [text, command("import_cluster", inventory="<node>,", extra=extra)]
 
 
@@ -1463,7 +1466,7 @@ def cassandra_import_clusters_stop(clusters, inventory=None, default_inventory=N
     lines += ["  Nothing read on the nodes, nothing written."]
     ways = [_reimport_way(inventory, default_inventory, cwd, check, diff, import_dir),
             _new_way("import a new cluster from one of its nodes:", check, diff, import_dir=import_dir,
-                     default_inventory=default_inventory, cwd=cwd)]
+                     inventory=inventory, default_inventory=default_inventory, cwd=cwd)]
     return fit(lines + _ways(ways), width)
 
 
@@ -1483,7 +1486,7 @@ def cassandra_import_rings_stop(apart, first, named=False, inventory=None, defau
     # (the rows under the Why's text: apart from a long first name wrapped on the next line)
     lines += ["        " + row for row in rows] + ["  Nothing written."]
     ways = [_new_way("give one node of one cluster:", check, diff, force=force, import_dir=import_dir,
-                     default_inventory=default_inventory, cwd=cwd)]
+                     inventory=inventory, default_inventory=default_inventory, cwd=cwd)]
     if files and not boolean(named, strict=False):
         ways.append(_reimport_way(inventory, default_inventory, cwd, check, diff, import_dir))
     return fit(lines + _ways(ways), width)

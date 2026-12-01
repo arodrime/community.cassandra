@@ -289,7 +289,7 @@ def clusters_named(groups, cluster_name, inherited=None, absent=()):
         name = name_of(host)
         if name is not UNKNOWN and name not in (None, "", inherited):
             by_name.setdefault(str(name), []).append(host)
-    if len(by_name) < 2 or len(set(name.strip().lower() for name in by_name)) < len(by_name):
+    if len(by_name) < 2 or len(set(name.strip().casefold() for name in by_name)) < len(by_name):
         return []  # (or two spellings of one name, Main and main: maybe the datacenters of one cluster)
     try:
         rows = [[_named(name, groups, name_of, by_hosts=True), name, hosts] for name, hosts in by_name.items()]
