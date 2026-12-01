@@ -896,6 +896,7 @@ def phase(name, names=None, node="", what="", count=None):
         return ""
     names = [names] if isinstance(names, str) else list(names or [])
     number = len(names) if count is None else int(count)
+
     def line(most=None):
         return PHASES[name].format(nodes=nodes(names, keep_order=name not in SET_PHASES, most=most), node=node,
                                    what=what, count=plural(number, "node"))

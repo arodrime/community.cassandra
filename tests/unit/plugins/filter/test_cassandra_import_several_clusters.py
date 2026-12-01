@@ -66,8 +66,8 @@ def test_the_name_every_host_inherits_is_no_cluster():
     groups, names = inventory(SIZES[:2], monitoring=["mon1"])
     names["mon1"] = "Test Cluster"
     rows = clusters_named(groups, names.get, inherited="Test Cluster")
-    assert [[group, name, len(hosts)] for group, name, hosts in rows] == [["orders", "Orders", 18],
-                                                                         ["payments", "Payments", 6]]
+    assert [[group, name, len(hosts)] for group, name, hosts in rows] == [
+        ["orders", "Orders", 18], ["payments", "Payments", 6]]
 
 
 def test_each_cluster_by_the_group_of_its_hosts_or_none():
