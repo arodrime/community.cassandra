@@ -92,7 +92,7 @@
         'item': cassandra_conf_dir ~ '/' ~ r.cassandra_config_file,
         'before': 'current',
         'after': '%d line(s) changed' % (r.stdout_lines | select('match', '^[-+](?![-+]{2} )') | list | length),
-        'diff': r.stdout}) %}{% endfor %}{{ out }}
+        'diff': r.stdout, 'layout': r.cassandra_config_file in _cassandra_config_kept}) %}{% endfor %}{{ out }}
 
 # One question per batch (with serial, once per batch), the collection's shared one (it names the cluster): its
 # answer set on every host of the batch (run_once). No, 3 unclear answers or no terminal stop the whole play there

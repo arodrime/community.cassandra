@@ -291,6 +291,17 @@ def rows_of(tmp_path, name, live, target):
     return [(r.name, r.cells[0], r.cells[1], [line[0] + " " + line[1] for line in r.lines]) for r in table if r.cells]
 
 
+def test_a_file_rewritten_for_its_comments_and_layout_shows_no_setting_row(tmp_path):
+    # (the role found the same settings, e.g. 209715200B/s and 200MiB/s; its view never says a setting changes then)
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import _view
+    live, target = YAML.replace("reads: 32", "reads: '32'"), YAML
+    assert rows_of(tmp_path, "cassandra.yaml", live, target) != [("(comments, layout)", "", "", [])]
+    node = Node(tmp_path, "n1", files={"cassandra.yaml": live}, targets={"cassandra.yaml": target})
+    node.items[0]["layout"] = True
+    table = _view([node.data()])[0]
+    assert [(r.name, r.cells[0], r.cells[1]) for r in table if r.cells] == [("(comments, layout)", "", "")]
+
+
 DEBUG_ON = '    <appender-ref ref="ASYNCDEBUGLOG" /> <!-- Comment this line to disable debug.log -->\n'
 DEBUG_OFF = '    <!-- <appender-ref ref="ASYNCDEBUGLOG" /> --> <!-- Comment this line to disable debug.log -->\n'
 ROOT = '<configuration scan="true">\n  <root level="INFO">\n    <appender-ref ref="SYSTEMLOG" />\n%s  </root>\n' \

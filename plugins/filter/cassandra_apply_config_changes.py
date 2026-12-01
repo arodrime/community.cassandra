@@ -358,9 +358,12 @@ def _spans(settings, size):
 
 def _file_rows(name, node):
     """One node's changes in one file -> [(variable or key, now, inventory, [(mark, line, its value in it)])]: the
-    whole file new or not read; LAYOUT alone when the files are the same once comments, blank lines, spaces and
+    whole file new or not read; LAYOUT alone for a file the role writes for its comments and layout alone (its
+    settings the same as the role reads them: node["layouts"]), or when the files are the same once comments, blank lines, spaces and
     tabs are left out; else every line that changes outside comments (_text_rows; a YAML file by its keys, its other
     changed lines as they are)."""
+    if name in node.get("layouts", ()):  # (the same settings, read as the role reads them: no setting row)
+        return [(LAYOUT, "", "", [])]
     per_node, new_file, unread = ac._node_settings(name, [node])
     if new_file:
         return [("(the whole file)", ac.ABSENT, "written", [])]

@@ -87,7 +87,7 @@ _WRITTEN_BACK = " written back as the running Cassandra started with "  # (apply
 _PENDING = "restart pending ("
 # the reason a node whose files only get the role's header line is not restarted (apply_config's _header_added)
 HEADER_ADDED = "the role's header line added: a comment, no setting changes"
-# and one whose files only get the role's text for their comments and layout (apply_config's _layout_only)
+# and one whose files only get the role's text for their comments and layout (apply_config's _header_added)
 LAYOUT_ONLY = "comments and layout rewritten: no setting changes"
 # Medusa's changes (cassandra_medusa_enabled): a section of the view, and the reason a node is not restarted for them
 MEDUSA_SECTION = "Medusa (no restart)"
@@ -408,7 +408,7 @@ def _os_setting(name):
 def _prepare(node, verbose=False):
     """A node's compare data -> its diffs, owner/mode changes, directory
     changes and other items by name, its live files and stats."""
-    diffs, perms, dirs, other, wholes, headers = {}, {}, {}, [], {}, []
+    diffs, perms, dirs, other, wholes, headers, layouts = {}, {}, {}, [], {}, [], []
     for item in node.get("items") or []:
         name = str(item.get("item") or "")
         if item.get("header"):  # the role's header line added to a file left as it is (no setting)
@@ -419,6 +419,8 @@ def _prepare(node, verbose=False):
             dirs["%s %s" % (item["dir"], item.get("path"))] = (item.get("before"), item.get("after"))
         elif "diff" in item:
             diffs[name.rsplit("/", 1)[-1]] = str(item["diff"] or "")
+            if item.get("layout"):  # the role's text written for its comments and layout alone (the same settings)
+                layouts.append(name.rsplit("/", 1)[-1])
         elif name.endswith(_PERMS):
             perms[name[:-len(_PERMS)].rsplit("/", 1)[-1]] = (item.get("before"), item.get("after"))
         else:  # the RPM conf dir alternative, or nothing installed yet
@@ -426,7 +428,7 @@ def _prepare(node, verbose=False):
     texts = _live_texts(node)
     _logback_masked(texts, diffs)
     return {"name": str(node.get("name")), "diffs": diffs, "perms": perms, "dirs": dirs, "other": other, "wholes": wholes,
-            "headers": headers,
+            "headers": headers, "layouts": layouts,
             "medusa": [(str(i.get("item")), "absent" if i.get("before") is None else str(i.get("before")),
                         str(i.get("after"))) for i in node.get("medusa") or []],
             "extra": [(str(i.get("section")), str(i.get("item")), "absent" if i.get("before") is None else str(i.get("before")),

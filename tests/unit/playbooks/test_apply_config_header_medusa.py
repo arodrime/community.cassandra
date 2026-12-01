@@ -203,7 +203,12 @@ def test_the_diffs_shown_are_the_changes_and_the_files_rewritten_whole():
     # (logback.xml: the header alone, said apart, no diff)
     assert [r["cassandra_config_file"] for r in render(shown, variables)] == ["cassandra.yaml", "jvm-server.options"]
     confirm = load_tasks(os.path.join(TOP, "roles", "cassandra_config", "tasks", "confirm.yml"))
-    assert "_cassandra_config_shown" in find(confirm, "Record the changes for the report")["vars"]["_files"]
+    record = find(confirm, "Record the changes for the report")
+    files = render(record["vars"]["_files"], dict(variables, cassandra_conf_dir=CONF,
+                                                  _cassandra_config_shown=render(shown, variables)))
+    # (the file rewritten for its comments and layout: said so in apply_config's view, no setting row)
+    assert [(f["item"], f["layout"]) for f in files] == [(CONF + "/cassandra.yaml", False),
+                                                         (CONF + "/jvm-server.options", True)]
 
 
 def test_the_header_command_skipped_under_check_is_read_as_nothing_added():
