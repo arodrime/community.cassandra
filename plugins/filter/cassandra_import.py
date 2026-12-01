@@ -51,10 +51,8 @@ cassandra_import_other_cluster: the hosts of a <cluster group>.yml there
 cassandra_import_kept_last: the inventory dir's files -> the parts the last
     import kept as each node had them.
 cassandra_import_keep_parts: import_keep_hand_edits -> the parts it names.
-cassandra_import_clusters: the inventory's groups -> its clusters and their
-    hosts when it holds several and the operation playbooks would not pick
-    one (lookup community.cassandra.cassandra_hosts), else none.
-cassandra_import_clusters_stop: those clusters -> the STOPPED screen.
+cassandra_import_clusters_stop: the clusters of the inventory (lookup
+    community.cassandra.cassandra_hosts, clusters=true) -> the STOPPED screen.
 cassandra_import_rings_stop: given nodes not in the first one's ring -> the
     STOPPED screen.
 cassandra_import_dir_default: ansible_inventory_sources, ansible.cfg's
@@ -77,7 +75,6 @@ read from the config (a password): its type and where it happened only.
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
-from ansible_collections.community.cassandra.plugins.lookup.cassandra_hosts import clusters_found
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_common import cassandra_import_error
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_import_files import (
     cassandra_import_clusters_stop, cassandra_import_conflicts_stop, cassandra_import_kept_ansible_host,
@@ -93,28 +90,6 @@ from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_impo
     cassandra_import_group, cassandra_import_group_error, cassandra_import_known_group, cassandra_import_other_cluster,
     cassandra_inventory_layout, cassandra_inventory_layout_over, cassandra_inventory_user_files, cassandra_ring_names,
     cassandra_ring_nodes)
-
-
-def cassandra_import_clusters(groups):
-    """The run's groups ({name: [hosts]}) -> [[cluster group, its hosts]] when the inventory holds several clusters
-    laid out as the import writes them (lookup community.cassandra.cassandra_hosts: its clusters_found), each with
-    hosts of its own, else [] (every host read, as before). Not clusters: a group holding hosts of two that share none
-    (linux, a seeds group of every cluster), one within another (dc1 within prod, linux with the same hosts as prod:
-    the larger, or the first by name); two left that share hosts: no stop (the rings tell)."""
-    groups = dict(groups or {})
-    found = dict((name, set(groups[name])) for name in clusters_found(groups))
-    found = dict((name, hosts) for name, hosts in found.items() if not _spans(name, found))
-    kept = dict((name, hosts) for name, hosts in found.items()
-                if not any(other != name and (hosts < theirs or (hosts == theirs and other < name))
-                           for other, theirs in found.items()))
-    apart = all(not kept[a] & kept[b] for a in kept for b in kept if a < b)
-    return [[name, list(groups[name])] for name in sorted(kept)] if len(kept) > 1 and apart else []
-
-
-def _spans(name, found):
-    """Whether the group name of found ({group: its hosts}) holds hosts of two groups that share none."""
-    met = [hosts for other, hosts in found.items() if other != name and hosts & found[name]]
-    return any(not a & b for a in met for b in met)
 
 
 class FilterModule(object):
@@ -149,7 +124,6 @@ class FilterModule(object):
             "cassandra_inventory_file_heads": cassandra_inventory_file_heads,
             "cassandra_import_dir_default": import_dir_default,
             "cassandra_import_conflicts_stop": cassandra_import_conflicts_stop,
-            "cassandra_import_clusters": cassandra_import_clusters,
             "cassandra_import_clusters_stop": cassandra_import_clusters_stop,
             "cassandra_import_rings_stop": cassandra_import_rings_stop,
         }

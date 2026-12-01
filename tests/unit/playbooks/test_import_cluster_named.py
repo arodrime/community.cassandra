@@ -114,11 +114,12 @@ def test_the_lookup_error_itself_when_the_cluster_is_there(tmp_path):
 
 
 def clusters(sizes, other=""):
-    """An inventory the import wrote for each (cluster, nodes) of sizes: <cluster> > <cluster>_dc1 > hosts; other: more
-    groups at the top (monitoring...)."""
+    """An inventory the import wrote for each (cluster, nodes) of sizes: <cluster> > <cluster>_dc1 > hosts, its
+    cassandra_cluster_name the group's in title case; other: more groups at the top (monitoring...)."""
     out = ["all:", "  vars:", "    ansible_connection: local", "    ansible_become: false", "  children:"]
     for name, count in sizes:
-        out += ["    %s:" % name, "      children:", "        %s_dc1:" % name, "          hosts:"]
+        out += ["    %s:" % name, "      vars:", "        cassandra_cluster_name: %s" % name.title(), "      children:",
+                "        %s_dc1:" % name, "          hosts:"]
         out += ["            %s-n%02d: {}" % (name, i) for i in range(1, count + 1)]
     return "\n".join(out) + "\n" + other
 
@@ -133,11 +134,13 @@ def test_several_clusters_none_named_stop_before_any_node(tmp_path):
     rc, output = run_on(tmp_path, clusters(SEVEN), "-e", "import_force=true", "--check", "--diff")
     assert rc != 0
     lines = [line for line in output.splitlines() if line.strip("= ")]
-    assert lines[:3] == ["STOPPED  import_cluster  no cluster named", "  Why:  the inventory holds 7 cluster groups",
-                         "  cluster group  hosts"], output
-    assert "  orders            18" in lines and "  payments           6" in lines
-    assert lines[-5:] == ["     ansible-playbook community.cassandra.import_cluster \\",
-                          "       -e cassandra_hosts=<cluster group> -e import_force=true --check --diff",
+    assert lines[:3] == ["STOPPED  import_cluster  no cluster named",
+                         "  Why:  the inventory holds 7 clusters, by their cassandra_cluster_name",
+                         "  cluster group  cluster name  hosts"], output
+    assert "  orders         Orders           18" in lines and "  payments       Payments          6" in lines
+    assert lines[-6:] == ["     CASSANDRA_CLUSTER=<cluster group> \\",
+                          "       ansible-playbook community.cassandra.import_cluster \\",
+                          "         -e import_force=true --check --diff",
                           "  2. import a new cluster from one of its nodes:",
                           "     ansible-playbook -i <node>, community.cassandra.import_cluster --check \\",
                           "       --diff"], output
@@ -147,12 +150,12 @@ def test_several_clusters_none_named_stop_before_any_node(tmp_path):
     assert not (tmp_path / "out").exists()
     # the inventory given with -i <dir> (or a file in it): the same stop, the re-import with that -i (ANSIBLE_INVENTORY
     # names the dir: said again for the file only)
-    for given, said in ((tmp_path / "inventories", "\n       -e cassandra_hosts=<cluster group> -e import_force=true"),
-                        (tmp_path / "inventories" / "hosts.yml", "\n       -i inventories/hosts.yml -e cassandra_hosts=")):
+    for given, said in ((tmp_path / "inventories", " -e import_force=true\n"),
+                        (tmp_path / "inventories" / "hosts.yml", " \\\n         -i inventories/hosts.yml -e import_force=true\n")):
         rc, output = run_on(tmp_path, clusters(SEVEN), "-i", str(given))
         assert rc != 0 and "STOPPED  import_cluster  no cluster named" in output, output
         assert "Reading the ring" not in output
-        assert "     ansible-playbook community.cassandra.import_cluster \\" + said in output, output
+        assert "\n       ansible-playbook community.cassandra.import_cluster" + said in output, output
 
 
 @pytest.mark.playbook
@@ -171,9 +174,13 @@ def test_one_cluster_named_or_alone_still_read(tmp_path):
     assert "no cluster named" not in output and "Reading the ring from 20 nodes: " in output, output
     rc, output = run_on(tmp_path, clusters(SEVEN), "-i", "new1,", "-c", "local", "-e", "ansible_become=false")
     assert "no cluster named" not in output and "Reading the ring from new1..." in output, output
-    # audit round 1 (A1): a group laid out <group>_... over the cluster's own hosts (linux > linux_debian) is no
-    # other cluster: read as v3.0.0-rc5 did
+    # audit rounds 1 and 2: groups laid out <group>_... (linux > linux_debian over the cluster's hosts, monitoring >
+    # monitoring_servers of their own) are no other cluster: one cassandra_cluster_name, read as v3.0.0-rc5 did
     linux = "    linux:\n      children:\n        linux_debian:\n          hosts:\n" + "".join(
         "            orders-n%02d: {}\n" % i for i in range(1, 19))
+    linux += "    monitoring:\n      children:\n        monitoring_servers:\n          hosts:\n            graf1: {}\n"
     rc, output = run_on(tmp_path, clusters(SEVEN[:1], linux))
-    assert "no cluster named" not in output and "Reading the ring from 18 nodes: orders-n01..orders-n18..." in output, output
+    assert "no cluster named" not in output and "Reading the ring from 19 nodes: graf1, orders-n01..orders-n18..." in output, output
+    # several clusters by hand, no cassandra_cluster_name in the inventory: every host read, the rings tell (as before)
+    rc, output = run_on(tmp_path, clusters(SEVEN[:2]).replace("        cassandra_cluster_name: ", "        x_name: "))
+    assert "no cluster named" not in output and "Reading the ring from 24 nodes: " in output, output

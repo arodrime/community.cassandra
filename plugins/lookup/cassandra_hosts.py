@@ -45,6 +45,16 @@ options:
         datacenters: their count)."
     type: bool
     default: false
+  clusters:
+    description:
+      - "Returns the clusters of the inventory when its hosts carry two C(cassandra_cluster_name) values or more (as
+        the inventory gives them, not a node's fact), C([cluster group, cluster name, hosts]) each, sorted (the group
+        C(CASSANDRA_CLUSTER) set to that name would pick, C('') when it picks none), else an empty list. The hosts
+        without a C(cassandra_cluster_name) (C(monitoring)) are left out. import_cluster stops on them, before any
+        node is read, when no cluster is named."
+    type: bool
+    default: false
+    version_added: 3.0.0
   refusal:
     description:
       - Returns the refusal block the lookup would fail with, or an empty string, instead of failing on it. The operation
@@ -67,7 +77,7 @@ EXAMPLES = r"""
 RETURN = r"""
 _raw:
   description: The name of the cluster's group; with O(explain), C(<group> (<how it was picked>)); with O(banner),
-    the line naming it; with O(refusal), the refusal or an empty string.
+    the line naming it; with O(refusal), the refusal or an empty string; with O(clusters), the clusters (use query).
   type: list
   elements: str
 """
@@ -247,6 +257,27 @@ def _named(value, groups, cluster_name):
                             "groups: %s" % (", ".join(tops) or "none"), *way_out(env=True, what="group")))
 
 
+def clusters_named(groups, cluster_name):
+    """groups: {name: [hosts]}; cluster_name(host): its cassandra_cluster_name (UNKNOWN when only the node knows it)
+    -> [[group, cluster name, hosts]] when the hosts carry two names or more (sorted by group, then name; group: the
+    one CASSANDRA_CLUSTER=<name> picks, '' when none), else []."""
+    by_name = {}
+    for host in sorted(set(h for hosts in _candidates(groups).values() for h in hosts)):
+        name = cluster_name(host)
+        if name is not UNKNOWN and name not in (None, ""):
+            by_name.setdefault(str(name), []).append(host)
+    if len(by_name) < 2:
+        return []
+    rows = []
+    for name, hosts in by_name.items():
+        try:
+            group = _named(name, groups, cluster_name)
+        except ValueError:
+            group = ""
+        rows.append([group, name, hosts])
+    return sorted(rows, key=lambda row: (row[0] == "", row[0], row[1]))
+
+
 def top_groups(groups):
     """The groups with hosts that no other group holds (all, ungrouped and
     the runtime groups left out), sorted: one per cluster in an inventory of
@@ -350,6 +381,8 @@ class LookupModule(LookupBase):
             return UNKNOWN if isinstance(value, Undefined) else value
 
         groups = dict(variables.get("groups") or {})
+        if self.get_option("clusters"):
+            return clusters_named(groups, lambda host: read(host, "cassandra_cluster_name"))
         try:
             if refused == EMPTY:  # said with the clusters found, as when none is named
                 picked("", groups, None, None)  # (several: refused, "-e cassandra_hosts is empty" said in it)

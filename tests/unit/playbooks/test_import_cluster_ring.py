@@ -122,7 +122,15 @@ def _status(*addresses):
     return {"cluster_status": {"dc1": {"nodes": [{"address": a} for a in addresses]}}}
 
 
-def test_stops_on_nodes_of_several_clusters():
+def screen(stop, variables):
+    """The stop's message for these variables, its own vars templated in turn as the play would."""
+    variables = dict(variables)
+    for name in ("_files", "_named", "_configured", "_cwd", "_screen"):
+        variables[name] = templar_for(variables).template(trust_as_template(stop["vars"][name]))
+    return templar_for(variables).template(trust_as_template(stop["ansible.builtin.assert"]["fail_msg"])).split("\n")
+
+
+def test_stops_on_nodes_of_several_clusters(monkeypatch):
     # without -i <node>, every host of the inventory is given: two clusters' nodes stop the import
     stop = task("Stop on nodes of several clusters")
     hostvars = {"a1": {"import_cluster_ring": _status("10.0.0.1", "10.0.0.2")},
@@ -138,21 +146,26 @@ def test_stops_on_nodes_of_several_clusters():
     assert stop["run_once"] is True
     # its screen: the nodes apart (a few named, the rest counted), the way out for -i a,b, or an inventory
     variables = {"_apart": ["b%d" % i for i in range(1, 40, 2)], "_rings": {"a1": [], "b1": []}, "_nl": "\n",
-                 "ansible_inventory_sources": ["b1,", "a1,"], "ansible_check_mode": False, "ansible_diff_mode": False,
-                 "_given_sources": []}
-    lines = templar_for(variables).template(trust_as_template(stop["ansible.builtin.assert"]["fail_msg"])).split("\n")
-    assert lines[:10] == ["STOPPED  import_cluster  nodes of several clusters",
-                          "  Why:  20 given nodes are not in the ring of a1", "  not in its ring:", "    b1", "    b3",
-                          "    b5", "    b7", "    b9", "    and 15 more", "  Nothing written."]
-    assert lines[10:] == ["WAY OUT  give one node of one cluster:",
-                          "  ansible-playbook -i <node>, community.cassandra.import_cluster"]
+                 "ansible_inventory_sources": ["b1,", "a1,"], "ansible_check_mode": False, "ansible_diff_mode": False}
+    lines = screen(stop, variables)
+    assert lines[:9] == ["STOPPED  import_cluster  nodes of several clusters",
+                         "  Why:  20 given nodes are not in the ring of a1", "    b1", "    b3", "    b5", "    b7", "    b9",
+                         "    and 15 more nodes", "  Nothing written."]
+    assert lines[9:] == ["WAY OUT  give one node of one cluster:",
+                         "  ansible-playbook -i <node>, community.cassandra.import_cluster"]
     variables.update(ansible_inventory_sources=[PLAYBOOK], ansible_check_mode=True, ansible_diff_mode=True)
-    lines = templar_for(variables).template(trust_as_template(stop["ansible.builtin.assert"]["fail_msg"])).split("\n")
-    assert lines[10] == "WAY OUT  either:" and lines[-1].endswith("-e import_force=true --check --diff"), lines
-    # a cluster named already (-e cassandra_hosts, its group holding two rings): no way that names one again
-    variables["cassandra_hosts"] = "orders"
-    lines = templar_for(variables).template(trust_as_template(stop["ansible.builtin.assert"]["fail_msg"])).split("\n")
-    assert lines[10] == "WAY OUT  give one node of one cluster:", lines
+    lines = screen(stop, variables)
+    assert lines[9] == "WAY OUT  either:" and lines[-1].endswith("-e import_force=true --check --diff"), lines
+    # a cluster named already (-e cassandra_hosts, CASSANDRA_CLUSTER: its group holding two rings): no way that
+    # names one again; a re-import (import_force) said again
+    variables["import_force"] = True
+    for named, env in (({"cassandra_hosts": "orders"}, None), ({}, "orders")):
+        if env:
+            monkeypatch.setenv("CASSANDRA_CLUSTER", env)
+        lines = screen(stop, dict(variables, **named))
+        assert lines[9:] == ["WAY OUT  give one node of one cluster:",
+                             "  ansible-playbook -i <node>, community.cassandra.import_cluster \\",
+                             "    -e import_force=true --check --diff"], lines
 
 
 def test_limit_refused_and_the_nodes_read():
