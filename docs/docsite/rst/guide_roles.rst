@@ -129,9 +129,10 @@ cluster of the inventory (with the run's ``-i``, ``--check`` and ``--diff``) and
 without a ``cassandra_cluster_name`` (monitoring), marked ``cassandra_node_state: absent``, or with the one every host
 inherits (the ``all`` group's), are left out of it; an inventory without any, or with a name that is not one group's
 hosts exactly (two groups, part of one, a spelling on one host), is a datacenter or rack group's of a cluster
-(``prod_dc2`` of ``prod``), or is a group's not laid out as a cluster (no ``<group>_<dc>`` group in it, as the import
-writes them), is read whole, as before: the rings tell. A second cluster planned in the inventory but not
-running yet stops it too: name the cluster to import.
+(``prod_dc2`` of ``prod``), is a group's not laid out as a cluster (no ``<group>_<dc>`` group in it, as the import
+writes them), or with two of those groups in one group (the datacenters of one cluster, or clusters under a parent
+group: ``cassandra`` holding ``orders`` and ``payments``), is read whole, as before: the rings tell. A second
+cluster planned in the inventory but not running yet stops it too: name the cluster to import.
 
 .. code-block:: text
 

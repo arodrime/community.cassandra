@@ -214,6 +214,15 @@ def test_one_cluster_named_or_alone_still_read(tmp_path):
                                         "          hosts:\n            orders-n19: {}\n            orders-n20: {}\n")
     rc, output = run_on(tmp_path, stale)
     assert "no cluster named" not in output and "Reading the ring from 20 nodes: " in output, output
+    # audit round 6: one cluster, prod > dc1 > dc1_r1, dc2 > dc2_r1, a name of its own on dc2 (Main, main): its
+    # datacenters laid out as clusters, under one group: no stop, read as v3.0.0-rc5 did
+    racks = INVENTORY.split("  children:\n")[0] + (
+        "  children:\n    prod:\n      vars:\n        cassandra_cluster_name: Main\n      children:\n"
+        "        dc1:\n          children:\n            dc1_r1:\n              hosts:\n                n1: {}\n"
+        "                n2: {}\n        dc2:\n          vars:\n            cassandra_cluster_name: main\n"
+        "          children:\n            dc2_r1:\n              hosts:\n                n3: {}\n")
+    rc, output = run_on(tmp_path, racks, "--check", "--diff")
+    assert "no cluster named" not in output and "Reading the ring from n1..n3..." in output, output
     # several clusters by hand, no cassandra_cluster_name in the inventory: every host read, the rings tell (as before)
     rc, output = run_on(tmp_path, clusters(SEVEN[:2]).replace("        cassandra_cluster_name: ", "        x_name: "))
     assert "no cluster named" not in output and "Reading the ring from 24 nodes: " in output, output

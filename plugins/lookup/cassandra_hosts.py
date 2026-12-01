@@ -52,7 +52,8 @@ options:
         (the group of exactly the hosts with that name), else an empty list: also when a name is not one group's
         hosts exactly (two groups, part of one, a spelling on one host), is the hosts of a datacenter or rack
         group of another (C(prod_dc2) of C(prod)), or of a group not laid out as a cluster (no C(<group>_<dc>)
-        group in it, as the import writes them), the rings telling then. The hosts without a
+        group in it, as the import writes them), or when a group holds two of those groups (the datacenters of one
+        cluster, or clusters under a parent group), the rings telling then. The hosts without a
         C(cassandra_cluster_name) (C(monitoring)) are left out, and so are those marked
         C(cassandra_node_state=absent) and those with the one every host inherits (the C(all) group's, a
         C(monitoring) host's too). import_cluster stops on them, before any node is read, when no cluster is
@@ -269,9 +270,9 @@ def clusters_named(groups, cluster_name, inherited=None, absent=()):
     absent: the hosts marked absent (no longer part of their cluster: left out of every group)
     -> [[group, cluster name, hosts]] when the hosts carry two names or more, each name the hosts of one group
     exactly (its group, sorted by group), each group laid out as a cluster (a <group>_<dc> group in it, as the import
-    writes them), else [] (a name in two groups, on part of one, two names in one group, a name on a datacenter or
-    rack group of another, or a group not laid out as a cluster (paris, london): not proven several clusters, the
-    rings tell as before)."""
+    writes them), else [] (a name in two groups, on part of one, two names in one group, two of those groups in one
+    (prod > dc1, dc2 as cassandra > orders, payments), a name on a datacenter or rack group of another, or a group
+    not laid out as a cluster (paris, london): not proven several clusters, the rings tell as before)."""
     absent = frozenset(absent)
     groups = dict((group, [h for h in hosts if h not in absent]) for group, hosts in groups.items())
     names = {}  # each host's name read once (a hostvars read, maybe templated): _named reads them again per name
@@ -293,6 +294,8 @@ def clusters_named(groups, cluster_name, inherited=None, absent=()):
     except ValueError:
         return []
     cands = _candidates(groups)
+    if any(sum(1 for group, dummy, dummy in rows if cands[group] <= members) > 1 for members in cands.values()):
+        return []  # (two of them in one group: maybe the datacenters of one cluster, as the clusters under a parent)
     if any(cands[group] < cands[other] and group.startswith(other + "_") for group, dummy, dummy in rows
            for other in cands):
         return []  # (a datacenter or rack of one cluster with a name of its own: a stale or hand-edited one)

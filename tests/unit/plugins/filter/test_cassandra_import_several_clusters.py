@@ -125,9 +125,30 @@ def test_a_name_on_a_part_of_one_cluster_no_stop():
     # two clusters prod and prod_eu (prod_eu not in prod): each its own, stopped
     groups = {"all": ["p1", "e1"], "prod": ["p1"], "prod_dc1": ["p1"], "prod_eu": ["e1"], "prod_eu_dc1": ["e1"]}
     assert found(groups, {"p1": "Prod", "e1": "Prod EU"}) == [["prod", "Prod", 1], ["prod_eu", "Prod EU", 1]]
-    # two clusters under a parent group of another name (cassandra > orders, payments): still stopped
+    # two clusters under a parent group (cassandra > orders, payments): laid out as one cluster's datacenters, no
+    # stop, read as v3.0.0-rc5 did (audit round 6, below)
     groups, names = inventory(SIZES[:2])
     groups["cassandra"] = groups["orders"] + groups["payments"]
+    assert found(groups, names) == []
+
+
+def test_two_groups_in_one_no_stop():
+    """Audit round 6: one cluster, its datacenters a group each with rack groups (<dc>_<rack>, as a cluster's
+    <cluster>_<dc>), a name of their own each (a stale one or a spelling): no stop, read as v3.0.0-rc5 did."""
+    # prod > dc1 > dc1_r1 (n1, n2), dc2 > dc2_r1 (n3): Main from prod, main from dc2
+    groups = {"all": ["n1", "n2", "n3"], "ungrouped": [], "prod": ["n1", "n2", "n3"], "dc1": ["n1", "n2"],
+              "dc1_r1": ["n1", "n2"], "dc2": ["n3"], "dc2_r1": ["n3"]}
+    assert found(groups, {"n1": "Main", "n2": "Main", "n3": "main"}) == []
+    # cassandra > paris (paris_r1, paris_r2), london (london_r1): Prod and Prod cluster
+    groups = {"all": ["p1", "p2", "l1"], "cassandra": ["p1", "p2", "l1"], "paris": ["p1", "p2"], "paris_r1": ["p1"],
+              "paris_r2": ["p2"], "london": ["l1"], "london_r1": ["l1"]}
+    assert found(groups, {"p1": "Prod", "p2": "Prod", "l1": "Prod cluster"}) == []
+    # two clusters under one group, a third apart: no stop either (the rings tell)
+    groups, names = inventory(SIZES[:3])
+    groups["cassandra"] = groups["orders"] + groups["payments"]
+    assert found(groups, names) == []
+    # a group with part of a cluster only (linux: a host of each) is no parent: stopped
+    groups, names = inventory(SIZES[:2], linux=["orders-n01", "payments-n01"])
     assert [row[0] for row in found(groups, names)] == ["orders", "payments"]
 
 
