@@ -41,6 +41,7 @@ MARKED = [
 # import_cluster's refusals: their message as is, no task dump
 MARKED += [("playbooks/import_cluster.yml", name) for name in (
     "Stop on a cluster not in the inventory", "Check the options", "Stop on --limit", "Stop on nodes of several clusters",
+    "Stop on an inventory of several clusters, none named",
     "Refuse a DataStax Enterprise or ScyllaDB cluster", "Refuse a DataStax Enterprise or ScyllaDB node",
     "Stop if no node answered", "Say what failed on this node", "Stop when no node was given",
     "Say how to see the error", "Stop rather than overwrite an inventory", "Stop on a missing vault password file",

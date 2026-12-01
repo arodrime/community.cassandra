@@ -66,7 +66,6 @@
 336	playbooks/import_cluster.yml :: Find the cluster from the given nodes / Read what runs on the given nodes :: ansible.builtin.shell (jinja)
 427	playbooks/import_cluster.yml :: Find the cluster from the given nodes / Stop if no node answered :: vars._errors (jinja)
 468	playbooks/import_cluster.yml :: Find the cluster from the given nodes / Stop on JMX over TLS without nodetool's settings :: ansible.builtin.assert.fail_msg (jinja)
-303	playbooks/import_cluster.yml :: Find the cluster from the given nodes / Stop on nodes of several clusters :: ansible.builtin.assert.fail_msg (jinja)
 371	playbooks/import_cluster.yml :: Find the cluster from the given nodes / Stop on nodes of several clusters :: vars._rings (jinja)
 366	playbooks/import_cluster.yml :: Find the cluster from the given nodes :: hosts (jinja)
 334	playbooks/import_cluster.yml :: Read every node / Compare it with what the roles would set :: ansible.builtin.set_fact.import_cluster_os (jinja)

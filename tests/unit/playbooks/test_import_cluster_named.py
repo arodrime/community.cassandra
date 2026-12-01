@@ -3,7 +3,7 @@ __metaclass__ = type
 
 # import_cluster without -i <node>,: the cluster -e cassandra_hosts or CASSANDRA_CLUSTER names is the one read
 # (not every host of the inventory), and a cluster not in the inventory stops at once, saying how to import a
-# new one (-i <node>,).
+# new one (-i <node>,); an inventory of several clusters, none named, stops before any node is contacted.
 
 import os
 import subprocess
@@ -35,8 +35,12 @@ INVENTORY = """all:
 
 
 def run(tmp_path, *args, **env_extra):
+    return run_on(tmp_path, INVENTORY, *args, **env_extra)
+
+
+def run_on(tmp_path, inventory, *args, **env_extra):
     (tmp_path / "inventories").mkdir(exist_ok=True)
-    (tmp_path / "inventories" / "hosts.yml").write_text(INVENTORY)
+    (tmp_path / "inventories" / "hosts.yml").write_text(inventory)
     env = dict(ANSIBLE_STDOUT_CALLBACK="community.cassandra.ops", ANSIBLE_DEPRECATION_WARNINGS="0",
                ANSIBLE_INVENTORY=str(tmp_path / "inventories"), ANSIBLE_PYTHON_INTERPRETER=sys.executable,
                PATH=os.pathsep.join(["/usr/bin", "/bin"]))  # no nodetool: the ring read fails on every given node
@@ -106,3 +110,58 @@ def test_the_lookup_error_itself_when_the_cluster_is_there(tmp_path):
     assert rc != 0
     assert "cassandra_node_state must be present or absent: old1 (gone)" in output, output
     assert "not in the inventory" not in output and "marked absent" not in output
+
+
+def clusters(sizes, other=""):
+    """An inventory the import wrote for each (cluster, nodes) of sizes: <cluster> > <cluster>_dc1 > hosts; other: more
+    groups at the top (monitoring...)."""
+    out = ["all:", "  vars:", "    ansible_connection: local", "    ansible_become: false", "  children:"]
+    for name, count in sizes:
+        out += ["    %s:" % name, "      children:", "        %s_dc1:" % name, "          hosts:"]
+        out += ["            %s-n%02d: {}" % (name, i) for i in range(1, count + 1)]
+    return "\n".join(out) + "\n" + other
+
+
+SEVEN = (("orders", 18), ("payments", 6), ("ledger", 24), ("search", 12), ("events", 20), ("audit", 8), ("billing", 12))
+
+
+@pytest.mark.playbook
+def test_several_clusters_none_named_stop_before_any_node(tmp_path):
+    # 2026-12-01, a bastion: 100 nodes of 7 clusters, none named: their names twice and every node contacted, then
+    # the stop on their rings. Now: stopped before the nodes' play, the clusters a row each, within 79 columns.
+    rc, output = run_on(tmp_path, clusters(SEVEN), "-e", "import_force=true", "--check", "--diff")
+    assert rc != 0
+    lines = [line for line in output.splitlines() if line.strip("= ")]
+    assert lines[:3] == ["STOPPED  import_cluster  no cluster named", "  Why:  the inventory holds 7 clusters",
+                         "  cluster group  hosts"], output
+    assert "  orders            18" in lines and "  payments           6" in lines
+    assert lines[-4:] == ["     CASSANDRA_CLUSTER=<cluster group> ansible-playbook \\",
+                          "       community.cassandra.import_cluster -e import_force=true --check --diff",
+                          "  2. import a new cluster from one of its nodes:",
+                          "     ansible-playbook -i <node>, community.cassandra.import_cluster"], output
+    assert max(len(line) for line in output.splitlines()) <= 79
+    # no node contacted, no host named
+    assert "Reading the ring" not in output and "-n01" not in output and "nodetool" not in output, output
+    assert not (tmp_path / "out").exists()
+    # the inventory given with -i <dir> (or a file in it): the same stop
+    for given in (tmp_path / "inventories", tmp_path / "inventories" / "hosts.yml"):
+        rc, output = run_on(tmp_path, clusters(SEVEN), "-i", str(given))
+        assert rc != 0 and "STOPPED  import_cluster  no cluster named" in output, output
+        assert "Reading the ring" not in output
+
+
+@pytest.mark.playbook
+def test_one_cluster_named_or_alone_still_read(tmp_path):
+    # named (by its group, its group in upper case is no group: refused as before), or alone with other groups,
+    # or -i <node>,: no stop on the clusters, the nodes read (no nodetool here: the ring read fails on each)
+    rc, output = run_on(tmp_path, clusters(SEVEN), CASSANDRA_CLUSTER="payments")
+    assert "no cluster named" not in output and "Reading the ring from 6 nodes: payments-n01..payments-n06..." in output, output
+    rc, output = run_on(tmp_path, clusters(SEVEN), "-e", "cassandra_hosts=audit")
+    assert "no cluster named" not in output and "Reading the ring from 8 nodes: audit-n01..audit-n08..." in output, output
+    rc, output = run_on(tmp_path, clusters(SEVEN), CASSANDRA_CLUSTER="PAYMENTS")
+    assert rc != 0 and "no cluster named" not in output and "Reading the ring" not in output, output
+    monitoring = "    monitoring:\n      hosts:\n        mon1: {}\n    axonops:\n      hosts:\n        ax1: {}\n"
+    rc, output = run_on(tmp_path, clusters(SEVEN[:1], monitoring))
+    assert "no cluster named" not in output and "Reading the ring from 20 nodes: " in output, output
+    rc, output = run_on(tmp_path, clusters(SEVEN), "-i", "new1,", "-c", "local", "-e", "ansible_become=false")
+    assert "no cluster named" not in output and "Reading the ring from new1..." in output, output

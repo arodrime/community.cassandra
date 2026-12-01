@@ -83,6 +83,25 @@
         cassandra_output: true  # its message as is (the ops callback), no task dump
         _refusal: "{{ lookup('community.cassandra.cassandra_hosts', refusal=true) }}"
 
+    # none named (no -e cassandra_hosts, no CASSANDRA_CLUSTER) on an inventory of files holding several clusters,
+    # as the operation playbooks find them (lookup community.cassandra.cassandra_hosts): stopped before any node is
+    # contacted, rather than every host read and stopped on their rings
+    - name: Stop on an inventory of several clusters, none named
+      ansible.builtin.assert:
+        that: _clusters | length == 0
+        fail_msg: >-
+          {{ _clusters | community.cassandra.cassandra_import_clusters_stop(check=ansible_check_mode,
+             diff=ansible_diff_mode) | join(_nl) }}
+        quiet: true
+      run_once: true
+      when: >-
+        not cassandra_hosts | default('', true) and not lookup('ansible.builtin.env', 'CASSANDRA_CLUSTER')
+        and ansible_inventory_sources | reject('exists') | list | length == 0
+      vars:
+        cassandra_output: true  # its message as is (the ops callback), no task dump
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+        _clusters: "{{ groups | community.cassandra.cassandra_import_clusters }}"
+
     # in the inventory: what the next play reads, its own error if any (a name several groups have, a
     # cassandra_node_state neither present nor absent): the next play's hosts can't say it
     - name: Check the cluster's hosts
@@ -264,18 +283,19 @@
       failed_when: false
 
     # without -i <node>, (the inventory of ansible.cfg) every host there is given: one cluster's only; nodes of
-    # two rings stop the import
+    # two rings stop the import (-i a,b, or a group holding two rings)
     - name: Stop on nodes of several clusters
       ansible.builtin.assert:
         that: _apart | length == 0
         fail_msg: >-
-          {{ _apart | join(', ') }} not in the ring of {{ _rings | list | first | default("") }}: the given nodes are of several
-          clusters. Give a node of one cluster (-i <node>,), or run with the inventory and -e cassandra_hosts=<its
-          cluster group> (or CASSANDRA_CLUSTER=<its cluster group>). Nothing was written.
+          {{ _apart | community.cassandra.cassandra_import_rings_stop(_rings | list | first | default(''),
+             inventory=ansible_inventory_sources | reject('exists') | list | length == 0, check=ansible_check_mode,
+             diff=ansible_diff_mode) | join(_nl) }}
         quiet: true
       run_once: true
       vars:
         cassandra_output: true
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
         # each given node that answered: the addresses of its ring
         _rings: >-
           {%- set out = {} -%}

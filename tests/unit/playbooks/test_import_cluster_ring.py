@@ -136,6 +136,18 @@ def test_stops_on_nodes_of_several_clusters():
         assert templar_for(variables).template(
             trust_as_template(stop["vars"]["_apart"])) == apart, given
     assert stop["run_once"] is True
+    # its screen: the nodes apart (a few named, the rest counted), the way out for -i a,b, or an inventory
+    variables = {"_apart": ["b%d" % i for i in range(1, 40, 2)], "_rings": {"a1": [], "b1": []}, "_nl": "\n",
+                 "ansible_inventory_sources": ["b1,", "a1,"], "ansible_check_mode": False, "ansible_diff_mode": False}
+    lines = templar_for(variables).template(trust_as_template(stop["ansible.builtin.assert"]["fail_msg"])).split("\n")
+    assert lines[:4] == ["STOPPED  import_cluster  nodes of several clusters",
+                         "  Why:  20 given nodes are not in the ring of a1", "  not in it: b1, b3, b5, b7, b9 and 15 more",
+                         "  Nothing written."]
+    assert lines[4:] == ["WAY OUT  give one node of one cluster:",
+                         "  ansible-playbook -i <node>, community.cassandra.import_cluster"]
+    variables.update(ansible_inventory_sources=[PLAYBOOK], ansible_check_mode=True, ansible_diff_mode=True)
+    lines = templar_for(variables).template(trust_as_template(stop["ansible.builtin.assert"]["fail_msg"])).split("\n")
+    assert lines[4] == "WAY OUT  either:" and lines[-1].endswith("-e import_force=true --check --diff"), lines
 
 
 def test_limit_refused_and_the_nodes_read():

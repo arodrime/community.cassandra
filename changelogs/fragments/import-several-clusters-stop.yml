@@ -1,0 +1,2 @@
+minor_changes:
+  - "import_cluster playbook - an inventory of several clusters (as the operation playbooks find them) with none named (no ``-e cassandra_hosts``, no ``CASSANDRA_CLUSTER``) stops the import before it contacts any node, with a ``STOPPED`` screen: a row per cluster group and its hosts, and the commands to re-import one of them or import a new cluster. The stop on given nodes of two rings is a ``STOPPED`` screen too, its nodes named five at most (the others counted), and the ``Reading the ring from`` line names five nodes at most (``... and 96 more``)."

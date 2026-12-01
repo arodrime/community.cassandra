@@ -208,13 +208,15 @@ def full_list(names, keep_order=False):
     return ", ".join(names if keep_order else sorted(names, key=_natural))
 
 
-def nodes(names, keep_order=False, full=False, all_nodes=None):
+def nodes(names, keep_order=False, full=False, all_nodes=None, most=None):
     """Node names, short: 3 or more consecutive numbered names as a range
     (node1..node5), 2 listed (node1, node2), a gap breaks the range (never a
     node that is not there), "6 nodes: " first when there are more than 5.
     Sorted naturally unless keep_order (a run's order: ranges only where the
     order follows the numbers). full: every name (see full_list). all_nodes:
-    the nodes of the run: "all 6 nodes" when names are all of them (3 or more)."""
+    the nodes of the run: "all 6 nodes" when names are all of them (3 or more).
+    most: that many names or ranges said at most, then how many nodes are not
+    ("101 nodes: a1, b7, c3, d2, e9 and 96 more")."""
     names = [str(n) for n in names or []]
     every = set(str(n) for n in all_nodes or [])
     if len(every) > 2 and set(names) == every:
@@ -222,21 +224,23 @@ def nodes(names, keep_order=False, full=False, all_nodes=None):
     if full:
         return full_list(names, keep_order)
     names = names if keep_order else sorted(set(names), key=_natural)
-    text = _ranges(names)
+    text = _ranges(names, most)
     return ("%d nodes: %s" % (len(names), text)) if len(names) > 5 else text
 
 
-def ranges(names):
-    """Node names sorted, 3 or more consecutive numbered ones as a range (node1..node5, node7), never counted."""
-    return _ranges(sorted(set(str(n) for n in names or []), key=_natural))
+def ranges(names, most=None):
+    """Node names sorted, 3 or more consecutive numbered ones as a range (node1..node5, node7), never counted;
+    most: that many names or ranges at most, then "and <the names left> more"."""
+    return _ranges(sorted(set(str(n) for n in names or []), key=_natural), most)
 
 
-def _ranges(names):
-    """Names in the order given, 3 or more consecutive numbered ones as a range."""
+def _ranges(names, most=None):
+    """Names in the order given, 3 or more consecutive numbered ones as a range; most: that many parts at most,
+    then "and <the names left> more"."""
     parts, run, place = [], [], None
 
     def flush():
-        parts.extend(["%s..%s" % (run[0], run[-1])] if len(run) >= 3 else run)
+        parts.extend([("%s..%s" % (run[0], run[-1]), len(run))] if len(run) >= 3 else [(n, 1) for n in run])
         del run[:]
 
     for name in names:
@@ -249,7 +253,9 @@ def _ranges(names):
         run.append(name)
         place = None
     flush()
-    return ", ".join(parts)
+    shown = parts[:most] if most and len(parts) > most else parts
+    left = sum(count for dummy, count in parts[len(shown):])
+    return ", ".join(text for text, dummy in shown) + (" and %d more" % left if left else "")
 
 
 # --- a value as shown ----------------------------------------------------------------------
@@ -860,20 +866,23 @@ PHASES = {
 
 # the phases whose nodes are a set, not a run's order (the inventory's order means nothing there): sorted naturally
 SET_PHASES = ("import_given",)
+# their names said at most (a whole inventory given: a hundred names), then how many more
+NAMED_MOST = 5
 
 
 def phase(name, names=None, node="", what="", count=None):
     """The phase line PHASES[name], e.g. "Decommissioning node3...". names:
     the nodes (one or a list, shown as nodes() does, in the order given: the run's, e.g. restart_rack's; sorted
-    naturally for SET_PHASES);
+    naturally for SET_PHASES, NAMED_MOST of them said at most);
     count: how many nodes (the number of names when not given). "" for a
     name PHASES does not have (a step that says nothing)."""
     if name not in PHASES:
         return ""
     names = [names] if isinstance(names, str) else list(names or [])
     number = len(names) if count is None else int(count)
-    return PHASES[name].format(nodes=nodes(names, keep_order=name not in SET_PHASES), node=node, what=what,
-                               count=plural(number, "node"))
+    return PHASES[name].format(nodes=nodes(names, keep_order=name not in SET_PHASES,
+                                           most=NAMED_MOST if name in SET_PHASES else None),
+                               node=node, what=what, count=plural(number, "node"))
 
 
 def check_what(present, kind="", targets=None, replacing="", run=None, absent=None, left_out=None):
