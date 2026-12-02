@@ -78,9 +78,8 @@
         'after': '%d line(s) changed' % (r.stdout_lines | select('match', '^[-+](?![-+]{2} )') | list | length),
         'diff': r.stdout, 'layout': r.cassandra_config_file in _cassandra_config_kept}) %}{% endfor %}{{ out }}
 
-# The batch's diffs once, the nodes with the same one together, as apply_config shows them (the files' diffs a file
-# at most 3 groups of nodes, the asked nodes' first, 20 lines each: -v shows them all, below); not when the caller
-# shows them (apply_config). The diffs the question below is about: printed by the ops callback, under --check too
+# The batch's diffs once, the nodes with the same one together, as apply_config shows them: at most 3 diffs a file
+# (the asked nodes' first), 20 lines each; -v shows them all (below). Not when the caller shows them (apply_config). The diffs the question below is about: printed by the ops callback, under --check too
 # (no question then)
 - name: Show the config changes to confirm
   ansible.builtin.debug:

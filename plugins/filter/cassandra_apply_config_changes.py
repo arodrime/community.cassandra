@@ -570,11 +570,11 @@ def _labelled(diffs, groups, every=False):
     for name, members, body in diffs:
         count[name] = count.get(name, 0) + 1
         ranked.append((name, members, body, count[name]))
-    front = [(name, groups.counted(members), body, count[name] - at if at == DIFF_BLOCKS else 0)
-             for name, members, body, at in ranked if at <= DIFF_BLOCKS]
-    if not every:
-        return front
-    return [(name, groups.counted(members), body, 0) for name, members, body, dummy in ranked]
+    for name, members, body, at in ranked:  # (the shown ones numbered first)
+        if at <= DIFF_BLOCKS:
+            groups.counted(members)
+    return [(name, groups.counted(members), body, count[name] - at if at == DIFF_BLOCKS and not every else 0)
+            for name, members, body, at in ranked if every or at <= DIFF_BLOCKS]
 
 
 def _rest(words, where, width):
@@ -640,7 +640,8 @@ def cassandra_config_diffs(diffs, hostvars=None, check=False, every=False, width
     files = sorted(set(f for dummy, files in named for f in files), key=ac._order)
     what = ", ".join(files) if len(files) <= 2 else out.plural(len(files), "file")
     lines = ["%s  %s  %s" % (WOULD if check else WILL, what, out.plural(len(named), "node"))]
-    lines += [" "] + groups.lines(width) if groups.sets else []  # (a group of every node: "all", not listed)
+    if groups.sets:  # (a group of every node: "all", not listed)
+        lines += [" "] + groups.lines(width)
     if every:
         return lines + [line for name, label, body, dummy in shown
                         for line in [" "] + changes.diff_lines(label, name, body)]

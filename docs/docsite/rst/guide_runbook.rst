@@ -306,10 +306,10 @@ new, remove it) then edit by hand.
                    changes)
 
 **Read:** WHAT HAPPENS: which nodes change, at once or one at a time, and whether a node restarts. ``--diff`` adds
-each file's lines; the full diff is always in the report. Then the real run shows each file's lines too (at most 3
-diffs a file, 20 lines each, the biggest groups of nodes first; ``full diff:`` names the file with all of them) and
-asks before it changes anything (the line above the question names the cluster): answer ``yes``. The table's group numbers are this
-screen's own (here ``group 2`` is ``dr-n2``): read the groups under the table.
+each file's lines; the full diff is always in the report. Then the real run shows each file's lines too (at most
+3 diffs a file, 20 lines each, the biggest groups of nodes first; ``full diff:`` names the file with all of them)
+and asks before it changes anything (the line above the question names the cluster): answer ``yes``. The table's
+group numbers are this screen's own (here ``group 2`` is ``dr-n2``): read the groups under the table.
 
 The real run's first lines give the resume line: interrupted after a node started (Ctrl+C, a lost connection), run
 the same command with ``-e cassandra_rolling_resume=true``.

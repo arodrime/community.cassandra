@@ -1059,9 +1059,9 @@ without asking, ``true`` always asks. It refuses outright to change the settings
 `Inventory`_) unless ``cassandra_config_force_identity_change: true``.
 
 The diffs come before the question, once for the batch, as ``apply_config`` shows them: the nodes with the same
-diff together (``same diff on group 1 (17)``, the groups listed above), at most 3 diffs a file, the biggest groups
-first, 20 lines each; ``-v`` shows them all, whole. Run with ``--check`` to only see the diff (the same view,
-no question). With ``cassandra_change_report_dir`` set, every role also writes what it
+diff together (``same diff on group 1 (17)``, the groups listed above), at most 3 diffs a file, the asked nodes'
+first, then the biggest groups, 20 lines each; ``-v`` shows them all, whole. Run with ``--check`` to only see the
+diff: the same view when a node would be asked, no question. With ``cassandra_change_report_dir`` set, every role also writes what it
 changed, or would change under ``--check``, to that directory on the controller.
 
 The role never restarts Cassandra. When it changed the files of a running node, it says so.
