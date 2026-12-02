@@ -40,7 +40,10 @@ at a single prompt naming the cluster and listing every host and file
 concerned, with why each node is asked (`not blank: ...`); a first
 install is not blocked. `no`, three answers that are neither, or no
 terminal to answer (CI, AWX) stop the whole play there, its later
-`serial` batches and its blank nodes too (`config not written`). `true`
+`serial` batches and its blank nodes too (`config not written`). The
+diffs come before the question, the nodes with the same one together (at
+most 3 diffs a file, 20 lines each; `-v` shows them all); `--check` shows
+the same, without the question. `true`
 asks whenever a file changes, `false` never does. The JMX users files
 are written without that preview.
 A refusal says where the node was found initialized and, for a node that

@@ -283,15 +283,11 @@ def same_diffs(diffs):
     return found
 
 
-def diff_lines(label, name, body, most=None, more=""):
+def diff_lines(label, name, body):
     """A file's diff for a group of nodes: "same diff on group 1 (17)", the unified diff's headers (the node's file
-    now, the inventory's), its lines as they are (never cut: a long one goes past the width); most: its lines at
-    most, more: what says where the rest is ("reports/c/x.diff")."""
-    lines = ["same diff on %s" % label, "--- %s (now)" % name, "+++ %s (inventory)" % name]
-    lines += [line.expandtabs() for line in (body[:most] if most else body)]
-    if most and len(body) > most:
-        lines.append("(%d more lines%s)" % (len(body) - most, ": " + more if more else ""))
-    return lines
+    now, the inventory's), its lines as they are (never cut: a long one goes past the width)."""
+    return ["same diff on %s" % label, "--- %s (now)" % name, "+++ %s (inventory)" % name] + [
+        line.expandtabs() for line in body]
 
 
 # --- the line of the file a variable writes ------------------------------------------------------------------------

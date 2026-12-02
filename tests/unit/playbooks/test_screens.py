@@ -591,6 +591,9 @@ def test_apply_config_reads_every_node_and_puts_the_settings_side_by_side():
     assert lines == ["WILL CHANGE  cassandra.yaml  1 node", " ", "variable / line in the file   now  inventory  nodes",
                      " ", "cassandra.yaml", "  cassandra_concurrent_reads  48   32         group 1",
                      "    - concurrent_reads: 48", "    + concurrent_reads: 32", " ", "group 1 (1)   dc1/rack1   node1",
+                     # (rc6: a real run shows the diff before its question, masked)
+                     " ", "same diff on group 1 (1)", "--- cassandra.yaml (now)", "+++ cassandra.yaml (inventory)",
+                     "@@ -1,2 +1,2 @@", "-concurrent_reads: 48", "+concurrent_reads: 32", " keystore_password: ****",
                      " ", "full diff: /p/reports/c/apply_config-x.diff"]
 
 
@@ -631,13 +634,31 @@ def test_apply_config_shows_the_changes_once():
                          _cassandra_config_shown=[{"cassandra_config_file": "cassandra.yaml"}],
                          _cassandra_config_perm_changes=[{"item": "cassandra.yaml (owner:group mode)"}],
                          _cassandra_config_dir_changes=[], _cassandra_config_dir_notes=[], _cassandra_config_ask=False,
-                         ansible_check_mode=False)
+                         ansible_check_mode=False, _cassandra_config_batch_asks=False, ansible_verbosity=0,
+                         _cassandra_config_batch_diffs={"n1": {"cassandra.yaml": "-a\n+b\n"}})
         templar = templar_for(variables)
         return all(templar.template(trust_as_template("{{ (%s) | bool }}" % c)) for c in show["when"])
 
     assert [shown(s) for s in shows] == [True, True, True]  # site.yml and the other callers: as before
     assert [shown(s, _cassandra_change_report_quiet=True) for s in shows] == [True, True, False]  # compare step
     assert [shown(s, _cassandra_config_quiet=True, _cassandra_change_report_quiet=True) for s in shows] == [False, False, False]
+
+
+def test_the_real_run_shows_the_diffs_before_its_question_drift_unchanged():
+    # (owner, rc6 Q1 A) the view of a real run has the files' diffs (the plan, before its question); --check only
+    # with --diff; drift's compare (a real run importing apply_config) as before: only with --diff, and drift
+    # never reads the view (its own screen)
+    t, play = task("apply_config.yml", "Put the settings that differ side by side")
+    for view in ("cassandra_apply_config_diff", "_cassandra_apply_config_diff_unnamed"):
+        assert "show_diff=_show_diff" in t["ansible.builtin.set_fact"][view]
+    shows = dict(((check, diff, drift), render_as_given(t["vars"]["_show_diff"], {
+        "ansible_check_mode": check, "ansible_diff_mode": diff, "_cassandra_apply_config_compare_only": drift}))
+        for check in (False, True) for diff in (False, True) for drift in (False, True))
+    assert shows == {(False, False, False): True, (False, True, False): True, (True, False, False): False,
+                     (True, True, False): True, (False, False, True): False, (False, True, True): True,
+                     (True, False, True): False, (True, True, True): True}
+    with open(os.path.join(TOP, "playbooks", "drift.yml"), encoding="utf-8") as f:
+        assert not re.search(r"\bcassandra_apply_config_diff\b", f.read())
 
 
 def test_apply_config_counts_a_directory_owner_change():

@@ -3,8 +3,9 @@
 """apply_config's view of what changes on the nodes: WILL CHANGE (a real run, before its question) or WOULD CHANGE
 (--check, in its recap), in the change format of every screen (plugin_utils/cassandra_changes.py): a table of what
 changes (the inventory variable, the real line of the file under it, its value now and the inventory's, the group of
-nodes), the groups of nodes; with --diff each file's unified diff once per group of nodes with the
-same one (DIFF_LINES lines at most, the rest in the .diff file), else the .diff file named.
+nodes), the groups of nodes; in a real run and with --diff each file's unified diff once per group of nodes with the
+same one (DIFF_BLOCKS a file, the biggest groups first, DIFF_LINES each: the rest in the .diff file), the .diff file
+named. cassandra_config_diffs: the cassandra_config role's view of its diffs before its question, the same way.
 The .diff file (cassandra_apply_config_diff_text): the groups, then every file's unified diff, once per group of
 nodes with the same one. Secrets are masked in both (the role's diffs are). cassandra_apply_config_diff_warning: the
 WARNING of a .diff file not written."""
@@ -21,8 +22,8 @@ from ansible_collections.community.cassandra.plugins.plugin_utils import cassand
 WILL, WOULD = "WILL CHANGE", "WOULD CHANGE"
 WIDTH = changes.WIDTH
 COLUMNS = (changes.NOW, changes.INVENTORY, "nodes")
-# the lines of a diff shown on screen (--diff), the rest in the .diff file
-DIFF_LINES = 20
+# on a screen, the diffs of a file (the biggest groups of nodes first) and the lines of each: the rest in the .diff file
+DIFF_BLOCKS, DIFF_LINES = 3, 20
 LAYOUT = "(comments, layout)"  # a file's lines that change no setting
 LOOSE = "(no variable)"  # lines of a file no variable writes, removed or added together (an XML element)
 HEADER = 'header "# Managed by Ansible"'
@@ -532,42 +533,101 @@ def _view(nodes, hostvars=None):
     for section in sections:
         rows.append(changes.Row(section, []))
         rows += [changes.Row(key[1], key[2:4], groups.label(found[key]), key[4]) for key in order if key[0] == section]
-    diffs = []
-    for name in sorted(set(f for n in prepared for f in n["diffs"]), key=ac._order):
-        for members, body in changes.same_diffs([(n["name"], _diff_body(n["diffs"][name])) for n in prepared
-                                                 if name in n["diffs"]]):
-            diffs.append((name, groups.counted(members), body))
+    diffs = _same_diffs([(n["name"], n["diffs"]) for n in prepared])
     return rows, groups, diffs, set(n for members in found.values() for n in members)
+
+
+def _same_diffs(named):
+    """[(node, {file: its diff})] -> [(file, nodes, diff lines)]: each file's diffs (the files in the view's order),
+    the nodes with the same one together, the biggest group of nodes first."""
+    found = []
+    for name in sorted(set(f for dummy, diffs in named for f in diffs), key=ac._order):
+        same = changes.same_diffs([(node, _diff_body(diffs[name])) for node, diffs in named if name in diffs])
+        found += [(name, members, body) for members, body in sorted(same, key=lambda s: -len(s[0]))]
+    return found
+
+
+def _labelled(diffs, groups, every=False):
+    """diffs (_same_diffs) -> [(file, label, diff lines, the other diffs of the file after it)]: the first
+    DIFF_BLOCKS of each file, labelled first (a group is the same group N on the screen and in the .diff file),
+    then with every the others."""
+    ranked, count = [], {}  # (each diff's place in its file; how many the file has)
+    for name, members, body in diffs:
+        count[name] = count.get(name, 0) + 1
+        ranked.append((name, members, body, count[name]))
+    front = [(name, groups.counted(members), body, count[name] - at if at == DIFF_BLOCKS else 0)
+             for name, members, body, at in ranked if at <= DIFF_BLOCKS]
+    if not every:
+        return front
+    return [(name, groups.counted(members), body, 0) for name, members, body, dummy in ranked]
+
+
+def _rest(words, where, width):
+    """The line that says where the rest is: "(<words>: <where>)" in width (_naming), "(<words>)" without where."""
+    return _naming(["(%s:" % words], "%s)" % where, width) if where else ["(%s)" % words]
+
+
+def _diff_screen(diffs, where, width):
+    """The diffs on a screen (_labelled): each with DIFF_LINES of its lines at most, then the line that says how
+    many other diffs of the file are left out; the rest where (the .diff file) -> [line]."""
+    lines = []
+    for name, label, body, left in diffs:
+        lines += [" "] + changes.diff_lines(label, name, body[:DIFF_LINES])
+        if len(body) > DIFF_LINES:
+            lines += _rest("%d more lines" % (len(body) - DIFF_LINES), where, width)
+        if left:
+            lines += [" "] + _rest("%s more %s of %s" % (left, "diff" if left == 1 else "diffs", name), where, width)
+    return lines
 
 
 def cassandra_apply_config_changes(nodes, check=False, width="terminal", show_diff=False, diff_file="", margin=0,
                                    cwd=None, hostvars=None, cluster=""):
     """nodes: the nodes' compare data (cassandra_apply_config's _prepare); hostvars: their DC and rack -> the view's
-    lines: its title
-    (WILL CHANGE, WOULD CHANGE under check; the cluster, what changes, on how many nodes), then the change table, the groups of
-    nodes; [] when nothing changes.
-    show_diff (--diff): each file's unified diff, once per group of nodes with the same one, DIFF_LINES at most (the
-    rest: the .diff file, diff_file); without, a last line names diff_file. width: the lines fit in it ("terminal":
-    the terminal's, WIDTH at most), margin columns less (the caller's indent); a diff line is never cut.
-    cwd: diff_file said from it when it is under it."""
+    lines: its title (WILL CHANGE, WOULD CHANGE under check; the cluster, what changes, on how many nodes), then the
+    change table, the groups of nodes; [] when nothing changes.
+    show_diff (a real run, --diff): each file's unified diff once per group of nodes with the same one, DIFF_BLOCKS
+    a file at most (the biggest groups first) and DIFF_LINES each, the rest said to be in the .diff file
+    (diff_file). A last line names diff_file in a real run, and under check when the diffs are not shown.
+    width: the lines fit in it ("terminal": the terminal's, WIDTH at most), margin columns less (the caller's
+    indent); a diff line is never cut. cwd: diff_file said from it when it is under it."""
     diff_file = out.path_from(diff_file, cwd) if diff_file and cwd else diff_file
     width = min(ac._width(width, margin), WIDTH - margin) if str(width) == "terminal" else ac._width(width, margin)
     width = width or WIDTH
     rows, groups, diffs, changed = _view(nodes, hostvars)
     if not rows:
         return []
+    shown = _labelled(diffs, groups) if show_diff else []  # (labelled before the groups are listed)
     sections = [r.name for r in rows if not r.cells]
     what = ", ".join(sections) if len(sections) <= 2 else out.plural(len(sections), "item")
     lines = ["  ".join(w for w in (WOULD if check else WILL, str(cluster or ""), what,
                                    out.plural(len(changed), "node")) if w)]
-    lines += [" "] + changes.screen(COLUMNS, rows, groups, width)
-    if show_diff:
-        for name, label, body in diffs:
-            lines += [" "] + changes.diff_lines(label, name, body, DIFF_LINES, diff_file or "")
+    lines += [" "] + changes.screen(COLUMNS, rows, groups, width) + _diff_screen(shown, diff_file, width)
     # (the .diff file is written only when a file has a diff: not for header lines or OS settings alone)
-    if diff_file and diffs and not show_diff:
+    if diff_file and diffs and not (check and show_diff):
         lines += [" "] + _naming(["full diff:"], diff_file, width)
     return lines
+
+
+def cassandra_config_diffs(diffs, hostvars=None, check=False, every=False, width="terminal"):
+    """diffs: {node: {file: its masked diff}} of the nodes of a batch (the cassandra_config role's), hostvars: their
+    DC and rack -> the role's view of them, as apply_config's: its title (WILL CHANGE, WOULD CHANGE under check), the
+    groups of nodes, each file's diff once per group of nodes with the same one, DIFF_BLOCKS a file and DIFF_LINES
+    each at most (every: all of them, whole: -v); [] when no node has one."""
+    width = min(ac._width(width), WIDTH) if str(width) == "terminal" else ac._width(width)
+    width = width or WIDTH
+    named = [(str(node), dict(files)) for node, files in (diffs or {}).items() if files]
+    if not named:
+        return []
+    groups = changes.Groups(list(diffs), _places(hostvars, [node for node, dummy in named]))
+    shown = _labelled(_same_diffs(named), groups, every)
+    files = sorted(set(f for dummy, files in named for f in files), key=ac._order)
+    what = ", ".join(files) if len(files) <= 2 else out.plural(len(files), "file")
+    lines = ["%s  %s  %s" % (WOULD if check else WILL, what, out.plural(len(named), "node"))]
+    lines += [" "] + groups.lines(width) if groups.sets else []  # (a group of every node: "all", not listed)
+    if every:
+        return lines + [line for name, label, body, dummy in shown
+                        for line in [" "] + changes.diff_lines(label, name, body)]
+    return lines + _diff_screen(shown, "-v shows them", width)
 
 
 def _cut_words(text, width, hang):
@@ -633,8 +693,9 @@ def cassandra_apply_config_diff_text(nodes, cluster="", check=False, asked=True,
         " ".join(w for w in ("apply_config", "--check" if check else "", str(cluster or "")) if w),
         "what a real run would write" if check else "what this run writes once you answer yes" if asked
         else "what this run writes")
+    shown = _labelled(diffs, groups, every=True)
     text = [head, ""] + [line.rstrip() for line in groups.lines()]
-    for name, label, body in diffs:
+    for name, label, body, dummy in shown:
         text += [""] + changes.diff_lines(label, name, body)
     return "\n".join(text)
 
@@ -645,4 +706,5 @@ class FilterModule(object):
             "cassandra_apply_config_changes": cassandra_apply_config_changes,
             "cassandra_apply_config_diff_text": cassandra_apply_config_diff_text,
             "cassandra_apply_config_diff_warning": cassandra_apply_config_diff_warning,
+            "cassandra_config_diffs": cassandra_config_diffs,
         }

@@ -10,7 +10,7 @@ import os
 import pytest
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import (
-    DIFF_LINES, cassandra_apply_config_changes, cassandra_apply_config_diff_text)
+    DIFF_BLOCKS, DIFF_LINES, cassandra_apply_config_changes, cassandra_apply_config_diff_text, cassandra_config_diffs)
 from ansible_collections.community.cassandra.tests.unit.helpers import golden_lines
 
 from .test_cassandra_apply_config import ENV, JVM, YAML, Node
@@ -128,11 +128,15 @@ def test_diff_once_per_group_at_most_diff_lines(tmp_path):
     lines = changes(*nodes, show_diff=True, diff_file="reports/c/x.diff")
     at = lines.index("--- jvm-server.options (now)")
     assert lines[at - 1] == "same diff on all (3)" and lines[at + 2].startswith("@@ ")
+    # (owner, rc6 Q3) a real run names the .diff file last, nothing cut too: the record of what yes writes;
+    # --check --diff only when a diff is cut
+    assert lines[-1] == "full diff: reports/c/x.diff"
+    lines = changes(*nodes, check=True, show_diff=True, diff_file="reports/c/x.diff")
     assert not [line for line in lines if line.startswith("full diff")]
     long_yaml = "".join("k%d: %d\n" % (i, i) for i in range(40))
     node = Node(tmp_path, "n1", files={"cassandra.yaml": long_yaml},
                 targets={"cassandra.yaml": long_yaml.replace(": ", ":  ").replace("k", "key_")})
-    lines = changes(node, show_diff=True, diff_file="reports/c/x.diff")
+    lines = changes(node, check=True, show_diff=True, diff_file="reports/c/x.diff")
     assert lines[-1].startswith("(") and lines[-1].endswith(" more lines: reports/c/x.diff)")
     at = lines.index("--- cassandra.yaml (now)")
     assert len(lines[at + 2:-1]) == DIFF_LINES
@@ -688,3 +692,106 @@ def test_a_secret_closed_in_a_comment_masks_its_lines_only():
     lines = ["<configuration>", "<!-- <password>x</password>", "<appender name='A'>", "<file>/x</file>",
              "</appender>", "-->", "<root level='INFO'/>"]
     assert _logback_secret_lines(lines) == {1}
+
+
+# --- rc6: the real run shows the diffs before its question, at most DIFF_BLOCKS a file on any screen ---------------
+
+def own_yaml(i):
+    """A node's cassandra.yaml with its own listen_address 3 lines from concurrent_reads: its diff is its own."""
+    return YAML.replace("max_hint_window: 3h\n", "max_hint_window: 3h\nlisten_address: 10.0.%d.%d\n# reads\n"
+                        "concurrent_reads: 32\n" % (i // 250, i % 250))
+
+
+def flood_cluster(tmp_path, count=500):
+    """count nodes, each with its own diff of cassandra.yaml (concurrent_reads 32 -> 64 next to its own
+    listen_address), in 2 DCs of 3 racks."""
+    nodes, hostvars = [], {}
+    for i in range(1, count + 1):
+        name = "node%03d" % i
+        nodes.append(Node(tmp_path, name, files={"cassandra.yaml": own_yaml(i)},
+                          targets={"cassandra.yaml": own_yaml(i).replace("reads: 32", "reads: 64")}).data())
+        hostvars[name] = {"cassandra_dc": "dc%d" % (1 + i % 2), "cassandra_rack": "rack%d" % (1 + i % 3)}
+    return nodes, hostvars
+
+
+def test_500_nodes_each_with_its_own_diff_no_flood(tmp_path):
+    # (owner, rc6 Q2 A; phase 1 F2: a group line per node, ~509 lines, with the diffs or not) on screen at most
+    # DIFF_BLOCKS diffs a file, a group label only for them, one line for the others; the .diff file has them all
+    nodes, hostvars = flood_cluster(tmp_path)
+    path = "reports/c/apply_config-2026-12-02-101500.diff"
+    lines = cassandra_apply_config_changes(nodes, width=79, show_diff=True, diff_file=path, hostvars=hostvars)
+    assert len(lines) < 80, lines
+    assert len([line for line in lines if line.startswith("same diff on ")]) == DIFF_BLOCKS
+    assert [line.split("   ")[0] for line in lines if line.startswith("group ")] == [
+        "group 1 (1)", "group 2 (1)", "group 3 (1)"]
+    assert "(%d more diffs of cassandra.yaml:" % (500 - DIFF_BLOCKS) in lines
+    assert lines[-1] == "full diff: " + path
+    assert [line for line in lines if len(line) > 79 and line[:1] not in "+- @"] == []
+    # --check without --diff: no diff, no group line for one
+    check = cassandra_apply_config_changes(nodes, check=True, width=79, diff_file=path, hostvars=hostvars)
+    assert not [line for line in check if line.startswith("group ")] and len(check) < 15, check
+    text = cassandra_apply_config_diff_text(nodes, "c", hostvars=hostvars)
+    assert text.count("\nsame diff on ") == 500 and text.count("\ngroup ") == 500
+
+
+def test_the_biggest_groups_first_their_numbers_the_same_in_the_diff_file(tmp_path):
+    # 1 node with its own diff of jvm-server.options first, then 5 nodes with another one; cassandra.yaml: 4 groups
+    nodes = [Node(tmp_path, "n1", files={"jvm-server.options": JVM + "-Dlone=1\n"}).data()]
+    nodes += [Node(tmp_path, "n%d" % i, files={"jvm-server.options": NODE_JVM}).data() for i in range(2, 7)]
+    nodes += [Node(tmp_path, "y%d" % i, files={"cassandra.yaml": own_yaml(i)},
+                   targets={"cassandra.yaml": own_yaml(i).replace("reads: 32", "reads: 64")}).data() for i in range(4)]
+    lines = cassandra_apply_config_changes(nodes, width=79, show_diff=True, diff_file="r/x.diff")
+    shown = [line for line in lines if line.startswith("same diff on ")]
+    assert len(shown) == DIFF_BLOCKS + 2 and "(1 more diff of cassandra.yaml: r/x.diff)" in lines
+    jvm = [line for line in lines if line.startswith("same diff on ")][-2:]
+    groups = dict(line.split("   ")[0].rsplit(" ", 1) for line in lines if line.startswith("group "))
+    assert [groups[line.split("on ")[1].rsplit(" ", 1)[0]] for line in jvm] == ["(5)", "(1)"]  # (the biggest first)
+    text = cassandra_apply_config_diff_text(nodes, "c").split("\n")
+    for line in lines:  # (every group on the screen is the same group N in the file)
+        if line.startswith("group "):
+            assert line in text, (line, text)
+
+
+def test_a_secret_never_reaches_the_real_run_s_screen_nor_the_diff_file(tmp_path):
+    # (rc6) the real run shows the diffs by default now: a password changed, on the screen of a real run, the
+    # --check --diff one, the .diff file and the role's view (site.yml), always ****
+    secret = YAML.replace("s3cret", "N3wHunter2")
+    nodes = [Node(tmp_path, "n%d" % i, targets={"cassandra.yaml": secret}) for i in (1, 2)]
+    data = [n.data() for n in nodes]
+    screens = [cassandra_apply_config_changes(data, width=79, show_diff=True, diff_file="r/x.diff"),
+               cassandra_apply_config_changes(data, check=True, width=79, show_diff=True),
+               cassandra_apply_config_diff_text(data, "c").split("\n")]
+    diffs = role_diffs(nodes)
+    screens += [cassandra_config_diffs(diffs, width=79), cassandra_config_diffs(diffs, every=True, width=79)]
+    for lines in screens:
+        text = "\n".join(lines)
+        assert "keystore_password: ****" in text and "s3cret" not in text and "N3wHunter2" not in text, text
+
+
+def role_diffs(nodes):
+    """{node: {file: its diff}}, as the role's confirm.yml gives them."""
+    return dict((n.name, dict((i["item"].rsplit("/", 1)[1], i["diff"]) for i in n.items)) for n in nodes)
+
+
+def test_site_yml_s_view_groups_the_nodes_and_caps_the_screen(tmp_path):
+    # (owner, rc6 Q4 A) the role's question (site.yml): the batch's diffs grouped as apply_config's, not each node's
+    # whole diff under its name; 500 nodes each with its own diff: DIFF_BLOCKS on screen, -v all of them
+    nodes = [Node(tmp_path, "node%03d" % i, files={"cassandra.yaml": own_yaml(i)},
+                  targets={"cassandra.yaml": own_yaml(i).replace("reads: 32", "reads: 64")}) for i in range(1, 501)]
+    diffs = dict(role_diffs(nodes), blank1={})  # (a node of the batch with none)
+    hostvars = dict((n.name, {"cassandra_dc": "dc1", "cassandra_rack": "r1"}) for n in nodes)
+    lines = cassandra_config_diffs(diffs, hostvars, width=79)
+    assert lines[:5] == ["WILL CHANGE  cassandra.yaml  500 nodes", " ", "group 1 (1)   dc1/r1   node001",
+                         "group 2 (1)   dc1/r1   node002", "group 3 (1)   dc1/r1   node003"]
+    assert len([line for line in lines if line.startswith("same diff on ")]) == DIFF_BLOCKS
+    assert lines[-1] == "(497 more diffs of cassandra.yaml: -v shows them)" and len(lines) < 70
+    assert [line for line in lines if len(line) > 79 and line[:1] not in "+- @"] == []
+    every = cassandra_config_diffs(diffs, hostvars, check=True, every=True, width=79)
+    assert every[0] == "WOULD CHANGE  cassandra.yaml  500 nodes"
+    assert len([line for line in every if line.startswith("same diff on ")]) == 500
+    # the same diff on every node of the batch: "all"; none: nothing
+    same = [Node(tmp_path, "s%d" % i, files={"jvm-server.options": NODE_JVM}) for i in (1, 2, 3)]
+    lines = cassandra_config_diffs(role_diffs(same), width=79)
+    assert lines[:4] == ["WILL CHANGE  jvm-server.options  3 nodes", " ", "same diff on all (3)",
+                         "--- jvm-server.options (now)"]
+    assert cassandra_config_diffs({"s1": {}}) == [] and cassandra_config_diffs({}) == []

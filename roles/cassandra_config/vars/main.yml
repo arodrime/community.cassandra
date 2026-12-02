@@ -313,6 +313,14 @@ _cassandra_config_shown: >-
                                                  | selectattr('rewrite', 'defined') | map(attribute='file') | list) | list)
      | list }}
 
+# the nodes of the batch (confirm.yml): whether one is asked before its files change; their diffs {node: {file: diff}}
+_cassandra_config_batch_asks: >-
+  {{ ansible_play_batch | map('extract', hostvars) | map(attribute='_cassandra_config_ask', default=false) | map('bool')
+     | select | list | length > 0 }}
+_cassandra_config_batch_diffs: >-
+  {{ dict(ansible_play_batch | zip(ansible_play_batch | map('extract', hostvars)
+                                   | map(attribute='_cassandra_config_diffs', default={}))) }}
+
 # the role's header added to the files that lack only it (_cassandra_config_header), as the list of changes says it:
 # apart, no diff, no setting (confirm.yml, access.yml); a file rewritten whole is said with its diff (confirm.yml)
 _cassandra_config_header_items: >-

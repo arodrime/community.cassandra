@@ -1461,15 +1461,15 @@
       ansible.builtin.set_fact:
         # laid out at the terminal's width less the plan's indent (2); with -v, a device-mapper device's dm-N too
         # what changes, the nodes with the same changes together (cassandra_apply_config_changes): its title first;
-        # with --diff the files' diffs under them, else the .diff file named
+        # in a real run (before its question) and with --diff the files' diffs under them, the .diff file named
         cassandra_apply_config_diff: >-
           {{ _nodes | community.cassandra.cassandra_apply_config_changes(check=ansible_check_mode, width='terminal',
-               margin=2, show_diff=ansible_diff_mode | bool, diff_file=_diff_path, cwd=lookup('ansible.builtin.env', 'PWD'),
+               margin=2, show_diff=_show_diff, diff_file=_diff_path, cwd=lookup('ansible.builtin.env', 'PWD'),
                hostvars=hostvars, cluster=_cluster) }}
         # the same naming no .diff file: the view when it could not be written (below)
         _cassandra_apply_config_diff_unnamed: >-
           {{ _nodes | community.cassandra.cassandra_apply_config_changes(check=ansible_check_mode, width='terminal',
-               margin=2, show_diff=ansible_diff_mode | bool, hostvars=hostvars, cluster=_cluster) }}
+               margin=2, show_diff=_show_diff, hostvars=hostvars, cluster=_cluster) }}
         # every file's diff, once per group of nodes with the same one: written next to the run's report (below)
         cassandra_apply_config_diff_path: "{{ _diff_path }}"
         cassandra_apply_config_diff_text: >-
@@ -1487,6 +1487,10 @@
       no_log: true  # (masked, but the diffs are the files' lines)
       vars:
         _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
+        # (drift's compare shows no view: none)
+        _show_diff: >-
+          {{ ansible_diff_mode | bool
+             or not (ansible_check_mode or _cassandra_apply_config_compare_only | default(false) | bool) }}
         _diff_path: >-
           {{ (ansible_inventory_sources | default([])
               | community.cassandra.cassandra_reports_dir(lookup('community.cassandra.cassandra_hosts'),

@@ -164,8 +164,6 @@ def test_same_diffs_and_a_diff_never_cut():
         (["n1", "n3"], body), (["n2"], ["@@ -2 +2 @@"])]
     lines = changes.diff_lines("group 1 (2)", "logback.xml", body)
     assert lines == ["same diff on group 1 (2)", "--- logback.xml (now)", "+++ logback.xml (inventory)"] + body
-    assert changes.diff_lines("all (3)", "x", body + ["+c"] * 5, most=3, more="r/x.diff")[-1] == \
-        "(5 more lines: r/x.diff)"
 
 
 def test_the_variable_a_line_of_the_file_comes_from():

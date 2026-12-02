@@ -210,6 +210,20 @@ def test_an_indented_warning_is_a_warning():
     assert colour("  not a WARNING", above=C.COLOR_ERROR) == C.COLOR_ERROR  # only at the start of the line
 
 
+def test_the_lines_after_a_capped_diff_are_plain():
+    # (rc6) a diff cut on the screen, then the line of the other diffs of its file (wrapped: its path on the next
+    # line, indented): plain, not a line of the diff; the role's view (site.yml) the same, no table above it
+    from ansible_collections.community.cassandra.plugins.callback.ops import Changes
+    lines = ["WILL CHANGE  cassandra.yaml  500 nodes", " ", "group 1 (1)   dc1/r1   node001", " ",
+             "same diff on group 1 (1)", "--- cassandra.yaml (now)", "+++ cassandra.yaml (inventory)", "@@ -1 +1 @@",
+             "-a", "+b", "(29 more lines: -v shows them)", " ", "(497 more diffs of cassandra.yaml:",
+             "  reports/test_cluster/apply_config-2026-12-02-101500.diff)", "full diff: r/x.diff"]
+    changes = Changes()
+    parts = [changes.parts(line) for line in lines]
+    assert [p and p[0][1] for p in parts] == [None] * 5 + [
+        "COLOR_DIFF_REMOVE", "COLOR_DIFF_ADD", "COLOR_DIFF_LINES", "COLOR_DIFF_REMOVE", "COLOR_DIFF_ADD"] + [None] * 5
+
+
 def test_the_change_format_now_red_inventory_green_diff_lines_by_their_mark():
     # (owner, 2026-11-26) Ansible's COLOR_DIFF_REMOVE for now and -, COLOR_DIFF_ADD for inventory and +, on the
     # table's values and the file diffs alike; the rest of the screen by its own rules

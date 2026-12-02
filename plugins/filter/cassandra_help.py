@@ -177,8 +177,8 @@ OPERATIONS = [
      "example": CHECK},
     {"name": "apply_config", "theme": "cluster", "guide": "Changing the configuration",
      "summary": "Applies the inventory's config: shows the settings that differ (the inventory's value, then each"
-                " other value with its nodes), asks once, then writes the nodes that need it, one at a time,"
-                " restarting only those that need it. The OS settings (cassandra_linux), Medusa"
+                " other value with its nodes) and the files' diffs, asks once, then writes the nodes that need it,"
+                " one at a time, restarting only those that need it. The OS settings (cassandra_linux), Medusa"
                 " (cassandra_medusa_enabled), the repository, packages and firewall too, and the role's header line where"
                 " a file lacks it: no restart for them. A node's Java, a newer release of its series and what its unit"
                 " gives Cassandra are done in its one restart; another series (upgrade), a node to add or remove"

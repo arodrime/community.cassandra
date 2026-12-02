@@ -28,26 +28,6 @@
     - _cassandra_config_keep_missing | length > 0
     - not _cassandra_config_quiet | default(false)  # said by the caller (apply_config: in its plan and recap)
 
-# (with the files rewritten for their comments and layout: _cassandra_config_shown)
-- name: Show the config changes
-  ansible.builtin.debug:
-    msg: "{{ _cassandra_config_shown | map(attribute='stdout_lines') | flatten }}"
-  when:
-    - _cassandra_config_shown | length > 0
-    - not _cassandra_config_quiet | default(false)  # shown by the caller (apply_config: before its run)
-    - not (_cassandra_config_ask | bool and not ansible_check_mode)  # asked below: shown with its question
-
-# the diffs the question below is about: printed by the ops callback too, each node's under its name
-- name: Show the config changes to confirm
-  ansible.builtin.debug:
-    msg: "{{ [inventory_hostname ~ ':'] + _cassandra_config_shown | map(attribute='stdout_lines') | flatten }}"
-  when:
-    - _cassandra_config_changes | length > 0
-    - not _cassandra_config_quiet | default(false)
-    - _cassandra_config_ask | bool and not ansible_check_mode
-  vars:
-    cassandra_output: true
-
 - name: Say which files get the role's text with the same settings
   ansible.builtin.debug:
     msg: >-
@@ -78,9 +58,13 @@
     - (_cassandra_config_perm_changes + _cassandra_config_dir_changes + _cassandra_config_dir_notes) | length > 0
     - not _cassandra_config_quiet | default(false)
 
-# The diffs are masked (compare.yml): no password reaches the report
+# The diffs are masked (compare.yml): no password reaches the report, nor the screen (below)
 - name: Record the changes for the report
   ansible.builtin.set_fact:
+    # {file: its diff}, shown below (with the files rewritten for their comments and layout: _cassandra_config_shown)
+    _cassandra_config_diffs: >-
+      {{ dict(_cassandra_config_shown | map(attribute='cassandra_config_file')
+              | zip(_cassandra_config_shown | map(attribute='stdout'))) }}
     _cassandra_config_items: >-
       {{ ([{'item': '/etc/cassandra/conf', 'before': _conf_target, 'after': cassandra_rpm_conf_alternative}]
           if _conf_target | default(cassandra_rpm_conf_alternative, true) != cassandra_rpm_conf_alternative else [])
@@ -94,6 +78,31 @@
         'after': '%d line(s) changed' % (r.stdout_lines | select('match', '^[-+](?![-+]{2} )') | list | length),
         'diff': r.stdout, 'layout': r.cassandra_config_file in _cassandra_config_kept}) %}{% endfor %}{{ out }}
 
+# The batch's diffs once, the nodes with the same one together, as apply_config shows them (the files' diffs a file
+# at most 3 groups of nodes, 20 lines each: -v shows them all); not when the caller shows them (apply_config).
+# The diffs the question below is about: printed by the ops callback, under --check too (no question then)
+- name: Show the config changes to confirm
+  ansible.builtin.debug:
+    msg: "{{ _cassandra_config_batch_diffs | community.cassandra.cassandra_config_diffs(hostvars, check=ansible_check_mode) }}"
+  run_once: true
+  vars:
+    cassandra_output: true
+  when:
+    - not _cassandra_config_quiet | default(false)
+    - _cassandra_config_batch_asks | bool
+
+# (no question: not printed by the ops callback, as each file's write is not; -v: the whole diffs, the question's too)
+- name: Show the config changes
+  ansible.builtin.debug:
+    msg: >-
+      {{ _cassandra_config_batch_diffs | community.cassandra.cassandra_config_diffs(hostvars, check=ansible_check_mode,
+                                                                                   every=ansible_verbosity | int > 0) }}
+  run_once: true
+  when:
+    - not _cassandra_config_quiet | default(false)
+    - _cassandra_config_batch_diffs.values() | select | list | length > 0
+    - not _cassandra_config_batch_asks | bool or ansible_verbosity | int > 0
+
 # One question per batch (with serial, once per batch), the collection's shared one (it names the cluster): its
 # answer set on every host of the batch (run_once). No, 3 unclear answers or no terminal stop the whole play there
 # (run_once), its later batches and blank nodes too; why each node is asked said in the question (not blank: ...)
@@ -103,7 +112,7 @@
   run_once: true
   when: &config_asks
     - not ansible_check_mode
-    - ansible_play_batch | map('extract', hostvars) | map(attribute='_cassandra_config_ask', default=false) | map('bool') | select | list | length > 0
+    - _cassandra_config_batch_asks | bool
 
 - name: Confirm config changes
   ansible.builtin.include_role:

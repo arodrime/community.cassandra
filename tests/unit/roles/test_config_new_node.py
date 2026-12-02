@@ -194,23 +194,39 @@ def test_no_second_question_whatever_e_cassandra_config_confirm_says():
 
 
 def test_the_question_comes_after_the_diffs_it_is_about():
-    # "diffs above": printed by the ops callback too (marked), each node's under its name, when it asks
+    # "diffs above": the batch's diffs once, grouped as apply_config's (owner, rc6 Q4 A: no node's whole diff under
+    # its name, each node a task), printed by the ops callback when a node of the batch is asked, under --check too
     shown = task("Show the config changes")
     asked = task("Show the config changes to confirm")
     assert "cassandra_output" not in (shown.get("vars") or {}) and asked["vars"]["cassandra_output"] is True
-    preview = {"results": [{"stdout": "-a\n+b", "stdout_lines": ["-a", "+b"], "cassandra_config_file": "cassandra.yaml"},
+    assert shown["run_once"] is True and asked["run_once"] is True
+    preview = {"results": [{"stdout": "--- x (live)\n+++ (new)\n@@ -1 +1 @@\n-a\n+b\n",
+                            "stdout_lines": ["--- x (live)", "+++ (new)", "@@ -1 +1 @@", "-a", "+b"],
+                            "cassandra_config_file": "cassandra.yaml"},
                            {"stdout": "", "stdout_lines": [], "cassandra_config_file": "logback.xml"}]}
     with open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "roles", "cassandra_config", "vars", "main.yml"),
               encoding="utf-8") as f:
-        diffs = yaml.safe_load(f)["_cassandra_config_shown"]  # (the changes' diffs, and the files rewritten whole)
-    variables = dict(inventory_hostname="n4", cassandra_config_preview=preview, _cassandra_config_kept=[],
-                     _cassandra_config_header=[])
-    variables["_cassandra_config_shown"] = render(diffs, **variables)
-    assert render(shown["ansible.builtin.debug"]["msg"], **variables) == ["-a", "+b"]
-    assert render(asked["ansible.builtin.debug"]["msg"], **variables) == ["n4:", "-a", "+b"]
-    for ask, check, says in ((True, False, (False, True)), (False, False, (True, False)), (True, True, (True, False))):
-        variables = dict(_cassandra_config_changes=["cassandra.yaml"], _cassandra_config_ask=ask, ansible_check_mode=check,
-                         _cassandra_config_shown=[{"cassandra_config_file": "cassandra.yaml"}])
+        role_vars = yaml.safe_load(f)
+    variables = dict(cassandra_config_preview=preview, _cassandra_config_kept=[], _cassandra_config_header=[])
+    shown_files = render(role_vars["_cassandra_config_shown"], **variables)  # (the changes, the files rewritten whole)
+    record = task("Record the changes for the report")["ansible.builtin.set_fact"]["_cassandra_config_diffs"]
+    diffs = render(record, _cassandra_config_shown=shown_files)
+    assert diffs == {"cassandra.yaml": preview["results"][0]["stdout"]}
+    hostvars = {"n4": {"_cassandra_config_diffs": diffs, "_cassandra_config_ask": True}, "n5": {}}
+    batch = render(role_vars["_cassandra_config_batch_diffs"], ansible_play_batch=["n4", "n5"], hostvars=hostvars)
+    assert batch == {"n4": diffs, "n5": {}}
+    assert render(asked["ansible.builtin.debug"]["msg"], _cassandra_config_batch_diffs=batch, hostvars=hostvars,
+                  ansible_check_mode=False) == [
+        "WILL CHANGE  cassandra.yaml  1 node", " ", "group 1 (1)   n4", " ", "same diff on group 1 (1)",
+        "--- cassandra.yaml (now)", "+++ cassandra.yaml (inventory)", "@@ -1 +1 @@", "-a", "+b"]
+    # asked: the question's view, in a real run and under --check; not asked: the other (no ops callback line);
+    # -v: the whole diffs too; quiet (apply_config shows them): neither
+    for ask, verbosity, quiet, says in ((True, 0, False, (False, True)), (False, 0, False, (True, False)),
+                                        (True, 1, False, (True, True)), (True, 0, True, (False, False))):
+        hostvars["n4"]["_cassandra_config_ask"] = ask
+        variables = dict(ansible_play_batch=["n4", "n5"], hostvars=hostvars, ansible_verbosity=verbosity,
+                         _cassandra_config_quiet=quiet, _cassandra_config_batch_diffs=batch)
+        variables["_cassandra_config_batch_asks"] = render(role_vars["_cassandra_config_batch_asks"], **variables)
         assert tuple(all(render("{{ %s }}" % c, **variables) for c in t["when"]) for t in (shown, asked)) == says
 
 

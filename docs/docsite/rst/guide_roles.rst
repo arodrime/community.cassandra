@@ -1058,7 +1058,10 @@ the batch. ``no``, three answers that are neither, or no terminal to answer stop
 without asking, ``true`` always asks. It refuses outright to change the settings a node keeps for life (see
 `Inventory`_) unless ``cassandra_config_force_identity_change: true``.
 
-Run with ``--check`` to only see the diff. With ``cassandra_change_report_dir`` set, every role also writes what it
+The diffs come before the question, once for the batch, as ``apply_config`` shows them: the nodes with the same
+diff together (``same diff on group 1 (17)``, the groups listed above), at most 3 diffs a file, the biggest groups
+first, 20 lines each; ``-v`` shows them all, whole. Run with ``--check`` to only see the diff (the same view,
+no question). With ``cassandra_change_report_dir`` set, every role also writes what it
 changed, or would change under ``--check``, to that directory on the controller.
 
 The role never restarts Cassandra. When it changed the files of a running node, it says so.
@@ -1104,10 +1107,11 @@ all are, else ``on 6 nodes: node01..node06``, a group each), each file under the
 (kept, at another line: one row, never an added and a removed one), a value changed as ``a -> b`` (a ``cassandra.yaml``
 key, a nested one as ``parent.key``; ``-Dname``, ``NAME=``), with where a line moved from or to between the JVM's files;
 the role's header line added (a comment) and the OS settings (the read-ahead in KB) in blocks of their own, passwords
-as ``****``. With ``--diff``, each file's unified diff under it, once per group of nodes with the same one, 20 lines at
-most (a line too long cut to fit, its next parts on lines starting with ``|`` where a diff line has its ``+``,
-``-`` or space); every diff is in full in ``reports/<cluster group>/apply_config-<stamp>.diff`` (under
-``--check`` too), which the view names without ``--diff``. Ansible's own diffs of each task are not shown. Then
+as ``****``. A real run (and ``--check`` with ``--diff``) shows each file's unified diff under it, once per group of
+nodes with the same one: at most 3 diffs a file, the biggest groups of nodes first, 20 lines each (a diff line as it
+is, never cut), then a line that says how many more lines or diffs are in the file; every diff is in full in
+``reports/<cluster group>/apply_config-<stamp>.diff`` (under ``--check`` too), which a real run names last
+(``full diff:``), as ``--check`` without ``--diff`` does. Ansible's own diffs of each task are not shown. Then
 ``WHAT HAPPENS``: the nodes done at once, the ones done one node at a time (a restart, a start, a firewall change),
 the restarts, and what each node gets, the nodes with the same outcome on one line, with why a node is not restarted
 (its own reason, e.g. ``jmxremote.password: read at each JMX login``; with none, ``the running Cassandra keeps what
