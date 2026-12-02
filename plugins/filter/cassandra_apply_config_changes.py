@@ -537,14 +537,29 @@ def _view(nodes, hostvars=None):
     return rows, groups, diffs, set(n for members in found.values() for n in members)
 
 
-def _same_diffs(named):
+def _same_diffs(named, first=()):
     """[(node, {file: its diff})] -> [(file, nodes, diff lines)]: each file's diffs (the files in the view's order),
-    the nodes with the same one together, the biggest group of nodes first."""
+    the nodes with the same one together, the groups with a node of first (the nodes asked about) first, then the
+    biggest group of nodes first."""
     found = []
     for name in sorted(set(f for dummy, diffs in named for f in diffs), key=ac._order):
         same = changes.same_diffs([(node, _diff_body(diffs[name])) for node, diffs in named if name in diffs])
-        found += [(name, members, body) for members, body in sorted(same, key=lambda s: -len(s[0]))]
+        found += [(name, members, body) for members, body in sorted(
+            same, key=lambda s: (not set(s[0]) & set(first), -len(s[0])))]
     return found
+
+
+def _logback_masked(diff):
+    """logback.xml's diff (the role's: the node masks a secret's key) with each line of a secret of logback's own
+    masked as apply_config masks it (cassandra_apply_config's _logback_secret_lines: <property name="db.password"
+    value="...">, a <password> element's text on a line of its own), told from each side's lines in the diff."""
+    lines = ac._lines(diff)
+    hidden = set()  # (told from both sides as read, then masked)
+    for side in "-+":
+        at = [i for i, line in enumerate(lines) if line[:1] in (" ", side) and not line.startswith(("---", "+++"))]
+        hidden.update(at[k] for k in ac._logback_secret_lines([lines[i][1:] for i in at]))
+    return "\n".join(line[:1] + ac._masked_logback_line(line[1:]) if i in hidden else line
+                     for i, line in enumerate(lines))
 
 
 def _labelled(diffs, groups, every=False):
@@ -608,18 +623,20 @@ def cassandra_apply_config_changes(nodes, check=False, width="terminal", show_di
     return lines
 
 
-def cassandra_config_diffs(diffs, hostvars=None, check=False, every=False, width="terminal"):
-    """diffs: {node: {file: its masked diff}} of the nodes of a batch (the cassandra_config role's), hostvars: their
-    DC and rack -> the role's view of them, as apply_config's: its title (WILL CHANGE, WOULD CHANGE under check), the
-    groups of nodes, each file's diff once per group of nodes with the same one, DIFF_BLOCKS a file and DIFF_LINES
-    each at most (every: all of them, whole: -v); [] when no node has one."""
+def cassandra_config_diffs(diffs, hostvars=None, check=False, every=False, width="terminal", asked=()):
+    """diffs: {node: {file: its masked diff}} of the nodes of a batch (the cassandra_config role's; logback.xml's
+    masked here as apply_config's), hostvars: their DC and rack -> the role's view of them, as apply_config's: its
+    title (WILL CHANGE, WOULD CHANGE under check), the groups of nodes, each file's diff once per group of nodes with
+    the same one (those with a node of asked, the question's, first), DIFF_BLOCKS a file and DIFF_LINES each at most
+    (every: all of them, whole: -v); [] when no node has one."""
     width = min(ac._width(width), WIDTH) if str(width) == "terminal" else ac._width(width)
     width = width or WIDTH
-    named = [(str(node), dict(files)) for node, files in (diffs or {}).items() if files]
+    named = [(str(node), dict((f, _logback_masked(d) if f == "logback.xml" else d) for f, d in files.items()))
+             for node, files in (diffs or {}).items() if files]
     if not named:
         return []
     groups = changes.Groups(list(diffs), _places(hostvars, [node for node, dummy in named]))
-    shown = _labelled(_same_diffs(named), groups, every)
+    shown = _labelled(_same_diffs(named, asked or ()), groups, every)
     files = sorted(set(f for dummy, files in named for f in files), key=ac._order)
     what = ", ".join(files) if len(files) <= 2 else out.plural(len(files), "file")
     lines = ["%s  %s  %s" % (WOULD if check else WILL, what, out.plural(len(named), "node"))]

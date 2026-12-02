@@ -79,17 +79,25 @@
         'diff': r.stdout, 'layout': r.cassandra_config_file in _cassandra_config_kept}) %}{% endfor %}{{ out }}
 
 # The batch's diffs once, the nodes with the same one together, as apply_config shows them (the files' diffs a file
-# at most 3 groups of nodes, 20 lines each: -v shows them all); not when the caller shows them (apply_config).
-# The diffs the question below is about: printed by the ops callback, under --check too (no question then)
+# at most 3 groups of nodes, the asked nodes' first, 20 lines each: -v shows them all, below); not when the caller
+# shows them (apply_config). The diffs the question below is about: printed by the ops callback, under --check too
+# (no question then)
 - name: Show the config changes to confirm
   ansible.builtin.debug:
-    msg: "{{ _cassandra_config_batch_diffs | community.cassandra.cassandra_config_diffs(hostvars, check=ansible_check_mode) }}"
+    msg: >-
+      {{ _cassandra_config_batch_diffs | community.cassandra.cassandra_config_diffs(hostvars, check=ansible_check_mode,
+                                                                                   asked=_asked) }}
   run_once: true
   vars:
     cassandra_output: true
+    _asked: >-
+      {{ ansible_play_batch | map('extract', hostvars) | selectattr('_cassandra_config_ask', 'defined')
+         | selectattr('_cassandra_config_ask')
+         | map(attribute='inventory_hostname') | list }}
   when:
     - not _cassandra_config_quiet | default(false)
     - _cassandra_config_batch_asks | bool
+    - ansible_verbosity | int == 0  # (-v: the whole diffs below, once)
 
 # (no question: not printed by the ops callback, as each file's write is not; -v: the whole diffs, the question's too)
 - name: Show the config changes

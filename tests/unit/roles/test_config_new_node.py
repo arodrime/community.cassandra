@@ -215,14 +215,17 @@ def test_the_question_comes_after_the_diffs_it_is_about():
     hostvars = {"n4": {"_cassandra_config_diffs": diffs, "_cassandra_config_ask": True}, "n5": {}}
     batch = render(role_vars["_cassandra_config_batch_diffs"], ansible_play_batch=["n4", "n5"], hostvars=hostvars)
     assert batch == {"n4": diffs, "n5": {}}
+    names = dict(ansible_play_batch=["n4", "n5"], hostvars=dict((h, dict(v, inventory_hostname=h))
+                                                                for h, v in hostvars.items()))
+    assert render(asked["vars"]["_asked"], **names) == ["n4"]  # (its diffs first)
     assert render(asked["ansible.builtin.debug"]["msg"], _cassandra_config_batch_diffs=batch, hostvars=hostvars,
-                  ansible_check_mode=False) == [
+                  ansible_check_mode=False, _asked=["n4"]) == [
         "WILL CHANGE  cassandra.yaml  1 node", " ", "group 1 (1)   n4", " ", "same diff on group 1 (1)",
         "--- cassandra.yaml (now)", "+++ cassandra.yaml (inventory)", "@@ -1 +1 @@", "-a", "+b"]
     # asked: the question's view, in a real run and under --check; not asked: the other (no ops callback line);
-    # -v: the whole diffs too; quiet (apply_config shows them): neither
+    # -v: the whole diffs instead, once; quiet (apply_config shows them): neither
     for ask, verbosity, quiet, says in ((True, 0, False, (False, True)), (False, 0, False, (True, False)),
-                                        (True, 1, False, (True, True)), (True, 0, True, (False, False))):
+                                        (True, 1, False, (True, False)), (True, 0, True, (False, False))):
         hostvars["n4"]["_cassandra_config_ask"] = ask
         variables = dict(ansible_play_batch=["n4", "n5"], hostvars=hostvars, ansible_verbosity=verbosity,
                          _cassandra_config_quiet=quiet, _cassandra_config_batch_diffs=batch)

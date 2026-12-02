@@ -795,3 +795,32 @@ def test_site_yml_s_view_groups_the_nodes_and_caps_the_screen(tmp_path):
     assert lines[:4] == ["WILL CHANGE  jvm-server.options  3 nodes", " ", "same diff on all (3)",
                          "--- jvm-server.options (now)"]
     assert cassandra_config_diffs({"s1": {}}) == [] and cassandra_config_diffs({}) == []
+
+
+def test_the_role_s_view_masks_logback_s_own_secrets(tmp_path):
+    # (rc6 audit A1) a DB appender's password in logback.xml (a property's value, an element's text on its own
+    # line), which the node's mask leaves: masked in the role's view as apply_config masks it
+    live = ('<configuration>\n  <appender name="DB" class="ch.qos.logback.classic.db.DBAppender">\n'
+            '    <connectionSource class="ch.qos.logback.core.db.DriverManagerConnectionSource">\n'
+            '      <property name="db.password" value="hunter2"/>\n      <password>\n        s3cretline\n'
+            '      </password>\n    </connectionSource>\n  </appender>\n  <root level="INFO"/>\n</configuration>\n')
+    node = Node(tmp_path, "n1", files={"logback.xml": live},
+                targets={"logback.xml": live.replace("hunter2", "N3wHunter").replace("s3cretline", "n3wline")})
+    for every in (False, True):
+        text = "\n".join(cassandra_config_diffs(role_diffs([node]), every=every, width=79))
+        assert "<property" in text or "****" in text
+        for secret in ("hunter2", "N3wHunter", "s3cretline", "n3wline"):
+            assert secret not in text, text
+
+
+def test_the_role_s_view_shows_the_asked_nodes_diffs_first(tmp_path):
+    # (rc6 audit A2) blank nodes each with its own diff, one node asked: its diff among the 3 shown, first
+    nodes = [Node(tmp_path, "new%d" % i, files={"cassandra.yaml": own_yaml(i)},
+                  targets={"cassandra.yaml": own_yaml(i).replace("reads: 32", "reads: 64")}) for i in range(1, 6)]
+    nodes.append(Node(tmp_path, "old1", files={"cassandra.yaml": own_yaml(9)},
+                      targets={"cassandra.yaml": own_yaml(9).replace("reads: 32", "reads: 64")}))
+    lines = cassandra_config_diffs(role_diffs(nodes), width=79, asked=["old1"])
+    first = lines.index("same diff on group 1 (1)")
+    assert lines[2] == "group 1 (1)   old1" and next(line for line in lines[first:] if "listen_address" in line) == \
+        " listen_address: 10.0.0.9"
+    assert "(3 more diffs of cassandra.yaml: -v shows them)" in lines
