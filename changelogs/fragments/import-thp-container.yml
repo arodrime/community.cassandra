@@ -1,0 +1,4 @@
+---
+bugfixes:
+- "import_cluster - on a container, whose transparent huge pages are the host's, the THP variables are now the values the role's ``disable-thp.service`` on the node writes (``kernel`` with no such unit), not the host's: the first ``apply_config`` after ``create_cluster`` and ``import_cluster`` no longer rewrites that unit."
+- "drift - WORTH A LOOK no longer says that ``apply_config`` sets the transparent huge pages of a container (they are the host's)."

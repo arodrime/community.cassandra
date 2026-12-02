@@ -408,7 +408,7 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     table = min(width, SCREEN_WIDTH)  # (the change format's tables: SCREEN_WIDTH at most, in the report too)
     between = _between_block(items, by_name, everyone, table, commands, cluster)
     found = look.findings(values, facts, None if reads is None else [
-        look.node_read(n, reads[n]) for n in everyone if n in reads])
+        look.node_read(n, reads[n], (facts or {}).get(n)) for n in everyone if n in reads])
     worth = _look_block(found, everyone, reads, who, cluster)  # (WORTH A LOOK)
     screen = {"nodes": len(everyone), "stock": _stock_screen(rows, kept, who, width, cluster),
               "between": _between_block(items, by_name, everyone, table, commands, cluster, BETWEEN_SHOWN),

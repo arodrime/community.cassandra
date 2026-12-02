@@ -550,7 +550,10 @@ def _bracketed(raw):
 
 def _thp(recs, wanted):
     """-> lines, carried vars, carried lines: THP as the node has it now, when something sets it at boot (the role's
-    unit, another, a kernel argument, grub, tuned); else kernel (nothing set)."""
+    unit, another, a kernel argument, grub, tuned); else kernel (nothing set). On a container: _thp_container."""
+    role = dict((k, str(wanted.get("thp_" + k, "never"))) for k in ("enabled", "defrag"))
+    if _container(wanted, wanted.get("facts") or {}):
+        return _thp_container(recs, role)
     now = dict(_fields(rest, 2) for kind, rest in recs if kind == "thp")
     if not now:
         return [], {}, []
@@ -572,7 +575,6 @@ def _thp(recs, wanted):
     both = "%s %s" % (enabled, defrag)
     lines = ["THP now: enabled %s, defrag %s%s" % (enabled, defrag, _vs(both, "never never", "cassandra_linux"))]
     lines += ["THP set by %s" % b for b in by]
-    role = dict((k, str(wanted.get("thp_" + k, "never"))) for k in ("enabled", "defrag"))
     if by or _tuned_thp(recs):
         # its values, which the role's unit then writes (as they are now: no change)
         out = dict(("cassandra_linux_thp_" + k, v) for k, v in (("enabled", enabled), ("defrag", defrag))
@@ -584,6 +586,33 @@ def _thp(recs, wanted):
     return lines, out, ["cassandra_linux_thp_enabled, cassandra_linux_thp_defrag: kernel, nothing found on these nodes"
                         " that sets THP (no kernel argument, grub line, unit or tuned setting): cassandra_linux sets"
                         " none (now: enabled %s, defrag %s)" % (enabled, defrag)]
+
+
+def _thp_container(recs, role):
+    """THP on a container: the host's (its /sys, its kernel command line), which nothing on the node sets and
+    cassandra_linux does not set there either. -> what the role's disable-thp.service on it writes (keep: a value it
+    leaves; both, a unit whose values were not read: left as it is), else kernel (no unit)."""
+    now = dict(_fields(rest, 2) for kind, rest in recs if kind == "thp")
+    lines = ["THP of the host (a container): enabled %s, defrag %s"
+             % (_bracketed(now.get("enabled", "")), _bracketed(now.get("defrag", "")))] if now else []
+    writes = dict(_fields(rest, 2) for kind, rest in recs if kind == "thp_writes")
+    unit_there = "sum" in dict(_fields(rest, 2) for kind, rest in recs if kind == "thp_own")
+    if not writes and unit_there:
+        return lines, {"cassandra_linux_thp_enabled": "keep", "cassandra_linux_thp_defrag": "keep"}, [
+            "cassandra_linux_thp_enabled, cassandra_linux_thp_defrag: keep, these nodes are containers (THP the"
+            " host's) whose %s writes no value the import reads: left as it is" % ROLE_THP_UNIT]
+    if not writes and not now:
+        return [], {}, []
+    if not writes:
+        return lines, {"cassandra_linux_thp_enabled": "kernel", "cassandra_linux_thp_defrag": "kernel"}, [
+            "cassandra_linux_thp_enabled, cassandra_linux_thp_defrag: kernel, these nodes are containers (THP the"
+            " host's) with no disable-thp.service"]
+    unit = dict((k, writes.get(k, "keep")) for k in ("enabled", "defrag"))
+    lines.append("THP set by %s (the role's unit): enabled %s, defrag %s"
+                 % (ROLE_THP_UNIT, unit["enabled"], unit["defrag"]))
+    out = dict(("cassandra_linux_thp_" + k, v) for k, v in unit.items() if v != role[k])
+    said = ", ".join("%s %s" % kv for kv in sorted(out.items()))
+    return lines, out, (["%s: as the role's unit on these nodes writes them" % said] if out else [])
 
 
 def _tuned_thp(recs):
@@ -1375,10 +1404,15 @@ def _thp_sum(values):
     return hashlib.sha1(thp_unit(values).encode("utf-8")).hexdigest()
 
 
+def _container(linux, facts):
+    """The node is a container, as cassandra_linux tells it (os.yml)."""
+    return "container" in (facts.get("virtualization_tech_guest") or []) \
+        or facts.get("virtualization_type", "") in (linux.get("container_types") or [])
+
+
 def _live_boot(linux, facts):
     """(kernel settings applied live, what runs at boot set up), as cassandra_linux decides them (os.yml)."""
-    container = "container" in (facts.get("virtualization_tech_guest") or []) \
-        or facts.get("virtualization_type", "") in (linux.get("container_types") or [])
+    container = _container(linux, facts)
     mode = str(linux.get("apply_live", "auto")).lower()
     live = not container if mode == "auto" else boolean(mode, strict=False)
     return live, live or not container
@@ -1550,7 +1584,8 @@ def _thp_changes(recs, linux, live, boot):
             # (THP at the next boot: the kernel's, which the import cannot read)
             items.append(_item(ROLE_THP_UNIT, unit.get("boot") or "present", "removed (THP left to the kernel at boot)"))
         return items
-    differ = [k for k, v in values.items() if have["enabled"] and have[k] != v]
+    # (not set up at boot, a container's: THP left as it is, the host's)
+    differ = [k for k, v in values.items() if have["enabled"] and have[k] != v] if boot else []
     at_boot = CHANGE if differ else NO_EFFECT
     order = dict((k, values[k]) for k in ("enabled", "defrag") if k in values)
     if unit.get("sum") != _thp_sum(order):
@@ -1686,7 +1721,8 @@ def cassandra_linux_changes(text, linux, facts=None, own=False):
 def cassandra_os_import(text, wanted):
     """text: the records import_cluster's script printed on a node; wanted:
     {sysctl, sysctl_file, limits, readahead_kb, scheduler, lvm_readahead, thp_enabled, thp_defrag, service_limits,
-    timesync, ports, own, own_unit, os_family} (the roles' defaults; own: the node has cassandra_linux's own files).
+    timesync, ports, own, own_unit, os_family, container_types, facts} (the roles' defaults; own: the node has
+    cassandra_linux's own files; facts: its ansible_facts).
     -> {'lines': [what was found, compared with the roles], 'vars': {the
     variables that give new nodes the same}, 'carried': [what they are, and
     what is not carried and why], 'keep': {what the roles leave as found on

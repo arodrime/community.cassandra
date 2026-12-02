@@ -53,12 +53,14 @@ Finding = namedtuple("Finding", "what nodes why todo id")
 _READ_KEYS = re.compile(r"^(unit_restart|medusa_bin|medusa_ini)=(.*)$")
 
 
-def node_read(name, lines):
-    """What drift's read printed on a node (the OS script's records, then unit_restart=, medusa_bin=, medusa_ini=)
-    -> {name, os: cassandra_os_import's, unit: {restart}, medusa: {install, ini}} (os_findings' node)."""
+def node_read(name, lines, facts=None):
+    """What drift's read printed on a node (the OS script's records, then unit_restart=, medusa_bin=, medusa_ini=),
+    its facts (a container: its THP the host's) -> {name, os: cassandra_os_import's, unit: {restart}, medusa:
+    {install, ini}} (os_findings' node)."""
     found = dict(m.groups() for m in map(_READ_KEYS.match, lines or []) if m)
     records = [line for line in lines or [] if not _READ_KEYS.match(line)]
-    return {"name": name, "os": cassandra_os_import("\n".join(records), {}),
+    wanted = {"facts": facts or {}, "container_types": role_file("cassandra_linux")["cassandra_linux_container_types"]}
+    return {"name": name, "os": cassandra_os_import("\n".join(records), wanted),
             "unit": {"restart": found.get("unit_restart", "")},
             "medusa": {"install": bool(found.get("medusa_bin")), "ini": found.get("medusa_ini") == "yes"}}
 

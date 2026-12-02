@@ -77,6 +77,9 @@ done
 # the unit of cassandra_linux: its content (as the copy module compares it) and its state at boot
 u=/etc/systemd/system/disable-thp.service
 [ -f "$u" ] && echo "thp_own|sum|$(sha1sum < "$u" | cut -d' ' -f1)"
+# what it writes (each version of it: echo 'value' > /sys/kernel/mm/transparent_hugepage/<name>)
+[ -f "$u" ] && grep -o "echo '[a-z+]*' > /sys/kernel/mm/transparent_hugepage/[a-z]*" "$u" |
+  awk -F"'" '{n = $3; sub(/.*\//, "", n); print "thp_writes|" n "|" $2}'
 echo "thp_own|boot|$(systemctl is-enabled disable-thp 2>/dev/null)"
 # tuned: the active profile(s), and the profiles they include
 if [ -f /etc/tuned/active_profile ]; then

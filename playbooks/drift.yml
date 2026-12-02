@@ -129,12 +129,13 @@
       cwd: "{{ lookup('ansible.builtin.env', 'PWD') }}"
     _info: "{{ _cassandra_drift_info }}"
     # what the defaults made of facts need, read by the compare (none: those defaults not known here); the RAM:
-    # WORTH A LOOK's heap check
+    # WORTH A LOOK's heap check; the virtualization: its THP check (a container's THP is the host's)
+    _fact_names: [os_family, hostname, memtotal_mb, virtualization_type, virtualization_tech_guest]
     _facts: >-
       {%- set out = {} -%}
       {%- for h in _nodes if hostvars[h].ansible_facts.os_family | default('') -%}
       {%-   set _ = out.update({h: hostvars[h].ansible_facts | dict2items
-                                   | selectattr('key', 'in', ['os_family', 'hostname', 'memtotal_mb']) | items2dict}) -%}
+                                   | selectattr('key', 'in', _fact_names) | items2dict}) -%}
       {%- endfor -%}
       {{ out }}
     # the compare's view of each node (apply_config's facts; none when the compare did not run)

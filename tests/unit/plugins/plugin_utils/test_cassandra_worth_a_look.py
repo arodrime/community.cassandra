@@ -220,6 +220,25 @@ def test_drifts_read_of_a_node():
     assert node_read("n1", [])["medusa"] == {"install": False, "ini": False}
 
 
+def test_drifts_read_of_a_container_no_thp_finding():
+    # (audit) a container's THP is the host's: nothing the inventory or apply_config changes there, not said
+    printed = ["thp|enabled|always [madvise] never", "thp|defrag|always defer defer+madvise [madvise] never",
+               "thp_writes|enabled|never", "thp_writes|defrag|never"]
+    container = {"os_family": "RedHat", "virtualization_type": "docker"}
+    assert [f.id for f in findings({"n1": {}}, nodes=[node_read("n1", printed, container)])] == []
+    assert [f.id for f in findings({"n1": {}}, nodes=[node_read("n1", printed, {"os_family": "RedHat"})])] == ["thp"]
+
+
+def test_the_script_reads_what_the_thp_unit_writes(tmp_path):
+    # each version of the role's unit: echo 'value' > /sys/kernel/mm/transparent_hugepage/<name>
+    line = [x for x in render_script(True).splitlines() if "thp_writes" in x or "transparent_hugepage/[a-z]" in x]
+    unit = tmp_path / "disable-thp.service"
+    unit.write_text('ExecStart=/bin/sh -c "echo \'never\' > /sys/kernel/mm/transparent_hugepage/enabled'
+                    ' && echo \'defer+madvise\' > /sys/kernel/mm/transparent_hugepage/defrag"\n')
+    out = subprocess.run(["sh", "-c", "u=%s\n%s" % (unit, "\n".join(line))], capture_output=True, text=True, check=True)
+    assert out.stdout == "thp_writes|enabled|never\nthp_writes|defrag|defer+madvise\n"
+
+
 def render_script(brief):
     env = jinja2.Environment(trim_blocks=True)
     env.filters["quote"] = shlex.quote

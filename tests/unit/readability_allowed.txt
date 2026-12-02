@@ -69,7 +69,7 @@
 371	playbooks/import_cluster.yml :: Find the cluster from the given nodes / Stop on nodes of several clusters :: vars._rings (jinja)
 366	playbooks/import_cluster.yml :: Find the cluster from the given nodes :: hosts (jinja)
 334	playbooks/import_cluster.yml :: Read every node / Compare it with what the roles would set :: ansible.builtin.set_fact.import_cluster_os (jinja)
-434	playbooks/import_cluster.yml :: Read every node / Load the cassandra_linux and cassandra_service defaults (what they would set) :: ansible.builtin.set_fact.import_cluster_os_defaults (jinja)
+450	playbooks/import_cluster.yml :: Read every node / Load the cassandra_linux and cassandra_service defaults (what they would set) :: ansible.builtin.set_fact.import_cluster_os_defaults (jinja)
 347	playbooks/import_cluster.yml :: Read every node / Note a JAVA_HOME of a Java gone :: ansible.builtin.set_fact.import_cluster_error (jinja)
 371	playbooks/import_cluster.yml :: Read every node / Read the JMX users, the repository files' mode and their signing keys :: vars._exporter (jinja)
 346	playbooks/import_cluster.yml :: Read every node / Read the JMX users, the repository files' mode and their signing keys :: vars._repo (jinja)

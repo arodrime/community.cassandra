@@ -1190,6 +1190,77 @@ def test_model_thp_values():
     assert changes(no_unit, thp_enabled="kernel", thp_defrag="kernel") == []
 
 
+PODMAN = dict(RHEL, virtualization_type="podman", virtualization_tech_guest=["container", "podman"])
+DOCKER = dict(RHEL, virtualization_type="docker")  # (no virtualization_tech_guest: cassandra_linux_container_types)
+CONTAINER_TYPES = LINUX["cassandra_linux_container_types"]
+# the unit of 2.x (roles/cassandra_linux/files/disable-thp.service, no header)
+EARLIER_UNIT = ("[Unit]\nDescription=Disable Transparent Huge Pages (THP)\n\n[Service]\nType=simple\nExecStart=/bin/sh -c"
+                " \"echo 'never' > /sys/kernel/mm/transparent_hugepage/enabled && echo 'never' >"
+                " /sys/kernel/mm/transparent_hugepage/defrag\"\n\n[Install]\nWantedBy=multi-user.target\n")
+
+
+def thp_vars(r):
+    """The THP variables the import wrote, as the self-check's model takes them."""
+    return dict((k[len("cassandra_linux_"):], v) for k, v in part(r, "cassandra_linux_thp").items())
+
+
+def on_container(thp="madvise", writes=(("enabled", "never"), ("defrag", "never")), unit=None):
+    """The records of a container create_cluster set up: THP the host's (thp), the role's unit there, not enabled,
+    writing writes (unit: its content, the template's by default)."""
+    text = role_built(thp=thp, defrag=thp).replace("thp_own|boot|enabled", "thp_own|boot|disabled")
+    if unit is not None:
+        text = text.replace(THP_SUM, hashlib.sha1(unit.encode()).hexdigest())
+    return text + "thp_unit|/etc/systemd/system/disable-thp.service|disabled\n" + "".join(
+        "thp_writes|%s|%s\n" % kv for kv in writes)
+
+
+@pytest.mark.parametrize("facts", [PODMAN, DOCKER])
+def test_thp_on_a_container_carried_as_the_role_unit_writes_it(facts):
+    # create_cluster on containers: the role's unit written, not enabled; THP there the host's (madvise). The import
+    # carried madvise, the next apply_config rewrote the unit (3.0.0-rc5 e2e and hostile runs)
+    built = on_container()
+    r = found(built, own=True, container_types=CONTAINER_TYPES, facts=facts)
+    assert part(r, "cassandra_linux_thp") == {}
+    assert [line for line in r["lines"] if "THP" in line] == [
+        "THP of the host (a container): enabled madvise, defrag madvise",
+        "THP set by /etc/systemd/system/disable-thp.service (the role's unit): enabled never, defrag never"]
+    assert changes(built, facts, **thp_vars(r)) == []
+    # the unit writing other values: those, kept as they are
+    other = on_container(writes=[("enabled", "madvise")], unit=thp_unit({"enabled": "madvise"}))
+    r = found(other, own=True, container_types=CONTAINER_TYPES, facts=facts)
+    assert part(r, "cassandra_linux_thp") == {"cassandra_linux_thp_enabled": "madvise", "cassandra_linux_thp_defrag": "keep"}
+    assert ("cassandra_linux_thp_defrag keep, cassandra_linux_thp_enabled madvise: as the role's unit on these"
+            " nodes writes them") in r["carried"]
+    assert changes(other, facts, **thp_vars(r)) == []
+    # not a container: THP as the node has it now (as before)
+    assert part(found(built, own=True), "cassandra_linux_thp") == {
+        "cassandra_linux_thp_enabled": "madvise", "cassandra_linux_thp_defrag": "madvise"}
+
+
+def test_thp_on_a_container_of_an_earlier_unit_or_none():
+    # a unit of an earlier version (another content): what it writes all the same, its rewrite with no effect
+    earlier = on_container(unit=EARLIER_UNIT)
+    r = found(earlier, own=True, facts=PODMAN)
+    assert part(r, "cassandra_linux_thp") == {}
+    assert [c["effect"] for c in changes(earlier, PODMAN, **thp_vars(r))] == ["no effect"]
+    # /sys/kernel/mm/transparent_hugepage not there: the unit's values all the same
+    hidden = re.sub(r"(?m)^thp\|.*\n", "", on_container(writes=[("enabled", "madvise")], unit=thp_unit({"enabled": "madvise"})))
+    r = found(hidden, own=True, facts=PODMAN)
+    assert part(r, "cassandra_linux_thp") == {"cassandra_linux_thp_enabled": "madvise", "cassandra_linux_thp_defrag": "keep"}
+    assert changes(hidden, PODMAN, **thp_vars(r)) == []
+    # no unit: the kernel command line is the host's, not carried (nothing on the node sets THP)
+    bare = ("thp|enabled|always [madvise] never\nthp|defrag|always [madvise] never\n"
+            "cmdline|BOOT_IMAGE=/vmlinuz ro transparent_hugepage=madvise\n")
+    assert part(found(bare, facts=PODMAN), "cassandra_linux_thp") == {
+        "cassandra_linux_thp_enabled": "kernel", "cassandra_linux_thp_defrag": "kernel"}
+    assert found("", facts=PODMAN)["vars"] == found("")["vars"]  # nothing read: nothing said
+    # a unit there whose values the script does not read (by hand: printf...): left as it is, not removed
+    by_hand = on_container(writes=[], unit="[Service]\nExecStart=/bin/sh -c \"printf never > /x\"\n")
+    r = found(by_hand, facts=PODMAN)
+    assert part(r, "cassandra_linux_thp") == {"cassandra_linux_thp_enabled": "keep", "cassandra_linux_thp_defrag": "keep"}
+    assert changes(by_hand, PODMAN, **thp_vars(r)) == []
+
+
 def test_model_swap_limits_nproc_switches():
     swap = role_built() + "swap_on|/dev/dm-1 partition 2097148K\nswap_fstab|/dev/x none swap defaults 0 0\n"
     assert changes(swap, swap_off=False) == []
