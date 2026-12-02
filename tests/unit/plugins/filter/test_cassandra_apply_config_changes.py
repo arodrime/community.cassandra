@@ -906,3 +906,18 @@ def test_apply_config_reads_the_role_s_masked_diff_as_its_raw_one(tmp_path):
                 cassandra_apply_config_changes(masked, check=check, show_diff=True, width=79, diff_file="r/x.diff")
         text = cassandra_apply_config_diff_text(raw, "c")
         assert text == cassandra_apply_config_diff_text(masked, "c") and secret not in text
+
+
+def test_a_secret_the_node_used_to_leave_never_reaches_the_real_run_s_screen(tmp_path):
+    # (rc6 secret audit A1) a name only the controller's rule knew (audit_api_key, a JVM option's keyStorePassphrase):
+    # the node masks it too now, so the diffs a real run shows by default, its report and the .diff file never hold it
+    nodes = [Node(tmp_path, "n1", files={"cassandra.yaml": YAML + "audit_api_key: OLDAPIKEY\n",
+                                         "jvm-server.options": JVM + "-Dx.keyStorePassphrase=OLDPHRASE\n"},
+                  targets={"cassandra.yaml": YAML + "audit_api_key: NEWAPIKEY\n",
+                           "jvm-server.options": JVM + "-Dx.keyStorePassphrase=NEWPHRASE\n"})]
+    data = [n.data() for n in nodes]
+    text = "\n".join(cassandra_apply_config_changes(data, width=79, show_diff=True, diff_file="r/x.diff")
+                     + [cassandra_apply_config_diff_text(data, "c")])
+    assert "same diff on" in text
+    for secret in ("OLDAPIKEY", "NEWAPIKEY", "OLDPHRASE", "NEWPHRASE"):
+        assert secret not in text, text

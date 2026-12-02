@@ -3,8 +3,8 @@
 
 # The collection has three rules of what is a secret: cassandra_secrets (the controller's output, import_cluster),
 # its node-side port in cassandra_config_read (the config diff a node shows; the controller's apply_config preview
-# too) and cassandra_medusa's SECRET_KEY (medusa.ini's keys). They are not the same today: this table pins where
-# they differ, so that a change to one of them is a deliberate one (and this table is updated with it).
+# too) and cassandra_medusa's SECRET_KEY (medusa.ini's keys). The first two are the same rule (rc6); this table
+# pins where medusa's differs, so that a change to one of them is a deliberate one (and this table is updated with it).
 
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
@@ -35,18 +35,18 @@ RULES = [
     ("authorization", True, True, False),
     ("headers", True, True, False),
     ("token", True, True, False),
-    # cassandra_secrets only
-    ("api_token", True, False, False),
-    ("apikey", True, False, False),
-    ("access_token", True, False, False),
-    ("bearer_token", True, False, False),
-    ("refresh_token", True, False, False),
-    ("session_token", True, False, False),
-    ("private_token", True, False, False),
-    ("passphrase", True, False, False),
-    ("encryption_key", True, False, False),
-    ("aws_credentials", True, False, False),
-    ("cassandra_axonops_key", True, False, False),  # (an inventory variable: in no file the node diffs)
+    # (rc6: the node's rule made the controller's, its diffs shown by default in a real run of apply_config)
+    ("api_token", True, True, False),
+    ("apikey", True, True, False),
+    ("access_token", True, True, False),
+    ("bearer_token", True, True, False),
+    ("refresh_token", True, True, False),
+    ("session_token", True, True, False),
+    ("private_token", True, True, False),
+    ("passphrase", True, True, False),
+    ("encryption_key", True, True, False),
+    ("aws_credentials", True, True, False),
+    ("cassandra_axonops_key", True, True, False),
     # none of them
     ("num_tokens", False, False, False),
     ("initial_token", False, False, False),
@@ -105,3 +105,28 @@ def test_a_dotted_pw_ending_masked_in_a_line():
     # (rc4 integration re-audit: -Dx.pw=..., a JVM option, was shown and imported in clear)
     assert secrets.mask("-Dx.pw=zorglub") == "-Dx.pw=****"
     assert secrets.mask("-Dx.pwd_hint=1 -Dx.pw_file=/a") == "-Dx.pwd_hint=1 -Dx.pw_file=/a"
+
+
+# (rc6 secret audit A1) every line the controller masks, the node masks too: apply_config's real run shows the
+# node's diffs before its question, its run report keeps them
+LINES = [line.replace("{v}", "S3CR") for line in (
+    "audit_api_key: {v}", "keyStorePassphrase={v}", "-Djavax.net.ssl.keyStorePassphrase={v}", "-Ddd.api_key={v}",
+    "db.pw={v}", "user_pwd: {v}", "pw: {v}", "pass: {v}", "credentials: {v}", "x.credentials={v}", "aws_credentials = {v}",
+    "JVM_OPTS=\"$JVM_OPTS -Dx.session_token={v}\"", "nodetool -u u -pw {v} status", "nodetool --password {v} status",
+    "cqlsh -u u -p {v}", "encryption_key: {v}", "cassandra_axonops_key: {v}", "  bearer_token: '{v}'", "refresh_token={v}",
+    "headers: {v}", "token: {v}", "authorization: {v}", "my_secret: {v}")]
+CLEAR = ["num_tokens: 16", "initial_token: 1", "credentials_validity: 2000ms", "key_cache_size: 100MiB",
+         "-Dcom.sun.management.jmxremote.password.file=/etc/cassandra/jmxremote.password", "mkdir -p /x",
+         "credentials_update_interval: 1s", "PWD=/tmp"]
+
+
+@pytest.mark.parametrize("line", LINES)
+def test_the_node_masks_every_line_the_controller_masks(line):
+    assert secrets.mask(line) != line
+    shown = node.masked([line + "\n"])[0]
+    assert "S3CR" not in shown and "****" in shown, shown
+
+
+@pytest.mark.parametrize("line", CLEAR)
+def test_the_node_leaves_what_the_controller_leaves(line):
+    assert secrets.mask(line) == line and node.masked([line + "\n"]) == [line + "\n"]

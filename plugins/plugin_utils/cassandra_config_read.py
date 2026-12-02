@@ -251,11 +251,20 @@ def universal(value):
 # values of secret keys never reach the output: all of the line after the key, and the lines the value goes on
 # to (a port of the collection's cassandra_secrets.mask: a YAML block key: |, a plain value on more indented lines, the
 # value under key:, a quote or a flow [ { left open, a line ending with a backslash)
-# (authorization, headers, token: those names only, not inside a longer one: the Prometheus exporter's
-# openTelemetry headers, not num_tokens)
-OWN_NAME = r"(?<![\w.-])(?:authorization|headers|token)(?![\w.-])"
-SECRET_NAME = (r"(?<![\w.-])[\w.-]*(?:password|passwd|secret|private_key|sse_c_key|access_key|key_material"
-               r"|auth_token|ca_key|_kspw|_tspw|_pw|_pass|" + OWN_NAME + r")[\w.-]*(?<![._-]file)(?<![._-]path)")
+# The names of a secret's (the same rule as cassandra_secrets', which this file cannot import: it runs on the node;
+# a test keeps them the same): a word anywhere in a name, an ending after a _ or a . (not initial_token, not
+# credentials_validity), a name on its own (authorization, headers, token: not num_tokens; pw, pass, credentials:
+# not a path's /credentials); not a path (a name ending in file or path, a YAML file's name)
+SECRET_WORDS = ("password", "passwd", "secret", "private_key", "sse_c_key", "access_key", "key_material", "auth_token",
+                "api_?token", "api_?key", "access_token", "bearer_token", "refresh_token", "session_token",
+                "private_token", "passphrase", "encryption_key", "ca_key", "axonops_key", "_kspw", "_tspw", "_pw",
+                "_pass")
+LINE_END = r"(?:(?<!initial)[._]token|[._]pwd|[._]pass|[._]credentials?|\.pw)(?![\w.-])"
+OWN_NAME = (r"(?:(?<![\w.-])(?:authorization|headers|token)|(?<![\w./-])(?:pw|pass|credentials?))(?![\w.-])")
+SECRET_NAME = (r"(?<![\w.-])[\w.-]*(?:" + "|".join(SECRET_WORDS) + "|" + LINE_END + "|" + OWN_NAME
+               + r")[\w.-]*(?<![._-]file)(?<![._-]path)(?<!\.yml)(?<!\.yaml)")
+# nodetool -pw, --password; -p only after cqlsh (elsewhere a port or mkdir -p)
+OPTION = re.compile(r"((?:^|\s)(?:-pw|--password)\s+|\bcqlsh\b[^\n]*?\s-p\s+)(\S+)")
 SECRET = re.compile(r"(?i)(" + SECRET_NAME + r"[\"']?[ \t]*[:=][ \t]*)\S[^\r\n]*")
 SECRET_KEY = re.compile(r"(?i)(" + SECRET_NAME + r"[\"']?\s*[:=]\s*)")
 # the text of an XML element of a secret's name (logback.xml: <password>...</password>)
@@ -264,8 +273,8 @@ ELEMENT_TEXT = r"<!\[CDATA\[(?:.*?\]\]>|.*)|<!--(?:.*?-->|.*)"
 SECRET_ELEMENT = re.compile(r"(?i)(<(?P<name>" + SECRET_NAME + r")(?:\s[^<>]*)?>)(\s*(?!</(?P=name)\s*>)(?:" + ELEMENT_TEXT + r"|\S)"
                             r"(?:" + ELEMENT_TEXT + r"|(?!</(?P=name)\s*>).)*)")
 
-SECRET_WORD = re.compile(r"(?i)password|passwd|secret|private_key|sse_c_key|access_key|key_material|auth_token"
-                         r"|ca_key|_kspw|_tspw|_pw|_pass|" + OWN_NAME + r"[\"']?\s*[:=]")
+SECRET_WORD = re.compile(r"(?i)" + "|".join(SECRET_WORDS) + "|(?:" + LINE_END + "|" + OWN_NAME + r")[\"']?\s*[:=]"
+                         + "|" + OPTION.pattern)
 
 
 def scan(text, depth=0, quote=None, brackets="[{"):
@@ -424,7 +433,7 @@ def masked(lines):
             out.append(text + end)
             continue
         state, continued = goes_on(text), odd_backslashes(text)
-        out.append(SECRET.sub(r"\1****", SECRET_ELEMENT.sub(r"\1****", text)) + end)
+        out.append(OPTION.sub(r"\1****", SECRET.sub(r"\1****", SECRET_ELEMENT.sub(r"\1****", text))) + end)
     return out
 
 
