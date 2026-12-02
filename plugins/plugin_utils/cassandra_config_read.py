@@ -273,8 +273,7 @@ ELEMENT_TEXT = r"<!\[CDATA\[(?:.*?\]\]>|.*)|<!--(?:.*?-->|.*)"
 SECRET_ELEMENT = re.compile(r"(?i)(<(?P<name>" + SECRET_NAME + r")(?:\s[^<>]*)?>)(\s*(?!</(?P=name)\s*>)(?:" + ELEMENT_TEXT + r"|\S)"
                             r"(?:" + ELEMENT_TEXT + r"|(?!</(?P=name)\s*>).)*)")
 
-SECRET_WORD = re.compile(r"(?i)" + "|".join(SECRET_WORDS) + "|(?:" + LINE_END + "|" + OWN_NAME + r")[\"']?\s*[:=]"
-                         + "|" + OPTION.pattern)
+SECRET_WORD = re.compile(r"(?i)" + "|".join(SECRET_WORDS) + "|(?:" + LINE_END + "|" + OWN_NAME + r")[\"']?\s*[:=]")
 
 
 def scan(text, depth=0, quote=None, brackets="[{"):
@@ -428,9 +427,9 @@ def masked(lines):
                 state, continued = after, odd_backslashes(text)
                 continue
         text = USERINFO.sub(r"\g<head>****@", text)
-        if not SECRET_WORD.search(text):
+        if not SECRET_WORD.search(text):  # (an option's value alone: that word, as the controller does)
             state = None
-            out.append(text + end)
+            out.append(OPTION.sub(r"\1****", text) + end)
             continue
         state, continued = goes_on(text), odd_backslashes(text)
         out.append(OPTION.sub(r"\1****", SECRET.sub(r"\1****", SECRET_ELEMENT.sub(r"\1****", text))) + end)

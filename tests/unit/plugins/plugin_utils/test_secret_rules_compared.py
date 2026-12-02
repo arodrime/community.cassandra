@@ -130,3 +130,12 @@ def test_the_node_masks_every_line_the_controller_masks(line):
 @pytest.mark.parametrize("line", CLEAR)
 def test_the_node_leaves_what_the_controller_leaves(line):
     assert secrets.mask(line) == line and node.masked([line + "\n"]) == [line + "\n"]
+
+
+def test_an_option_s_line_continued_never_hides_the_next_line_s_secret():
+    # (rc6 secret audit round 2, A1) a -pw line ending in a backslash: the next line still read for its own secret,
+    # whose value runs on to a third line; as the controller masks it
+    text = ['nodetool -u admin -pw hunter2 \\', '  status; export DB_PASSWORD="first', 'S3CR_second"', "next=1"]
+    shown = node.masked([line + "\n" for line in text])
+    assert [line.rstrip("\n") for line in shown] == secrets.mask("\n".join(text)).split("\n")
+    assert "hunter2" not in "".join(shown) and "S3CR" not in "".join(shown) and "first" not in "".join(shown)
