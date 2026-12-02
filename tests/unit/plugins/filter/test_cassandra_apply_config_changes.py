@@ -10,7 +10,8 @@ import os
 import pytest
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import (
-    DIFF_BLOCKS, DIFF_LINES, cassandra_apply_config_changes, cassandra_apply_config_diff_text, cassandra_config_diffs)
+    DIFF_BLOCKS, DIFF_LINES, cassandra_apply_config_changes, cassandra_apply_config_diff_text, cassandra_config_diffs,
+    cassandra_config_role_diffs)
 from ansible_collections.community.cassandra.tests.unit.helpers import golden_lines
 
 from .test_cassandra_apply_config import ENV, JVM, YAML, Node
@@ -768,9 +769,15 @@ def test_a_secret_never_reaches_the_real_run_s_screen_nor_the_diff_file(tmp_path
         assert "keystore_password: ****" in text and "s3cret" not in text and "N3wHunter2" not in text, text
 
 
-def role_diffs(nodes):
-    """{node: {file: its diff}}, as the role's confirm.yml gives them."""
-    return dict((n.name, dict((i["item"].rsplit("/", 1)[1], i["diff"]) for i in n.items)) for n in nodes)
+def role_diffs(nodes, compared=False):
+    """{node: {file: its diff}}, as the role's confirm.yml gives them (cassandra_config_role_diffs); compared: the
+    live files read (a node that is not blank)."""
+    found = {}
+    for n in nodes:
+        shown = [{"cassandra_config_file": i["item"].rsplit("/", 1)[1], "stdout": i["diff"]} for i in n.items]
+        live = dict((r["cassandra_apply_config_file"], r["content"]) for r in n.live) if compared else {}
+        found[n.name] = cassandra_config_role_diffs(shown, live)
+    return found
 
 
 def test_site_yml_s_view_groups_the_nodes_and_caps_the_screen(tmp_path):
@@ -807,10 +814,25 @@ def test_the_role_s_view_masks_logback_s_own_secrets(tmp_path):
     node = Node(tmp_path, "n1", files={"logback.xml": live},
                 targets={"logback.xml": live.replace("hunter2", "N3wHunter").replace("s3cretline", "n3wline")})
     for every in (False, True):
-        text = "\n".join(cassandra_config_diffs(role_diffs([node]), every=every, width=79))
-        assert "<property" in text or "****" in text
-        for secret in ("hunter2", "N3wHunter", "s3cretline", "n3wline"):
-            assert secret not in text, text
+        for compared in (False, True):
+            text = "\n".join(cassandra_config_diffs(role_diffs([node], compared), every=every, width=79))
+            assert "****" in text
+            for secret in ("hunter2", "N3wHunter", "s3cretline", "n3wline"):
+                assert secret not in text, text
+
+
+def test_the_role_s_view_masks_a_logback_secret_opened_above_its_hunk(tmp_path):
+    # (rc6 audit round 2, A1) a <password> element or a property tag over two lines opened just above the hunk's
+    # context: told from the live file, as apply_config does (the diff's lines alone cannot)
+    head = '<configuration>\n  <appender name="DB" class="ch.qos.logback.classic.db.DBAppender">\n'
+    for secret, opened in (("S3CRETPW", "    <password>\n      S3CRETPW\n    </password>\n    <b>2</b>\n"),
+                           ("P4SSWD", '    <property name="db.password"\n              value="P4SSWD"/>\n'
+                                      '    <a/>\n    <b/>\n')):
+        live = head + opened + "    <c>x</c>\n  </appender>\n</configuration>\n"
+        node = Node(tmp_path, "n1", files={"logback.xml": live}, targets={"logback.xml": live.replace("<c>x", "<c>y")})
+        assert secret in node.items[0]["diff"]  # (the node's own mask leaves it)
+        text = "\n".join(cassandra_config_diffs(role_diffs([node], compared=True), every=True, width=79))
+        assert "<c>y</c>" in text and secret not in text, text
 
 
 def test_the_role_s_view_shows_the_asked_nodes_diffs_first(tmp_path):

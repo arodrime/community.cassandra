@@ -71,7 +71,7 @@ NOT_VARIABLES = frozenset((
     "cassandra_axonops_enabled_hosts", "cassandra_axonops_files", "cassandra_axonops_java_agent",
     "cassandra_axonops_loader_refusals", "cassandra_axonops_read_problems", "cassandra_axonops_repository_items",
     "cassandra_apply_config_changes", "cassandra_apply_config_diff_text", "cassandra_apply_config_diff_warning",
-    "cassandra_apply_config_happens", "cassandra_config_diffs",
+    "cassandra_apply_config_happens", "cassandra_config_diffs", "cassandra_config_role_diffs",
     "cassandra_import_newer_files", "cassandra_inventory_restyled", "cassandra_inventory_yaml",
     "cassandra_config_jmx_user_refusals",
     "cassandra_axonops_problems", "cassandra_axonops_unavailable",

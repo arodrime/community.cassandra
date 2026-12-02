@@ -61,10 +61,11 @@
 # The diffs are masked (compare.yml): no password reaches the report, nor the screen (below)
 - name: Record the changes for the report
   ansible.builtin.set_fact:
-    # {file: its diff}, shown below (with the files rewritten for their comments and layout: _cassandra_config_shown)
+    # {file: its diff}, shown below (with the files rewritten for their comments and layout: _cassandra_config_shown),
+    # logback.xml's secrets masked as apply_config masks them (from the live file)
     _cassandra_config_diffs: >-
-      {{ dict(_cassandra_config_shown | map(attribute='cassandra_config_file')
-              | zip(_cassandra_config_shown | map(attribute='stdout'))) }}
+      {{ _cassandra_config_shown
+         | community.cassandra.cassandra_config_role_diffs(_cassandra_config_compared | default({})) }}
     _cassandra_config_items: >-
       {{ ([{'item': '/etc/cassandra/conf', 'before': _conf_target, 'after': cassandra_rpm_conf_alternative}]
           if _conf_target | default(cassandra_rpm_conf_alternative, true) != cassandra_rpm_conf_alternative else [])
@@ -79,8 +80,8 @@
         'diff': r.stdout, 'layout': r.cassandra_config_file in _cassandra_config_kept}) %}{% endfor %}{{ out }}
 
 # The batch's diffs once, the nodes with the same one together, as apply_config shows them: at most 3 diffs a file
-# (the asked nodes' first), 20 lines each; -v shows them all (below). Not when the caller shows them (apply_config). The diffs the question below is about: printed by the ops callback, under --check too
-# (no question then)
+# (the asked nodes' first), 20 lines each; -v shows them all (below). Not when the caller shows them (apply_config).
+# The diffs the question below is about: printed by the ops callback, under --check too (no question then)
 - name: Show the config changes to confirm
   ansible.builtin.debug:
     msg: >-
@@ -107,8 +108,8 @@
   run_once: true
   when:
     - not _cassandra_config_quiet | default(false)
-    - _cassandra_config_batch_diffs.values() | select | list | length > 0
     - not _cassandra_config_batch_asks | bool or ansible_verbosity | int > 0
+    - _cassandra_config_batch_diffs.values() | select | list | length > 0
 
 # One question per batch (with serial, once per batch), the collection's shared one (it names the cluster): its
 # answer set on every host of the batch (run_once). No, 3 unclear answers or no terminal stop the whole play there
