@@ -554,18 +554,22 @@ def cassandra_config_role_diffs(shown, compared=None):
     """shown: the cassandra_config role's previews of its files that change (_cassandra_config_shown), compared: the
     live files it read {file: base64 content, None when unreadable} -> {file: its diff}, logback.xml's with each
     line of a secret of logback's own masked as apply_config masks it (the node masks a secret's key only): from
-    the live file when read (cassandra_apply_config's _logback_masked), else from the diff's own lines (a blank
-    node's: the whole file)."""
+    the live file when the role read it (a node that is not blank, cassandra_config_normalize false: its
+    cassandra_apply_config's _logback_masked), else from the diff's own lines."""
     found = {}
     for preview in shown or []:
         name, diff = str(preview["cassandra_config_file"]), str(preview.get("stdout") or "")
-        live = (compared or {}).get(name) if name == "logback.xml" else None
-        if live:
-            diffs = {name: diff}
-            ac._logback_masked({name: ac._lines(base64.b64decode(live).decode("utf-8", "replace"))}, diffs)
-            diff = diffs[name]
-        elif name == "logback.xml":
-            diff = _logback_masked(diff)
+        if name == "logback.xml":
+            try:
+                live = ac._lines(base64.b64decode((compared or {}).get(name) or "").decode("utf-8", "replace"))
+            except (TypeError, ValueError):
+                live = None  # (as apply_config skips a live file it cannot decode)
+            if live:
+                diffs = {name: diff}
+                ac._logback_masked({name: live}, diffs)
+                diff = diffs[name]
+            else:
+                diff = _logback_masked(diff)
         found[name] = diff
     return found
 
@@ -645,10 +649,11 @@ def cassandra_apply_config_changes(nodes, check=False, width="terminal", show_di
 
 
 def cassandra_config_diffs(diffs, hostvars=None, check=False, every=False, width="terminal", asked=()):
-    """diffs: {node: {file: its masked diff}} of the nodes of a batch (cassandra_config_role_diffs), hostvars: their DC and rack -> the role's view of them, as apply_config's: its
-    title (WILL CHANGE, WOULD CHANGE under check), the groups of nodes, each file's diff once per group of nodes with
-    the same one (those with a node of asked, the question's, first), DIFF_BLOCKS a file and DIFF_LINES each at most
-    (every: all of them, whole: -v); [] when no node has one."""
+    """diffs: {node: {file: its masked diff}} of the nodes of a batch (cassandra_config_role_diffs), hostvars: their
+    DC and rack -> the role's view of them, as apply_config's: its title (WILL CHANGE, WOULD CHANGE under check), the
+    groups of nodes, each file's diff once per group of nodes with the same one (those with a node of asked, the
+    question's, first), DIFF_BLOCKS a file and DIFF_LINES each at most (every: all of them, whole: -v); [] when no
+    node has one."""
     width = min(ac._width(width), WIDTH) if str(width) == "terminal" else ac._width(width)
     width = width or WIDTH
     named = [(str(node), dict(files)) for node, files in (diffs or {}).items() if files]

@@ -7,6 +7,7 @@ __metaclass__ = type
 # initialized"), and the answer to cassandra_config's own question, when
 # it asks, holds for every node of the batch.
 
+import base64
 import json
 import os
 import re
@@ -213,6 +214,16 @@ def test_the_question_comes_after_the_diffs_it_is_about():
     record = task("Record the changes for the report")["ansible.builtin.set_fact"]["_cassandra_config_diffs"]
     diffs = render(record, _cassandra_config_shown=shown_files)
     assert diffs == {"cassandra.yaml": preview["results"][0]["stdout"]}
+    # (rc6 audit round 3) the live logback.xml the role read reaches the mask: a <password> opened above the hunk
+    from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_config_read
+    live = ('<configuration>\n  <appender name="DB" class="ch.qos.logback.classic.db.DBAppender">\n    <password>\n'
+            '      S3CRETPW\n    </password>\n    <b>2</b>\n    <c>x</c>\n  </appender>\n</configuration>\n')
+    dummy, diff = cassandra_config_read.diff_lines("logback.xml", live.splitlines(True),
+                                                   live.replace("<c>x", "<c>y").splitlines(True))
+    assert "S3CRETPW" in diff  # (the node's own mask leaves it)
+    logback = render(record, _cassandra_config_shown=[{"cassandra_config_file": "logback.xml", "stdout": diff}],
+                     _cassandra_config_compared={"logback.xml": base64.b64encode(live.encode()).decode()})
+    assert "<c>y</c>" in logback["logback.xml"] and "S3CRETPW" not in logback["logback.xml"]
     hostvars = {"n4": {"_cassandra_config_diffs": diffs, "_cassandra_config_ask": True}, "n5": {}}
     batch = render(role_vars["_cassandra_config_batch_diffs"], ansible_play_batch=["n4", "n5"], hostvars=hostvars)
     assert batch == {"n4": diffs, "n5": {}}

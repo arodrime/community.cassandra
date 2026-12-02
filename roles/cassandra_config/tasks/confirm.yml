@@ -62,7 +62,7 @@
 - name: Record the changes for the report
   ansible.builtin.set_fact:
     # {file: its diff}, shown below (with the files rewritten for their comments and layout: _cassandra_config_shown),
-    # logback.xml's secrets masked as apply_config masks them (from the live file)
+    # logback.xml's secrets masked as apply_config masks them (from the live file when the role read it)
     _cassandra_config_diffs: >-
       {{ _cassandra_config_shown
          | community.cassandra.cassandra_config_role_diffs(_cassandra_config_compared | default({})) }}
