@@ -1274,8 +1274,14 @@ def test_thp_on_a_container_of_an_earlier_unit_or_none():
     assert part(found(odd, facts=PODMAN), "cassandra_linux_thp") == {
         "cassandra_linux_thp_enabled": "keep", "cassandra_linux_thp_defrag": "keep"}
     one = on_container(writes=[("enabled", "foo"), ("defrag", "madvise")], unit="[Service]\nExecStart=x\n")
-    assert part(found(one, facts=PODMAN), "cassandra_linux_thp") == {
-        "cassandra_linux_thp_enabled": "keep", "cassandra_linux_thp_defrag": "madvise"}
+    r = found(one, facts=PODMAN)
+    assert part(r, "cassandra_linux_thp") == {"cassandra_linux_thp_enabled": "keep", "cassandra_linux_thp_defrag": "keep"}
+    assert changes(one, PODMAN, **thp_vars(r)) == []
+    # no unit, THP not readable either: kernel all the same (no unit written there)
+    bare = "thp_own|boot|\n"
+    r = found(bare, facts=PODMAN)
+    assert part(r, "cassandra_linux_thp") == {"cassandra_linux_thp_enabled": "kernel", "cassandra_linux_thp_defrag": "kernel"}
+    assert not [c for c in changes(bare, PODMAN, **thp_vars(r)) if "thp" in c["what"] or "hugepage" in c["what"]]
 
 
 def test_model_swap_limits_nproc_switches():
