@@ -1143,6 +1143,16 @@ def test_thp_carried():
     assert part(r, "cassandra_linux_thp") == {}
 
 
+def test_thp_defrag_defer_madvise_read():
+    # the choice in brackets with its +: the value, not the whole line
+    unit = "thp_unit|/etc/systemd/system/thp.service|enabled\n"
+    r = found("thp|enabled|always madvise [never]\nthp|defrag|always defer [defer+madvise] madvise never\n" + unit)
+    assert part(r, "cassandra_linux_thp") == {"cassandra_linux_thp_defrag": "defer+madvise"}
+    assert "THP now: enabled never, defrag defer+madvise (cassandra_linux: never never)" in r["lines"]
+    assert changes(role_built(defrag="defer+madvise")) == [
+        {"what": "transparent_hugepage defrag (live)", "now": "defer+madvise", "would": "never", "effect": "change"}]
+
+
 def test_swap_carried():
     r = found("swap_on|/dev/dm-1 partition 2097148K\n")
     assert r["vars"]["cassandra_linux_swap_off"] is False

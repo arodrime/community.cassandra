@@ -544,7 +544,7 @@ def _unit_limits(recs, wanted):
 # --- THP, swap, disks, tuned ---
 
 def _bracketed(raw):
-    m = re.search(r"\[(\w+)\]", raw)
+    m = re.search(r"\[([\w+]+)\]", raw)  # (defer+madvise too)
     return m.group(1) if m else _norm(raw)
 
 
