@@ -7,6 +7,7 @@ __metaclass__ = type
 # initialized"), and the answer to cassandra_config's own question, when
 # it asks, holds for every node of the batch.
 
+import json
 import os
 import re
 import select
@@ -331,7 +332,11 @@ def confirm_tasks():
 
 def run_in_terminal(tmp_path, answer):
     (tmp_path / "confirm.yml").write_text(yaml.safe_dump(confirm_tasks()))
-    (tmp_path / "playbook.yml").write_text(PLAYBOOK)
+    with open(os.path.join(TOP, "roles", "cassandra_config", "vars", "main.yml"), encoding="utf-8") as f:
+        asks = yaml.safe_load(f)["_cassandra_config_batch_asks"]  # (a var of the role: its tasks run out of it here)
+    (tmp_path / "playbook.yml").write_text(PLAYBOOK.replace(
+        "    cassandra_cluster_name: test_cluster\n",
+        "    cassandra_cluster_name: test_cluster\n    _cassandra_config_batch_asks: %s\n" % json.dumps(asks)))
     argv, env = playbook_command(["-i", "node1,node2,"] + LOCAL + [tmp_path / "playbook.yml"],
                                  dict(ANSIBLE_HOST_KEY_CHECKING="0"))
     pid, fd = pty.fork()
