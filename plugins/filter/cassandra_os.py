@@ -35,6 +35,7 @@ from ansible.module_utils.parsing.convert_bool import boolean
 from ansible_collections.community.cassandra.plugins.filter.cassandra_disks import (
     cassandra_disk_changes, cassandra_disk_tuned_conflict)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_disks import plan
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
 
 # Read in this order by sysctl --system (and systemd-sysctl): a file name
 # found in several dirs is read from the first one, all of them sorted by file
@@ -59,6 +60,9 @@ SCHEDULER = re.compile(r'ATTRS?\{queue/scheduler\}\s*=\s*"([\w-]+)"')
 # conflict with chronyd (its unit stops them)
 OWN_TIMESYNC = ("chronyd", "chrony", "systemd-timesyncd")
 THP_ARG = re.compile(r"(?:^|\s)transparent_hugepage=(\S+)")
+# the values cassandra_linux takes for THP (os.yml's check), kernel and keep aside
+THP_CHOICES = {"enabled": ("always", "madvise", "never"),
+               "defrag": ("always", "defer", "defer+madvise", "madvise", "never")}
 
 
 def _records(text):
@@ -552,7 +556,8 @@ def _thp(recs, wanted):
     """-> lines, carried vars, carried lines: THP as the node has it now, when something sets it at boot (the role's
     unit, another, a kernel argument, grub, tuned); else kernel (nothing set). On a container: _thp_container."""
     role = dict((k, str(wanted.get("thp_" + k, "never"))) for k in ("enabled", "defrag"))
-    if _container(wanted, wanted.get("facts") or {}):
+    types = wanted.get("container_types", role_file("cassandra_linux")["cassandra_linux_container_types"])
+    if _container({"container_types": types}, wanted.get("facts") or {}):
         return _thp_container(recs, role)
     now = dict(_fields(rest, 2) for kind, rest in recs if kind == "thp")
     if not now:
@@ -589,13 +594,15 @@ def _thp(recs, wanted):
 
 
 def _thp_container(recs, role):
-    """THP on a container: the host's (its /sys, its kernel command line), which nothing on the node sets and
-    cassandra_linux does not set there either. -> what the role's disable-thp.service on it writes (keep: a value it
-    leaves; both, a unit whose values were not read: left as it is), else kernel (no unit)."""
+    """THP on a container: the host's (its /sys, its kernel command line), which nothing on the node sets, nor
+    cassandra_linux by default (cassandra_linux_apply_live auto). -> what the role's disable-thp.service on it writes
+    (keep: a value it leaves, or one not of the role's choices; both, a unit whose values were not read: left as it
+    is), else kernel (no unit)."""
     now = dict(_fields(rest, 2) for kind, rest in recs if kind == "thp")
     lines = ["THP of the host (a container): enabled %s, defrag %s"
              % (_bracketed(now.get("enabled", "")), _bracketed(now.get("defrag", "")))] if now else []
-    writes = dict(_fields(rest, 2) for kind, rest in recs if kind == "thp_writes")
+    writes = dict((k, v) for k, v in (_fields(rest, 2) for kind, rest in recs if kind == "thp_writes")
+                  if v in THP_CHOICES.get(k, ()))
     unit_there = "sum" in dict(_fields(rest, 2) for kind, rest in recs if kind == "thp_own")
     if not writes and unit_there:
         return lines, {"cassandra_linux_thp_enabled": "keep", "cassandra_linux_thp_defrag": "keep"}, [
@@ -1572,7 +1579,7 @@ def _limits_differing(before, then):
 def _thp_changes(recs, linux, live, boot):
     """disable-thp.service writing the values set (cassandra_linux_thp_enabled, _defrag), enabled at boot, started
     while THP differs; removed when both are kernel; nothing when neither is set. Written or enabled: no effect when
-    the node has these values now (or no THP)."""
+    the node has these values now (or no THP), or when it is not set up at boot (a container)."""
     now = dict(_fields(rest, 2) for kind, rest in recs if kind == "thp")
     have = {"enabled": _bracketed(now.get("enabled", "")), "defrag": _bracketed(now.get("defrag", ""))}
     wanted = dict((k, str(linux.get("thp_" + k, "never"))) for k in ("enabled", "defrag"))
@@ -1721,8 +1728,8 @@ def cassandra_linux_changes(text, linux, facts=None, own=False):
 def cassandra_os_import(text, wanted):
     """text: the records import_cluster's script printed on a node; wanted:
     {sysctl, sysctl_file, limits, readahead_kb, scheduler, lvm_readahead, thp_enabled, thp_defrag, service_limits,
-    timesync, ports, own, own_unit, os_family, container_types, facts} (the roles' defaults; own: the node has
-    cassandra_linux's own files; facts: its ansible_facts).
+    timesync, ports, own, own_unit, os_family, facts} (the roles' defaults; own: the node has cassandra_linux's own
+    files; facts: its virtualization facts; container_types: cassandra_linux's default when not given).
     -> {'lines': [what was found, compared with the roles], 'vars': {the
     variables that give new nodes the same}, 'carried': [what they are, and
     what is not carried and why], 'keep': {what the roles leave as found on

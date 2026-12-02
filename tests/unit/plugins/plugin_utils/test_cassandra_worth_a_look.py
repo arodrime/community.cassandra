@@ -230,6 +230,7 @@ def test_drifts_read_of_a_container_no_thp_finding():
 
 
 def test_the_script_reads_what_the_thp_unit_writes(tmp_path):
+    # (import_cluster's script, drift's too: here beside render_script)
     # each version of the role's unit: echo 'value' > /sys/kernel/mm/transparent_hugepage/<name>
     line = [x for x in render_script(True).splitlines() if "thp_writes" in x or "transparent_hugepage/[a-z]" in x]
     unit = tmp_path / "disable-thp.service"

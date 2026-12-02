@@ -1269,6 +1269,13 @@ def test_thp_on_a_container_of_an_earlier_unit_or_none():
     r = found(by_hand, facts=PODMAN)
     assert part(r, "cassandra_linux_thp") == {"cassandra_linux_thp_enabled": "keep", "cassandra_linux_thp_defrag": "keep"}
     assert changes(by_hand, PODMAN, **thp_vars(r)) == []
+    # a value the role does not take (a hand edit): kept as it is, not carried (apply_config would refuse it)
+    odd = on_container(writes=[("enabled", "foo"), ("defrag", "")], unit="[Service]\nExecStart=x\n")
+    assert part(found(odd, facts=PODMAN), "cassandra_linux_thp") == {
+        "cassandra_linux_thp_enabled": "keep", "cassandra_linux_thp_defrag": "keep"}
+    one = on_container(writes=[("enabled", "foo"), ("defrag", "madvise")], unit="[Service]\nExecStart=x\n")
+    assert part(found(one, facts=PODMAN), "cassandra_linux_thp") == {
+        "cassandra_linux_thp_enabled": "keep", "cassandra_linux_thp_defrag": "madvise"}
 
 
 def test_model_swap_limits_nproc_switches():

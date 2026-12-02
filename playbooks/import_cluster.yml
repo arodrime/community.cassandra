@@ -1111,7 +1111,7 @@
           {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../roles/cassandra_linux/defaults/main.yml') | from_yaml
               | combine(lookup('ansible.builtin.file', playbook_dir ~ '/../roles/cassandra_service/defaults/main.yml') | from_yaml))
              | dict2items
-             | selectattr('key', 'match', '^cassandra_(linux_(sysctl|sysctl_file|limits|timesync|thp_enabled|thp_defrag|container_types)'
+             | selectattr('key', 'match', '^cassandra_(linux_(sysctl|sysctl_file|limits|timesync|thp_enabled|thp_defrag)'
                                           ~ '|data_(readahead_kb|scheduler|lvm_readahead)|service_limit_.*)$')
              | items2dict }}
       when: import_cluster_config is defined
@@ -1168,7 +1168,6 @@
           timesync: "{{ _d.cassandra_linux_timesync }}"
           os_family: "{{ ansible_facts['os_family'] }}"
           # a container: its THP is the host's (cassandra_linux does not set it there)
-          container_types: "{{ _d.cassandra_linux_container_types }}"
           facts:
             virtualization_type: "{{ ansible_facts['virtualization_type'] | default('') }}"
             virtualization_tech_guest: "{{ ansible_facts['virtualization_tech_guest'] | default([]) }}"

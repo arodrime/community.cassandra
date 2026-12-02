@@ -59,8 +59,7 @@ def node_read(name, lines, facts=None):
     {install, ini}} (os_findings' node)."""
     found = dict(m.groups() for m in map(_READ_KEYS.match, lines or []) if m)
     records = [line for line in lines or [] if not _READ_KEYS.match(line)]
-    wanted = {"facts": facts or {}, "container_types": role_file("cassandra_linux")["cassandra_linux_container_types"]}
-    return {"name": name, "os": cassandra_os_import("\n".join(records), wanted),
+    return {"name": name, "os": cassandra_os_import("\n".join(records), {"facts": facts or {}}),
             "unit": {"restart": found.get("unit_restart", "")},
             "medusa": {"install": bool(found.get("medusa_bin")), "ini": found.get("medusa_ini") == "yes"}}
 
