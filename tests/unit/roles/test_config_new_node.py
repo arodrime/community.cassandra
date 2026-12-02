@@ -212,7 +212,8 @@ def test_the_question_comes_after_the_diffs_it_is_about():
     variables = dict(cassandra_config_preview=preview, _cassandra_config_kept=[], _cassandra_config_header=[])
     shown_files = render(role_vars["_cassandra_config_shown"], **variables)  # (the changes, the files rewritten whole)
     record = task("Record the changes for the report")["ansible.builtin.set_fact"]["_cassandra_config_diffs"]
-    diffs = render(record, _cassandra_config_shown=shown_files)
+    diffs = render(record, _diffs=render(task("Record the changes for the report")["vars"]["_diffs"],
+                                         _cassandra_config_shown=shown_files))
     assert diffs == {"cassandra.yaml": preview["results"][0]["stdout"]}
     # (rc6 audit round 3) the live logback.xml the role read reaches the mask: a <password> opened above the hunk
     from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_config_read
@@ -221,9 +222,19 @@ def test_the_question_comes_after_the_diffs_it_is_about():
     dummy, diff = cassandra_config_read.diff_lines("logback.xml", live.splitlines(True),
                                                    live.replace("<c>x", "<c>y").splitlines(True))
     assert "S3CRETPW" in diff  # (the node's own mask leaves it)
-    logback = render(record, _cassandra_config_shown=[{"cassandra_config_file": "logback.xml", "stdout": diff}],
-                     _cassandra_config_compared={"logback.xml": base64.b64encode(live.encode()).decode()})
-    assert "<c>y</c>" in logback["logback.xml"] and "S3CRETPW" not in logback["logback.xml"]
+    record_task = task("Record the changes for the report")
+    previews = [{"cassandra_config_file": "logback.xml", "stdout": diff, "stdout_lines": diff.splitlines()}]
+    new = live.replace("<c>x", "<c>y")
+    for compared in ({"logback.xml": base64.b64encode(live.encode()).decode()}, {}):  # (read; normalize: not read)
+        values = dict(_cassandra_config_shown=previews, _cassandra_config_compared=compared,
+                      _cassandra_config_new={"logback.xml": new})
+        values["_diffs"] = render(record_task["vars"]["_diffs"], **values)
+        logback = render(record, **values)
+        assert "<c>y</c>" in logback["logback.xml"] and "S3CRETPW" not in logback["logback.xml"]
+        # the change report's item (cassandra_change_report_dir) the same
+        files = render(record_task["vars"]["_files"], cassandra_conf_dir="/etc/cassandra", _cassandra_config_kept=[],
+                       **values)
+        assert files[0]["diff"] == logback["logback.xml"]
     hostvars = {"n4": {"_cassandra_config_diffs": diffs, "_cassandra_config_ask": True}, "n5": {}}
     batch = render(role_vars["_cassandra_config_batch_diffs"], ansible_play_batch=["n4", "n5"], hostvars=hostvars)
     assert batch == {"n4": diffs, "n5": {}}

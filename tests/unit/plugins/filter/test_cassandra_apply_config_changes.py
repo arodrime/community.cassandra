@@ -846,3 +846,63 @@ def test_the_role_s_view_shows_the_asked_nodes_diffs_first(tmp_path):
     assert lines[2] == "group 1 (1)   old1" and next(line for line in lines[first:] if "listen_address" in line) == \
         " listen_address: 10.0.0.9"
     assert "(3 more diffs of cassandra.yaml: -v shows them)" in lines
+
+
+# (rc6, owner: secrets first) the role did not read the live file (cassandra_config_normalize true, add_datacenter;
+# a blank node with a file of its own): the live file the diff and the new file give back masks it all the same
+LOGBACK_SECRETS = (
+    ("S3CRETPW", '    <password>\n      S3CRETPW\n    </password>\n    <b>2</b>\n'),
+    ("P4SSWD", '    <property name="db.password"\n              value="P4SSWD"/>\n    <a/>\n    <b/>\n'))
+
+
+def logback_with(opened):
+    return ('<configuration>\n  <appender name="DB" class="ch.qos.logback.classic.db.DBAppender">\n' + opened +
+            "    <c>x</c>\n  </appender>\n</configuration>\n")
+
+
+def test_the_role_s_view_masks_a_secret_opened_above_its_hunk_without_the_live_file(tmp_path):
+    for secret, opened in LOGBACK_SECRETS:
+        live = logback_with(opened)
+        new = live.replace("<c>x", "<c>y")
+        node = Node(tmp_path, "n1", files={"logback.xml": live}, targets={"logback.xml": new})
+        shown = [{"cassandra_config_file": "logback.xml", "stdout": node.items[0]["diff"]}]
+        assert secret in shown[0]["stdout"]  # (the node's own mask leaves it)
+        diff = cassandra_config_role_diffs(shown, {}, {"logback.xml": new})["logback.xml"]
+        assert "<c>y</c>" in diff and secret not in diff, diff
+        # a secret only the new file has (the inventory's), opened above the hunk: masked too
+        added = cassandra_config_role_diffs(
+            [{"cassandra_config_file": "logback.xml",
+              "stdout": Node(tmp_path, "n2", files={"logback.xml": new.replace(secret, "OLD")},
+                             targets={"logback.xml": live}).items[0]["diff"]}],
+            {}, {"logback.xml": live})["logback.xml"]
+        assert secret not in added and "OLD" not in added, added
+
+
+def test_a_diff_that_does_not_fit_the_new_file_is_masked_from_its_own_lines(tmp_path):
+    live = logback_with(LOGBACK_SECRETS[0][1])
+    node = Node(tmp_path, "n1", files={"logback.xml": live}, targets={"logback.xml": live.replace("<c>x", "<c>y")})
+    shown = [{"cassandra_config_file": "logback.xml", "stdout": node.items[0]["diff"]}]
+    # (another new file: no live file given back, the diff's own lines; never an error)
+    assert cassandra_config_role_diffs(shown, {"logback.xml": "%%%"}, {"logback.xml": "<x/>\n"})["logback.xml"]
+
+
+def test_apply_config_reads_the_role_s_masked_diff_as_its_raw_one(tmp_path):
+    # (rc6) the role's items (the change report, apply_config's compare) now carry the masked diff: apply_config's
+    # own masking pass, from the live file, gives the same screen and .diff file
+    for secret, opened in LOGBACK_SECRETS:
+        live = logback_with(opened)
+        nodes = [Node(tmp_path, "n%d" % i, files={"logback.xml": live},
+                      targets={"logback.xml": live.replace("<c>x", "<c>y").replace("<b>2", "<b>%d" % i)})
+                 for i in (1, 2)]
+        raw = [n.data() for n in nodes]
+        masked = [n.data() for n in nodes]
+        for node, data in zip(nodes, masked):
+            data["items"] = [dict(i, diff=cassandra_config_role_diffs(
+                [{"cassandra_config_file": "logback.xml", "stdout": i["diff"]}],
+                dict((r["cassandra_apply_config_file"], r["content"]) for r in node.live))["logback.xml"])
+                for i in node.items]
+        for check in (False, True):
+            assert cassandra_apply_config_changes(raw, check=check, show_diff=True, width=79, diff_file="r/x.diff") == \
+                cassandra_apply_config_changes(masked, check=check, show_diff=True, width=79, diff_file="r/x.diff")
+        text = cassandra_apply_config_diff_text(raw, "c")
+        assert text == cassandra_apply_config_diff_text(masked, "c") and secret not in text

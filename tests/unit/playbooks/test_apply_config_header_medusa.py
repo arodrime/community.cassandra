@@ -204,8 +204,8 @@ def test_the_diffs_shown_are_the_changes_and_the_files_rewritten_whole():
     assert [r["cassandra_config_file"] for r in render(shown, variables)] == ["cassandra.yaml", "jvm-server.options"]
     confirm = load_tasks(os.path.join(TOP, "roles", "cassandra_config", "tasks", "confirm.yml"))
     record = find(confirm, "Record the changes for the report")
-    files = render(record["vars"]["_files"], dict(variables, cassandra_conf_dir=CONF,
-                                                  _cassandra_config_shown=render(shown, variables)))
+    variables = dict(variables, cassandra_conf_dir=CONF, _cassandra_config_shown=render(shown, variables))
+    files = render(record["vars"]["_files"], dict(variables, _diffs=render(record["vars"]["_diffs"], variables)))
     # (the file rewritten for its comments and layout: said so in apply_config's view, no setting row)
     assert [(f["item"], f["layout"]) for f in files] == [(CONF + "/cassandra.yaml", False),
                                                          (CONF + "/jvm-server.options", True)]

@@ -550,12 +550,13 @@ def _same_diffs(named, first=None):
     return found
 
 
-def cassandra_config_role_diffs(shown, compared=None):
+def cassandra_config_role_diffs(shown, compared=None, rendered=None):
     """shown: the cassandra_config role's previews of its files that change (_cassandra_config_shown), compared: the
-    live files it read {file: base64 content, None when unreadable} -> {file: its diff}, logback.xml's with each
-    line of a secret of logback's own masked as apply_config masks it (the node masks a secret's key only): from
-    the live file when the role read it (a node that is not blank, cassandra_config_normalize false: its
-    cassandra_apply_config's _logback_masked), else from the diff's own lines."""
+    live files it read {file: base64 content, None when unreadable}, rendered: the new files {file: text} -> {file:
+    its diff}, logback.xml's with each line of a secret of logback's own masked as apply_config masks it (the node
+    masks a secret's key only; cassandra_apply_config's _logback_masked) from the live file: the one the role read
+    (a node that is not blank, cassandra_config_normalize false), else the one the diff and the new file give back
+    (_live_from), else told from the diff's own lines."""
     found = {}
     for preview in shown or []:
         name, diff = str(preview["cassandra_config_file"]), str(preview.get("stdout") or "")
@@ -564,6 +565,7 @@ def cassandra_config_role_diffs(shown, compared=None):
                 live = ac._lines(base64.b64decode((compared or {}).get(name) or "").decode("utf-8", "replace"))
             except (TypeError, ValueError):
                 live = None  # (as apply_config skips a live file it cannot decode)
+            live = live or _live_from(diff, (rendered or {}).get(name))
             if live:
                 diffs = {name: diff}
                 ac._logback_masked({name: live}, diffs)
@@ -572,6 +574,30 @@ def cassandra_config_role_diffs(shown, compared=None):
                 diff = _logback_masked(diff)
         found[name] = diff
     return found
+
+
+def _live_from(diff, new):
+    """The live file's lines the unified diff of it to new (a text) gives back: new's lines between the hunks and as
+    their context, the diff's own - lines (masked by the node); None without new or when the diff does not fit it."""
+    if not new or not diff:
+        return None
+    lines, live, at = ac._lines(new), [], 0
+    for line in ac._lines(diff):
+        hunk = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+        if hunk:
+            start = int(hunk.group(1)) - (hunk.group(2) != "0")  # (an empty side's hunk starts after its line)
+            if start < at or start > len(lines):
+                return None
+            live, at = live + lines[at:start], start
+        elif line[:1] == "-" and not line.startswith("--- "):
+            live.append(line[1:])
+        elif line[:1] in " +" and not line.startswith("+++ "):
+            if at >= len(lines) or (line[:1] == " " and lines[at].rstrip("\r") != line[1:].rstrip("\r")
+                                    and "****" not in line):
+                return None  # (not the new file this diff was made to)
+            live += [lines[at]] if line[:1] == " " else []
+            at += 1
+    return live + lines[at:]
 
 
 def _logback_masked(diff):
