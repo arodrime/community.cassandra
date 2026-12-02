@@ -79,7 +79,7 @@ SAID = {
     "Warn that the audit events would move to audit.log": "files",  # (logback.xml among the changes)
     "Warn that a file kept by hand is missing": "quiet",
     "Show the config changes": "quiet",
-    "Show the config changes to confirm": "check mode",
+    "Show the config changes to confirm": "quiet",
     "Say which files get the role's text with the same settings": "no operator message",
     "Say which files are kept as they are (cassandra_config_keep_files)": "no operator message",
     "Show the owner, group and mode changes": "quiet",

@@ -232,6 +232,11 @@ def test_the_question_comes_after_the_diffs_it_is_about():
                          _cassandra_config_quiet=quiet, _cassandra_config_batch_diffs=batch)
         variables["_cassandra_config_batch_asks"] = render(role_vars["_cassandra_config_batch_asks"], **variables)
         assert tuple(all(render("{{ %s }}" % c, **variables) for c in t["when"]) for t in (shown, asked)) == says
+    # no file changes on the batch: nothing said (no empty message under the default callback)
+    hostvars["n4"]["_cassandra_config_ask"] = False
+    variables = dict(ansible_play_batch=["n4", "n5"], hostvars=hostvars, ansible_verbosity=0,
+                     _cassandra_config_batch_asks=False, _cassandra_config_batch_diffs={"n4": {}, "n5": {}})
+    assert not all(render("{{ %s }}" % c, **variables) for c in shown["when"])
 
 
 def test_replace_node_says_its_replacement_was_checked():

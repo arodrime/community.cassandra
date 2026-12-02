@@ -538,7 +538,7 @@ def _view(nodes, hostvars=None):
     return rows, groups, diffs, set(n for members in found.values() for n in members)
 
 
-def _same_diffs(named, first=()):
+def _same_diffs(named, first=None):
     """[(node, {file: its diff})] -> [(file, nodes, diff lines)]: each file's diffs (the files in the view's order),
     the nodes with the same one together, the groups with a node of first (the nodes asked about) first, then the
     biggest group of nodes first."""
@@ -546,7 +546,7 @@ def _same_diffs(named, first=()):
     for name in sorted(set(f for dummy, diffs in named for f in diffs), key=ac._order):
         same = changes.same_diffs([(node, _diff_body(diffs[name])) for node, diffs in named if name in diffs])
         found += [(name, members, body) for members, body in sorted(
-            same, key=lambda s: (not set(s[0]) & set(first), -len(s[0])))]
+            same, key=lambda s: (not set(s[0]) & set(first or ()), -len(s[0])))]
     return found
 
 
@@ -584,16 +584,16 @@ def _logback_masked(diff):
 
 
 def _labelled(diffs, groups, every=False):
-    """diffs (_same_diffs) -> [(file, label, diff lines, the other diffs of the file after it)]: the first
-    DIFF_BLOCKS of each file, labelled first (a group is the same group N on the screen and in the .diff file),
-    then with every the others."""
+    """diffs (_same_diffs) -> [(file, label, diff lines, how many diffs of the file are left out after it: on its
+    last one shown, else 0)]: the first DIFF_BLOCKS of each file, numbered first (a group is the same group N on
+    the screen and in the .diff file), then with every the others (none left out)."""
     ranked, count = [], {}  # (each diff's place in its file; how many the file has)
     for name, members, body in diffs:
         count[name] = count.get(name, 0) + 1
         ranked.append((name, members, body, count[name]))
     for name, members, body, at in ranked:  # (the shown ones numbered first)
         if at <= DIFF_BLOCKS:
-            groups.counted(members)
+            groups.label(members)
     return [(name, groups.counted(members), body, count[name] - at if at == DIFF_BLOCKS and not every else 0)
             for name, members, body, at in ranked if every or at <= DIFF_BLOCKS]
 
@@ -655,7 +655,7 @@ def cassandra_config_diffs(diffs, hostvars=None, check=False, every=False, width
     if not named:
         return []
     groups = changes.Groups(list(diffs), _places(hostvars, [node for node, dummy in named]))
-    shown = _labelled(_same_diffs(named, asked or ()), groups, every)
+    shown = _labelled(_same_diffs(named, asked), groups, every)
     files = sorted(set(f for dummy, files in named for f in files), key=ac._order)
     what = ", ".join(files) if len(files) <= 2 else out.plural(len(files), "file")
     lines = ["%s  %s  %s" % (WOULD if check else WILL, what, out.plural(len(named), "node"))]

@@ -43,7 +43,7 @@ terminal to answer (CI, AWX) stop the whole play there, its later
 `serial` batches and its blank nodes too (`config not written`). The
 diffs come before the question, the nodes with the same one together (at
 most 3 diffs a file, 20 lines each; `-v` shows them all); `--check` shows
-the same, without the question. `true`
+the same when a node would be asked, without the question. `true`
 asks whenever a file changes, `false` never does. The JMX users files
 are written without that preview.
 A refusal says where the node was found initialized and, for a node that

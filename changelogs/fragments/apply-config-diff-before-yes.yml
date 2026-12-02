@@ -1,4 +1,4 @@
 ---
 minor_changes:
 - "apply_config - a real run shows each file's diff before its question (``--check`` still with ``--diff``): at most 3 diffs a file, the biggest groups of nodes first, 20 lines each, then a line saying how many more lines or diffs the ``.diff`` file has, and ``full diff:`` last. The screen no longer lists a group of nodes for each diff it does not show (500 nodes with a diff each: 3 groups, not 500)."
-- "cassandra_config - the diffs before the question (``cassandra_config_confirm``) come once for the batch, the nodes with the same diff together, at most 3 diffs a file and 20 lines each (``-v`` shows them all), not each node's whole diff under its name; ``--check`` shows the same view."
+- "cassandra_config - the diffs before the question (``cassandra_config_confirm``) come once for the batch, the nodes with the same diff together, at most 3 diffs a file and 20 lines each (``-v`` shows them all), not each node's whole diff under its name; ``--check`` shows the same view when a node would be asked."
