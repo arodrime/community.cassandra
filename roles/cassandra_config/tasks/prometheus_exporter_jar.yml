@@ -110,10 +110,11 @@
       # a login, a query (a signature) or a fragment in the URL, or in a checksum URL, shows in its result, its retries
       # and its error (2.19+ masks the result's url only): hidden then, the rescue says why
       no_log: "{{ (cassandra_prometheus_exporter_url ~ ' ' ~ cassandra_prometheus_exporter_checksum | default('')) is search('[@?#]') }}"
-      # an answer of the server (404, 401...) or a wrong checksum is final
+      # an answer of the server (404, 401...; not 408, 429) or a wrong checksum is final
       until: >-
         cassandra_config_exporter_download is succeeded
-        or cassandra_config_exporter_download.status_code | default(0) | int in range(400, 500)
+        or (cassandra_config_exporter_download.status_code | default(0) | int in range(400, 500)
+            and cassandra_config_exporter_download.status_code | default(0) | int not in [408, 429])
         or 'did not match' in cassandra_config_exporter_download.msg | default('')
       vars:
         # the mirror's credentials, when the jar is on the mirror (same scheme, host and port)

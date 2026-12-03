@@ -175,3 +175,25 @@ def test_tools_installed_in_another_release_get_no_tools_way_out(tmp_path):
     assert rc != 0, out
     said = " ".join(out.split())
     assert "WAY OUT put that file there, then run again." in said and "leave the tools out" not in said, out
+
+
+def _all_tasks(*path):
+    todo, found = load_tasks(os.path.join(TOP, "roles", *path)), []
+    while todo:
+        t = todo.pop(0)
+        found.append(t)
+        todo += t.get("block", []) + t.get("rescue", []) + t.get("always", [])
+    return found
+
+
+def test_a_busy_server_is_tried_again_its_answer_is_final():
+    # (rc6 audit B3: 408 and 429 are not final answers of a download)
+    from ansible_collections.community.cassandra.tests.unit.helpers import render
+    for path, var in ((("cassandra_install", "tasks", "dsbulk_unpack.yml"), "cassandra_install_dsbulk_download"),
+                      (("cassandra_install", "tasks", "java_tarball.yml"), "cassandra_java_tarball_download"),
+                      (("cassandra_config", "tasks", "prometheus_exporter_jar.yml"), "cassandra_config_exporter_download")):
+        download = [t for t in _all_tasks(*path) if t.get("register") == var][0]
+        for status, final in ((404, True), (401, True), (408, False), (429, False), (503, False)):
+            result = {"failed": True, "status_code": status, "msg": "HTTP Error %d" % status}
+            assert render("{{ %s }}" % download["until"].replace("is succeeded", "is not failed"),
+                          **{var: result}) is final, (var, status)
