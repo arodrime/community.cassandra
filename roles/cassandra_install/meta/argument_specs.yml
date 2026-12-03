@@ -87,6 +87,26 @@ argument_specs:
         description:
           - With O(cassandra_install_method=packages), the checksum of each file, by file
             name (as C(sha256:<hex>), the get_url format). A file without one is not checked.
+      cassandra_user_uid:
+        type: raw
+        default: ""
+        description:
+          - The uid of the user Cassandra runs as (C(cassandra_user), C(cassandra) by default), e.g. the same
+            on every node of a site. Set, and that user absent, it is created with that uid before Java and the
+            packages, as the Cassandra package creates its own (a system user, home C(/var/lib/cassandra), its
+            group C(cassandra_group)); present with another uid, refused (never changed).
+          - Empty (the default), the user there, else the one the Cassandra package creates (C(cassandra) only;
+            another name absent is refused before any change).
+      cassandra_group_gid:
+        type: raw
+        default: ""
+        description:
+          - The gid of the group Cassandra runs as (C(cassandra_group), C(cassandra) by default). Set, and that
+            group absent, it is created with that gid before Java and the packages; present with another gid,
+            refused (never changed).
+          - Empty (the default), the group there, else the one the Cassandra package creates (C(cassandra) only;
+            another name absent is refused before any change). A group from a directory (LDAP, sssd) counts as
+            there.
       cassandra_version:
         type: str
         default: 50x

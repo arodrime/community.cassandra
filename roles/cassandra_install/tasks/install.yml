@@ -60,6 +60,10 @@
           + ['/usr/libexec/platform-python', '/usr/bin/python3']) | unique }}
     _least: "{{ _cassandra_install_python_least | replace('.', ', ') }}"  # (vars/main.yml)
 
+# before Java and the packages: cassandra_user_uid / cassandra_group_gid there before the package creates its own
+- name: The user and the group Cassandra runs as
+  ansible.builtin.import_tasks: accounts.yml
+
 - name: Java, the package or a tarball, as the default java
   ansible.builtin.import_tasks: java.yml
 

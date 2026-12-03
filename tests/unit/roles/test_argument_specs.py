@@ -79,9 +79,11 @@ def test_descriptions_are_text(role):
 
 @pytest.mark.parametrize("role", ROLES)
 def test_accounts_named_like_cassandra_user(role):
-    # accounts are *_user / *_group, like cassandra_user / cassandra_group (a former name still read: deprecated)
+    # accounts are *_user / *_group, like cassandra_user / cassandra_group (a former name still read: deprecated); the
+    # id of one is its name and _uid / _gid (cassandra_user_uid, cassandra_group_gid)
     options = spec_options(role)
-    assert sorted(k for k in options if k.endswith(("_owner", "_uid", "_gid"))
+    ids = [k for k in options if k.endswith("_user_uid") or k.endswith("_group_gid")]
+    assert sorted(k for k in options if k.endswith(("_owner", "_uid", "_gid")) and k not in ids
                   and "deprecated" not in " ".join(options[k].get("description", []))) == []
 
 

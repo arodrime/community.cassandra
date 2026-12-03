@@ -1,0 +1,50 @@
+---
+# cassandra_user and cassandra_group: with cassandra_user_uid / cassandra_group_gid, created with that id before Java
+# and the packages (else the Cassandra package creates the user and the group cassandra with ids of its own). A user
+# or a group absent that nothing in the run creates, an id asked that another has or that differs from the one there:
+# a stop before Java and the packages (the playbooks' preflight refuses it before any change)
+- name: Read the users and groups Cassandra runs with
+  ansible.builtin.import_tasks: accounts_read.yml
+
+- name: Stop on a user or a group Cassandra cannot run with
+  ansible.builtin.fail:
+    msg: >-
+      {{ [inventory_hostname] | community.cassandra.cassandra_accounts_refusal(
+           {inventory_hostname: {'_cassandra_accounts': _cassandra_accounts}}, unchanged=true)
+         | community.cassandra.cassandra_fit | join(_nl) }}
+  when: _cassandra_accounts.refused | length > 0
+  vars:
+    cassandra_output: true  # a verdict: its msg as is (ops callback)
+    _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+
+- name: Note the users and groups to create
+  ansible.builtin.set_fact:
+    _cassandra_install_items: >-
+      {{ _cassandra_install_items | default([]) + [{'item': item.what ~ ' ' ~ item.name, 'before': 'absent',
+           'after': ('uid ' ~ item.id ~ ', group ' ~ item.group) if item.what == 'user'
+                    else ('gid ' ~ item.id) if item.id else 'created'}] }}
+  loop: "{{ _cassandra_accounts.create }}"
+
+# system, as the package creates its own (deb postinst, rpm %pre)
+- name: Create the group
+  ansible.builtin.group:
+    name: "{{ item.name }}"
+    gid: "{{ item.id | default(omit, true) }}"
+    system: true
+  loop: "{{ _cassandra_accounts.create | selectattr('what', 'equalto', 'group') | list }}"
+  when: not _cassandra_install_check
+
+# as the package creates the user cassandra: a system user, home /var/lib/cassandra not created (the package's
+# directory), Debian's adduser --system shell and comment
+- name: Create the user
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.id }}"
+    group: "{{ item.group }}"
+    home: /var/lib/cassandra
+    create_home: false
+    system: true
+    shell: "{{ '/usr/sbin/nologin' if ansible_facts['os_family'] == 'Debian' else omit }}"
+    comment: "{{ 'Cassandra database' if ansible_facts['os_family'] == 'Debian' else omit }}"
+  loop: "{{ _cassandra_accounts.create | selectattr('what', 'equalto', 'user') | list }}"
+  when: not _cassandra_install_check
