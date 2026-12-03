@@ -1242,6 +1242,9 @@ def test_thp_on_a_container_carried_as_the_role_unit_writes_it(facts):
     assert ("cassandra_linux_thp_defrag keep, cassandra_linux_thp_enabled madvise: as the role's unit on these"
             " nodes writes them") in r["carried"]
     assert changes(other, facts, **thp_vars(r)) == []
+    # (rc6 audit C2) a name other than enabled and defrag (the template's grep reads any [a-z]* there): left out
+    khugepaged = on_container(writes=[("enabled", "never"), ("defrag", "never"), ("khugepaged", "never")])
+    assert part(found(khugepaged, own=True, container_types=CONTAINER_TYPES, facts=facts), "cassandra_linux_thp") == {}
     # not a container: THP as the node has it now (as before)
     assert part(found(built, own=True), "cassandra_linux_thp") == {
         "cassandra_linux_thp_enabled": "madvise", "cassandra_linux_thp_defrag": "madvise"}

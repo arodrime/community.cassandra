@@ -613,7 +613,7 @@ def _thp_container(recs, role):
     if not writes:
         return lines, {"cassandra_linux_thp_enabled": "kernel", "cassandra_linux_thp_defrag": "kernel"}, [
             "cassandra_linux_thp_enabled, cassandra_linux_thp_defrag: kernel, these nodes are containers (THP the"
-            " host's) with no disable-thp.service"]
+            " host's) with no %s" % ROLE_THP_UNIT]
     unit = dict((k, writes.get(k, "keep")) for k in ("enabled", "defrag"))
     lines.append("THP set by %s (the role's unit): enabled %s, defrag %s"
                  % (ROLE_THP_UNIT, unit["enabled"], unit["defrag"]))
