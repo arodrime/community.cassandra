@@ -106,7 +106,7 @@ def test_an_id_asked_another_has_is_refused():
 
 
 def test_an_id_that_is_no_number_is_refused():
-    for bad in ("abc", "-1", "4000.5", True):
+    for bad in ("abc", "-1", "4000.5", True, "2147483648"):
         found = cassandra_accounts_found(_read("group:cassandra\t"), _wanted(gid=bad))
         assert _kinds(found) == [("group", "cassandra", "invalid")], bad
     assert cassandra_accounts_found(_read(), _wanted(gid=" "))["refused"] == []  # (blank: none asked)
@@ -176,5 +176,24 @@ def test_the_other_refusals_said():
         "WAY OUT  set cassandra_user_uid to a uid no user has on n1, then run again."]
     invalid = cassandra_accounts_found(_read(), _wanted(uid="x1"))
     assert cassandra_accounts_refusal(["n1"], _nodes(invalid, "n1")) == [
-        'cassandra_user_uid is "x1" for n1: a uid is a number',
+        'cassandra_user_uid is "x1" for n1: a uid is a number up to 2147483647',
         'WAY OUT  set cassandra_user_uid to a number, or to "" (no uid asked), then run again.']
+
+
+def test_both_ids_asked_the_package_group_made_once():
+    found = cassandra_accounts_found(_read("passwd:cassandra\t", "group:cassandra\t"), _wanted(uid="4001", gid="4000"))
+    assert found["create"] == [{"what": "group", "name": "cassandra", "id": "4000"},
+                               {"what": "user", "name": "cassandra", "id": "4001", "group": "cassandra"}]
+
+
+def test_the_same_way_out_said_once():
+    def found(gid):
+        return cassandra_accounts_found(_read("group:dba\tdba:x:%s:" % gid), _wanted(group="dba", gid="4000"))
+    lines = cassandra_accounts_refusal(["n1", "n2"], dict(_nodes(found(4001), "n1"), **_nodes(found(4002), "n2")))
+    assert lines[-1] == 'WAY OUT  set cassandra_group_gid to "" (each node keeps its own), then run again.'
+    assert len([x for x in lines if x.startswith("WAY OUT")]) == 1 and len(lines) == 5
+
+
+def test_an_empty_name_is_not_read():
+    assert cassandra_accounts_lookups(_wanted(group="")) == ["passwd:cassandra", "passwd:root"]
+    assert cassandra_accounts_found(_read(), _wanted(group="", gid="4000"))["create"] == []

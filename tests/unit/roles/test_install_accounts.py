@@ -1,12 +1,10 @@
 from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
-# A site sets cassandra_group to a group of its own for every cluster: there on its RHEL nodes (/etc/group on some,
-# the directory through sssd on others), absent on fresh Debian 13 ones. create_cluster --check went through, the
-# real run failed 5 minutes later in cassandra_axonops ("Group <name> does not exist"). The owner's decision:
-# cassandra_user_uid / cassandra_group_gid create the user / group with that id before the packages, an id that
-# differs from the one there is refused (never changed); with or without them, the preflight (--check and
-# apply_config's compare too) refuses a user or a group absent that nothing in the run creates. Read with getent.
+# cassandra_user_uid / cassandra_group_gid create the user / group with that id before Java and the packages; an id
+# that differs from the one there is refused (never changed); with or without them, the preflight (--check and
+# apply_config's compare too) refuses a user or a group absent that nothing in the run creates (e.g. a site's group
+# on fresh nodes, which used to fail the real run in cassandra_axonops). Read with getent (a directory's count).
 
 import grp
 import json

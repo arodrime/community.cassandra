@@ -20,6 +20,7 @@ PACKAGE = "cassandra"
 _KINDS = {"user": ("passwd", "uid", "cassandra_user_uid", "cassandra_user"),
           "group": ("group", "gid", "cassandra_group_gid", "cassandra_group")}
 _ID = re.compile(r"^[0-9]+$")
+_ID_MAX = 2147483647  # (2^31 - 1: the largest id every tool takes)
 
 
 def _names(wanted, kind):
@@ -85,7 +86,7 @@ def cassandra_accounts_found(lines, wanted):
         base = {"what": kind, "name": name, "var": var, "id_var": id_var, "want": asked}
         if asked == "" or not name:
             continue
-        if not _ID.match(asked):
+        if not _ID.match(asked) or int(asked) > _ID_MAX:
             refused.append(dict(base, kind="invalid"))
             continue
         want = str(int(asked))
@@ -99,7 +100,7 @@ def cassandra_accounts_found(lines, wanted):
             continue
         if kind == "user":
             group = _asked(wanted, "group")[1] or name
-            if (group not in made and not found.get("group:" + group)
+            if (("group", group) not in made and not found.get("group:" + group)
                     and group == PACKAGE and not package):
                 create.append({"what": "group", "name": group, "id": ""})  # (as the package makes it)
                 made.add(("group", group))
@@ -125,7 +126,7 @@ def _said(r, nodes, ids):
     id_name = _KINDS[r["what"]][1]
     named = "%s %s (%s)" % (r["what"], r["name"], r["var"])
     if r["kind"] == "invalid":
-        return (['%s is "%s" for %s: a %s is a number' % (r["id_var"], r["want"], nodes, id_name)],
+        return (['%s is "%s" for %s: a %s is a number up to %d' % (r["id_var"], r["want"], nodes, id_name, _ID_MAX)],
                 'set %s to a number, or to "" (no %s asked)' % (r["id_var"], id_name))
     if r["kind"] == "other":
         have = sorted(set(i for i in ids if i))

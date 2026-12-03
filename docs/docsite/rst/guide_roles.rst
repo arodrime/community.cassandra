@@ -1279,6 +1279,7 @@ one there (an id is never changed: the files on disk carry it)::
       nothing in this run creates it: the package creates the group cassandra only
       WAY OUT  set cassandra_group_gid (the collection then creates it with that
         gid), create it on node1..node3, or fix cassandra_group, then run again.
+
 A data, commitlog, saved_caches or hints directory this account could not read, write and search (e.g. owned by
 root) gets this owner and group, its mode ``u+rwx`` (the other bits kept): the directory itself only, not what it
 holds. Keyspace and table directories another account owns are named in ``apply_config``'s end of run, left as they
