@@ -71,8 +71,9 @@ def cassandra_accounts_found(lines, wanted):
     before the packages, in order: {what: group, name, id} then {what: user, name, id, group}], 'ids': {kind: the id
     the user / group asked for has here, '' absent}, 'package': the Cassandra package installed}.
 
-    A name absent: created when its id is asked (cassandra_user_uid, cassandra_group_gid), or by the package (the
-    user and the group cassandra, the package not installed yet), else refused; with the id asked, absent with that
+    A name absent: created when its id is asked (cassandra_user_uid, cassandra_group_gid) and the package is not
+    installed yet (they are created before it), or by the package (the user and the group cassandra, the package not
+    installed yet), else refused; with the id asked, absent with that
     id another's, or present with another id: refused (an id is never changed, the files on disk carry it). The user
     created gets cassandra_group as its group (the group cassandra made first, as the package makes it, when that is
     it and it is absent)."""
@@ -93,6 +94,8 @@ def cassandra_accounts_found(lines, wanted):
         if entry:
             if ids[kind] != want:
                 refused.append(dict(base, kind="other", found=ids[kind], want=want))
+            continue
+        if package:  # (created before the packages only: a node that has them is refused it, as absent)
             continue
         holder = found.get("%s:%s" % (id_name, want), [])
         if holder:
@@ -115,7 +118,7 @@ def cassandra_accounts_found(lines, wanted):
                     or (name == PACKAGE and not package)
                     or [r for r in refused if r["what"] == kind and r["name"] == name]):
                 continue
-            id_var = _KINDS[kind][2] if name == _asked(wanted, kind)[1] else ""
+            id_var = _KINDS[kind][2] if name == _asked(wanted, kind)[1] and not package else ""
             refused.append({"what": kind, "name": name, "var": var, "id_var": id_var, "kind": "absent",
                             "package": name == PACKAGE and package})
     return {"refused": refused, "create": create, "ids": ids, "package": package}

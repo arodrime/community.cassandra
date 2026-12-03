@@ -24,6 +24,7 @@ MINE = grp.getgrgid(os.getgid()).gr_name  # a group the box has (the user module
 # getent as the node answers: FAKE_DB holds "<db> <key> <entry>" lines; dpkg-query says FAKE_PKG of cassandra;
 # groupadd and useradd write their arguments to FAKE_LOG
 GETENT = """#!/bin/sh
+[ "$2" = "--" ] && set -- "$1" "$3"
 awk -v db="$1" -v key="$2" '$1 == db && $2 == key { print $3; found = 1 } END { exit !found ? 2 : 0 }' "$FAKE_DB"
 """
 DPKG = """#!/bin/sh

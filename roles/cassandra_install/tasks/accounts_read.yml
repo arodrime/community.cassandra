@@ -22,7 +22,7 @@
       for key; do
         db=${key%%:*}
         case $db in uid) db=passwd ;; gid) db=group ;; esac
-        printf '%s\t%s\n' "$key" "$(getent "$db" "${key#*:}" | head -n 1)"
+        printf '%s\t%s\n' "$key" "$(getent "$db" -- "${key#*:}" | head -n 1)"
       done
 
 - name: Work out what they need

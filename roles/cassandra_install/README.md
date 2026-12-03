@@ -58,8 +58,8 @@ Role Variables
 * `cassandra_user_uid`, `cassandra_group_gid` (default `""`): the ids of the
   user and the group Cassandra runs as (`cassandra_user`, `cassandra_group`,
   `cassandra` by default), e.g. the same on every node of a site. Set, and
-  that user or group absent: created with that id before Java and the
-  packages, as the Cassandra package creates its own (a system user, home
+  that user or group absent on a node without the Cassandra package yet:
+  created with that id before Java and the packages, as the Cassandra package creates its own (a system user, home
   `/var/lib/cassandra` not created, group `cassandra_group`; Debian:
   shell `/usr/sbin/nologin`, as `adduser --system`), so the package keeps
   it. Present with another id: the role stops before Java and the packages,
