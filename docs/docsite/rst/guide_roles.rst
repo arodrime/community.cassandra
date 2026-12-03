@@ -1267,6 +1267,18 @@ the run before anything is done, saying how to install it. A ``medusa.ini`` fqdn
 Cassandra runs as ``cassandra_user`` and ``cassandra_group`` (default ``cassandra``): the unit's ``User=`` and
 ``Group=``, the group of the config files and the owner of the directories and JMX users' files ``cassandra_config``
 creates. Set them once for both roles. ``cassandra_service`` refuses an account that could not read the config files.
+They must exist on every node, or be created by the run: the Cassandra package creates the user and the group
+``cassandra`` only (on install), and ``cassandra_user_uid`` / ``cassandra_group_gid`` (``cassandra_install``) create
+``cassandra_user`` / ``cassandra_group`` with that id before the packages (e.g. a site's group, the same gid on every
+node). The preflight reads them with ``getent`` (a group from a directory, LDAP or sssd, counts) and refuses, before
+any change and under ``--check`` too, one absent that nothing in the run creates, or an id asked that differs from the
+one there (an id is never changed: the files on disk carry it)::
+
+    REFUSED  users and groups  nothing was changed
+      group sitegrp (cassandra_group) is not on node1..node3
+      nothing in this run creates it: the package creates the group cassandra only
+      WAY OUT  set cassandra_group_gid (the collection then creates it with that
+        gid), create it on node1..node3, or fix cassandra_group, then run again.
 A data, commitlog, saved_caches or hints directory this account could not read, write and search (e.g. owned by
 root) gets this owner and group, its mode ``u+rwx`` (the other bits kept): the directory itself only, not what it
 holds. Keyspace and table directories another account owns are named in ``apply_config``'s end of run, left as they
