@@ -53,6 +53,9 @@ def test_another_name_absent_is_refused_whatever_the_package():
                                                                                 "agents"]]))
     assert found["refused"] == [{"what": "group", "name": "agents", "var": "cassandra_axonops_cassandra_group",
                                  "id_var": "", "kind": "absent", "package": False}]
+    assert cassandra_accounts_refusal(["n1"], {"n1": {"_cassandra_accounts": found}})[-1] == (
+        "WAY OUT  create group agents on n1, or set cassandra_axonops_cassandra_group to a group the nodes have, then"
+        " run again.")
 
 
 def test_present_names_are_not_refused():
@@ -178,7 +181,7 @@ def test_the_other_refusals_said():
         "WAY OUT  set cassandra_user_uid to a uid free on every node, then run again."]
     invalid = cassandra_accounts_found(_read(), _wanted(uid="x1"))
     assert cassandra_accounts_refusal(["n1"], _nodes(invalid, "n1")) == [
-        'cassandra_user_uid is "x1" for n1: a uid is a number up to 2147483647',
+        'cassandra_user_uid is "x1" on n1', "a uid is a number up to 2147483647",
         'WAY OUT  set cassandra_user_uid to a number, or to "" (no uid asked), then run again.']
 
 

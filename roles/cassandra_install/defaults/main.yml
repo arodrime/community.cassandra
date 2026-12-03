@@ -51,7 +51,8 @@ cassandra_install_checksums: {}
 # site. Set, and that user or group absent on a node without the Cassandra
 # package yet: created with that id before Java and the packages (the
 # package then keeps it). Present with another id: refused, never changed
-# (files are owned by it). "" (default): the one there, else the one the
+# (files are owned by it); one another user or group has, or not a number
+# up to 2147483647: refused. "" (default): the one there, else the one the
 # Cassandra package creates (the user and the group cassandra only: another
 # name absent is refused before any change).
 cassandra_user_uid: ""

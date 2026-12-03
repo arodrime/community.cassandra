@@ -1270,9 +1270,10 @@ creates. Set them once for both roles. ``cassandra_service`` refuses an account 
 They must exist on every node, or be created by the run: the Cassandra package creates the user and the group
 ``cassandra`` only (on install), and ``cassandra_user_uid`` / ``cassandra_group_gid`` (``cassandra_install``) create
 ``cassandra_user`` / ``cassandra_group`` with that id before the packages, on a node without them yet (e.g. a site's
-group, the same gid on every node). The preflight reads them with ``getent`` (a group from a directory, LDAP or sssd, counts) and refuses, before
-any change and under ``--check`` too, one absent that nothing in the run creates, or an id asked that differs from the
-one there (an id is never changed: files are owned by it)::
+group, the same gid on every node). The preflight reads them with ``getent`` (a group from a directory, LDAP or
+sssd, counts) and refuses, before any change and under ``--check`` too, one absent that nothing in the run creates,
+an id asked that differs from the one there (an id is never changed: files are owned by it), one another user or
+group has, or one that is not a number up to 2147483647::
 
     REFUSED  users and groups  nothing was changed
       group sitegrp (cassandra_group) is not on node1..node3

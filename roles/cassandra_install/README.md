@@ -64,7 +64,8 @@ Role Variables
   `cassandra_group`; Debian: shell `/usr/sbin/nologin`, as
   `adduser --system`), so the package keeps it. Present with another id: the
   role stops before Java and the packages, an id is never changed (files are
-  owned by it). Empty: the one there, else the one the package creates. The
+  owned by it); so does an id another user or group has, or one that is not
+  a number up to 2147483647. Empty: the one there, else the one the package creates. The
   users and groups are read with `getent`: one from a directory (LDAP,
   sssd) counts as there. With or without them, a user or a group the roles
   use (`cassandra_user`, `cassandra_group`, `cassandra_config_group`, the
