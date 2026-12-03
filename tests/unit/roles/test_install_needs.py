@@ -70,9 +70,9 @@ def test_the_compare_notes_them_and_runs_no_package_module(tmp_path):
     assert '\\"item\\": \\"package shadow-utils\\", \\"before\\": \\"absent\\", \\"after\\": \\"to install\\"' in notes, out
     assert "package procps-ng" not in notes  # (installed)
     # apply_config refuses it before any change, drift says it (the record of what it cannot get)
-    assert ('\\"file\\": \\"package shadow-utils\\", \\"fix\\": \\"install them on those nodes: dnf install'
-            ' shadow-utils\\", \\"answer\\": \\"no Python the dnf module runs with here (with the dnf bindings, 3.8 or'
-            ' later)\\"') in notes, out
+    assert ('\\"file\\": \\"package shadow-utils\\", \\"fix\\": \\"install it with dnf on those nodes: dnf install'
+            ' shadow-utils\\", \\"answer\\": \\"no Python the dnf module runs with on those nodes (with the dnf'
+            ' bindings, 3.8 or later)\\"') in notes, out
 
 
 @pytest.mark.playbook
@@ -177,11 +177,35 @@ def test_no_package_module_under_check_mode_where_the_dnf_module_cannot_run():
     assert unguarded == [], unguarded
 
 
-    # report.yml under check mode: no dnf list where it does not load; the packages said to install
+def test_no_version_read_where_the_dnf_module_cannot_run():
     report = load_tasks(os.path.join(TASKS, "report.yml"))
+    # report.yml under check mode: no dnf list where it does not load; the packages said to install
     dnf = [t for t in report if t.get("name") == "Look up candidate versions (check mode, RedHat)"][0]
     assert "cassandra_install_dnf_module.rc | default(0) == 0" in " ".join(dnf["when"])
     keep = [t for t in report if t.get("name") == "Keep the packages to install with no version read"][0]
     assert render(keep["ansible.builtin.set_fact"]["_cassandra_install_candidates"], _cassandra_install_new=[
         "jemalloc", "cassandra-tools"], _cassandra_install_candidates={"cassandra-tools": "5.0.9"}) == {
         "jemalloc": "to install", "cassandra-tools": "5.0.9"}
+
+
+def test_the_refusal_names_each_package_once_with_its_nodes():
+    # (audit: one fix per node set split a package over lines, its way out naming no package)
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_packages import cassandra_source_missing_stop
+    rendered = {}
+    with open(os.path.join(TASKS, "needs.yml"), encoding="utf-8") as f:
+        note = [t for t in yaml.safe_load(f)[0]["block"]
+                if t["name"] == "Note what Cassandra needs that the dnf module cannot install"][0]
+    for node, needed in (("node1", ["procps-ng", "shadow-utils"]), ("node2", ["shadow-utils"]), ("node3", ["shadow-utils"])):
+        record = []
+        for item in needed:
+            record = render(note["ansible.builtin.set_fact"]["_cassandra_source_missing"], item=item,
+                            _cassandra_source_missing=record, _cassandra_install_python_least="3.8")
+        rendered[node] = {"_cassandra_source_missing": record}
+    assert cassandra_source_missing_stop(["node1", "node2", "node3"], rendered) == [
+        "package procps-ng to install on node1",
+        "no Python the dnf module runs with on those nodes (with the dnf bindings, 3.8 or later)",
+        "package shadow-utils to install on node1..node3",
+        "no Python the dnf module runs with on those nodes (with the dnf bindings, 3.8 or later)",
+        "WAY OUT  each of these, then run again:",
+        "  install it with dnf on those nodes: dnf install procps-ng",
+        "  install it with dnf on those nodes: dnf install shadow-utils"]

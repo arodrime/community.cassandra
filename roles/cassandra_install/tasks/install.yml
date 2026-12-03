@@ -57,7 +57,7 @@
   vars:
     _pythons: >-
       {{ ([ansible_facts['python']['executable'] | default('')] | select | list)
-         + ['/usr/libexec/platform-python', '/usr/bin/python3'] }}
+         + ['/usr/libexec/platform-python', '/usr/bin/python3'] | unique }}
     _least: "{{ _cassandra_install_python_least | replace('.', ', ') }}"  # (vars/main.yml)
 
 - name: Java, the package or a tarball, as the default java

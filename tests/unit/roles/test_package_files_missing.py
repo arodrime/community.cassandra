@@ -58,11 +58,12 @@ def _run(tmp_path, compare, check=False, login="", before=None):
     try:
         url = "http://%s127.0.0.1:%d/cassandra/" % (login, server.server_port)
         tasks, block_vars = _check_tasks()
-        variables = dict(block_vars, **{"cassandra_install_url": url, "_base": url.rstrip("/"), "cassandra_install_username": "",
-                     "cassandra_install_password": "", "cassandra_package_version": "5.0.2",
-                     "cassandra_install_package_file": "{name}-{version}-1.noarch.rpm", "cassandra_install_tools": True,
-                     "_cassandra_install_files": ["cassandra-5.0.2-1.noarch.rpm", TOOLS], "_cassandra_compare": compare,
-                     "_cassandra_install_before": before or {}})
+        variables = dict(block_vars)
+        variables.update({"cassandra_install_url": url, "_base": url.rstrip("/"), "cassandra_install_username": "",
+                          "cassandra_install_password": "", "cassandra_package_version": "5.0.2",
+                          "cassandra_install_package_file": "{name}-{version}-1.noarch.rpm", "cassandra_install_tools": True,
+                          "_cassandra_install_files": ["cassandra-5.0.2-1.noarch.rpm", TOOLS], "_cassandra_compare": compare,
+                          "_cassandra_install_before": before or {}})
         play = [{"hosts": "localhost", "gather_facts": False, "vars": variables, "tasks": tasks + [
             {"name": "Show the files noted", "ansible.builtin.debug": {"var": "_cassandra_source_missing"}}]}]
         (tmp_path / "play.yml").write_text(yaml.safe_dump(play))

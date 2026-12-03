@@ -264,7 +264,6 @@ def test_worth_a_look_on_the_screen_after_between_nodes():
     assert titles[-3:] == ["BETWEEN NODES", "WORTH A LOOK", "OFF STOCK"]
 
 
-
 def test_the_screen_title_says_not_in_sync_when_apply_config_would_refuse():
     # (a Java tarball or the exporter's jar a source does not give, on nodes otherwise in sync: not "in sync")
     shown = sections(every(), width="terminal", reads={})
