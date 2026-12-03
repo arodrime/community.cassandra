@@ -24,12 +24,20 @@ _ID_MAX = 2147483647  # (2^31 - 1: the largest id every tool takes)
 
 
 def _names(wanted, kind):
-    """wanted's [[variable, name], ...] of kind -> {name: the first variable naming it}, in their order."""
+    """wanted's [[variable, name(, the switch in wanted that has it read)], ...] of kind -> {name: the first variable
+    naming it}, in their order."""
     names = {}
-    for variable, name in wanted.get(kind + "s") or []:
+    for entry in wanted.get(kind + "s") or []:
+        variable, name = entry[:2]
+        if len(entry) > 2 and not _on(wanted.get(entry[2])):  # (its role off: not read)
+            continue
         if name not in (None, "") and str(name) not in names:
             names[str(name)] = str(variable)
     return names
+
+
+def _on(value):
+    return value is True or str(value).strip().lower() in ("true", "yes", "1")
 
 
 def _asked(wanted, kind):

@@ -47,6 +47,9 @@ COVERAGE = [
       "cassandra_dc", "cassandra_rack", "cassandra_rackdc_dc", "cassandra_rackdc_rack", "cassandra_rackdc_extra_settings"],
      IMPOSSIBLE, "a joined node keeps it for life: refused (cassandra_config_force_identity_change for a documented"
                  " procedure)"),
+    (["cassandra_user_uid", "cassandra_group_gid"], IMPOSSIBLE,
+     "the ids of cassandra_user and cassandra_group: created with them before the packages of a node without them;"
+     " another id than the one there is refused by the preflight, never changed"),
     (["cassandra_initial_token"], IMPOSSIBLE,
      "read at a node's first start only: another token than the ring's for a joined node is refused (move_node moves"
      " it; the inventory then gets its new token, which apply_config writes)"),

@@ -13,8 +13,9 @@ import os
 import pytest
 import yaml
 
-from ansible_collections.community.cassandra.tests.unit.helpers import (LOCAL, fake_command, path_with, render,
-                                                                       run_playbook)
+from ansible_collections.community.cassandra.plugins.filter.cassandra_accounts import cassandra_accounts_lookups
+from ansible_collections.community.cassandra.tests.unit.helpers import (LOCAL, fake_command, path_with, render_as_given,
+                                                                       run_playbook, trusted)
 from ansible_collections.community.cassandra.tests.unit.task_files import load_tasks
 
 TOP = os.path.join(os.path.dirname(__file__), "..", "..", "..")
@@ -73,7 +74,9 @@ def _run(tmp_path, hosts, tasks, check=False, **variables):
 
 def _role_vars():
     with open(os.path.join(TOP, "roles", "cassandra_install", "vars", "main.yml"), encoding="utf-8") as f:
-        return {"_cassandra_install_accounts": yaml.safe_load(f)["_cassandra_install_accounts"]}
+        role_vars = yaml.safe_load(f)
+    return dict((k, role_vars[k]) for k in ("_cassandra_install_accounts", "_cassandra_install_service_user",
+                                            "_cassandra_install_service_group"))
 
 
 def _preflight(tmp_path, hosts, **variables):
@@ -243,12 +246,20 @@ def test_the_preflight_reads_them_on_every_node_before_any_change():
 
 
 def test_the_accounts_read_are_the_ones_the_roles_use():
-    accounts = _role_vars()["_cassandra_install_accounts"]
-    users = render(accounts["users"], cassandra_user="dbsvc", cassandra_axonops_enabled=True)
-    assert users == [["cassandra_user", "dbsvc"], ["cassandra_service_user", "dbsvc"], ["cassandra_config_user", "root"],
-                     ["cassandra_axonops_cassandra_user", "dbsvc"]]
-    groups = render(accounts["groups"], cassandra_group="dba", cassandra_medusa_enabled=True)
-    assert groups == [["cassandra_group", "dba"], ["cassandra_service_group", "dba"], ["cassandra_config_group", "dba"],
-                      ["cassandra_medusa_config_group", "dba"]]
-    assert render(accounts["groups"]) == [["cassandra_group", "cassandra"], ["cassandra_service_group", "cassandra"],
-                                          ["cassandra_config_group", "cassandra"]]
+    def read(**variables):
+        role_vars = _role_vars()
+        variables = dict(role_vars, cassandra_user_uid="", cassandra_group_gid="", **variables)
+        accounts = render_as_given("{{ _cassandra_install_accounts }}", trusted(variables))
+        return [k for k in cassandra_accounts_lookups(accounts)]
+    assert read(cassandra_user="dbsvc", cassandra_axonops_enabled=True) == [
+        "passwd:dbsvc", "passwd:root", "group:cassandra"]
+    assert read(cassandra_axonops_enabled=True, cassandra_axonops_cassandra_user="agent",
+                cassandra_axonops_cassandra_group="agents") == [
+        "passwd:cassandra", "passwd:root", "passwd:agent", "group:cassandra", "group:agents"]
+    assert read(cassandra_group="dba", cassandra_medusa_enabled=True, cassandra_medusa_config_group="backup") == [
+        "passwd:cassandra", "passwd:root", "group:dba", "group:backup"]
+    # off: not read; the service and config ones default to cassandra_user / cassandra_group
+    assert read(cassandra_axonops_cassandra_group="agents", cassandra_medusa_config_user="m") == [
+        "passwd:cassandra", "passwd:root", "group:cassandra"]
+    assert read(cassandra_service_group="svc", cassandra_config_group="cfg") == [
+        "passwd:cassandra", "passwd:root", "group:cassandra", "group:svc", "group:cfg"]
