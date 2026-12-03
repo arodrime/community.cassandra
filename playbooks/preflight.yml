@@ -308,6 +308,26 @@
         - _cassandra_preflight_node_views | default(false) | bool
         - _cassandra_preflight_running | bool
 
+    # before any change, --check and apply_config's compare too: a user or a group Cassandra runs with that is absent
+    # and that nothing in the run creates (the package creates the user and the group cassandra only,
+    # cassandra_user_uid / cassandra_group_gid theirs), or an id asked that another has or that differs from the one
+    # there (never changed: the files on disk carry it)
+    - name: Read the users and groups Cassandra runs with
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_install
+        tasks_from: accounts_read.yml
+
+    - name: Refuse a user or a group Cassandra cannot run with
+      ansible.builtin.fail:
+        msg: "{{ 'users and groups' | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+      run_once: true
+      any_errors_fatal: true
+      when: _said | length > 0
+      vars:
+        cassandra_output: true  # a verdict: its msg as is (ops callback)
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+        _said: "{{ ansible_play_hosts | community.cassandra.cassandra_accounts_refusal(hostvars) }}"
+
     # before any operation (apply_config writes the config before it restarts);
     # a node refused stops the whole run, not just that node
     - name: Check the account Cassandra runs as can read the config

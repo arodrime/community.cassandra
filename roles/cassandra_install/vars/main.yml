@@ -59,3 +59,28 @@ _cassandra_install_module_ok: "{{ not (_cassandra_install_check and cassandra_in
 _cassandra_install_python_least: >-
   {{ '3.6' if ansible_version.full is version('2.17', '<') else '3.7' if ansible_version.full is version('2.18', '<')
      else '3.8' if ansible_version.full is version('2.20', '<') else '3.9' }}
+
+# The users and groups Cassandra runs with (accounts_read.yml), each [the variable that names it, its name]:
+# cassandra_user and cassandra_group (their ids: cassandra_user_uid, cassandra_group_gid), then the other roles' that
+# default to them (their defaults not loaded here: the same chain), the AxonOps agent's and Medusa's when they are on
+_cassandra_install_accounts:
+  uid: "{{ cassandra_user_uid }}"
+  gid: "{{ cassandra_group_gid }}"
+  users: >-
+    {%- set user = cassandra_user | default('cassandra') -%}
+    {%- set service = cassandra_service_user | default(user) -%}
+    {{ [['cassandra_user', user], ['cassandra_service_user', service],
+        ['cassandra_config_user', cassandra_config_user | default('root')]]
+       + ([['cassandra_axonops_cassandra_user', cassandra_axonops_cassandra_user | default(service)]]
+          if cassandra_axonops_enabled | default(false) | bool else [])
+       + ([['cassandra_medusa_config_user', cassandra_medusa_config_user | default(service)]]
+          if cassandra_medusa_enabled | default(false) | bool else []) }}
+  groups: >-
+    {%- set group = cassandra_group | default('cassandra') -%}
+    {%- set service = cassandra_service_group | default(group) -%}
+    {{ [['cassandra_group', group], ['cassandra_service_group', service],
+        ['cassandra_config_group', cassandra_config_group | default(group)]]
+       + ([['cassandra_axonops_cassandra_group', cassandra_axonops_cassandra_group | default(service)]]
+          if cassandra_axonops_enabled | default(false) | bool else [])
+       + ([['cassandra_medusa_config_group', cassandra_medusa_config_group | default(service)]]
+          if cassandra_medusa_enabled | default(false) | bool else []) }}

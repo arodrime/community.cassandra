@@ -466,6 +466,7 @@ cassandra_gc_log_threshold_in_ms	both
 cassandra_gc_warn_threshold	both
 cassandra_gc_warn_threshold_in_ms	both
 cassandra_group	both
+cassandra_group_gid	both
 cassandra_health_binary	both
 cassandra_health_binary_job	both
 cassandra_health_exporter	both
@@ -535,6 +536,7 @@ cassandra_index_summary_resize_interval	both
 cassandra_index_summary_resize_interval_in_minutes	both
 cassandra_initial_token	both
 cassandra_install	both
+cassandra_install_accounts_read	both
 cassandra_install_available	both
 cassandra_install_candidates_apt	both
 cassandra_install_candidates_dnf	both
@@ -1463,6 +1465,7 @@ cassandra_url_login_ok	both
 cassandra_url_masked	both
 cassandra_user	both
 cassandra_user_defined_functions_enabled	both
+cassandra_user_uid	both
 cassandra_uuid_sstable_identifiers_enabled	both
 cassandra_version	both
 cassandra_version_verify	both

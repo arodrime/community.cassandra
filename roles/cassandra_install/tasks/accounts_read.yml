@@ -1,0 +1,33 @@
+---
+# The users and groups Cassandra runs with (_cassandra_install_accounts, vars/main.yml), read with getent (a
+# directory's count, not only /etc's), the ids asked looked up too, and whether the Cassandra package is installed
+# (it creates the user and the group cassandra, on install only): _cassandra_accounts, what is refused there and
+# what accounts.yml creates (cassandra_accounts_found). Read only; run by the preflight on every node (its refusal
+# names them all, before any change) and by accounts.yml
+- name: Read the users and groups Cassandra runs with
+  ansible.builtin.command:
+    argv: "{{ ['sh', '-c', _script, 'sh'] + _cassandra_install_accounts | community.cassandra.cassandra_accounts_lookups }}"
+  register: cassandra_install_accounts_read
+  changed_when: false
+  check_mode: false  # a read
+  vars:
+    # each key (passwd:<name>, group:<name>, uid:<id>, gid:<id>) and its getent entry ("" none), a tab between
+    _script: |
+      pkg=no
+      if command -v dpkg-query >/dev/null 2>&1; then
+        [ "$(dpkg-query -W -f='${db:Status-Status}' cassandra 2>/dev/null)" = installed ] && pkg=yes
+      elif rpm -q cassandra >/dev/null 2>&1; then
+        pkg=yes
+      fi
+      printf 'package\t%s\n' "$pkg"
+      for key; do
+        db=${key%%:*}
+        case $db in uid) db=passwd ;; gid) db=group ;; esac
+        printf '%s\t%s\n' "$key" "$(getent "$db" "${key#*:}" | head -n 1)"
+      done
+
+- name: Work out what they need
+  ansible.builtin.set_fact:
+    _cassandra_accounts: >-
+      {{ cassandra_install_accounts_read.stdout_lines
+         | community.cassandra.cassandra_accounts_found(_cassandra_install_accounts) }}
