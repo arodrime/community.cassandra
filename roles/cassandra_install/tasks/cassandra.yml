@@ -64,6 +64,7 @@
            and _cassandra_repository_items | default([]) | length > 0)
     # (apply_config's compare: a release the repository lacks, noted by release_check.yml, not installed there)
     - cassandra_install_release.rc | default(0) == 0
+    - _cassandra_install_module_ok | bool  # (vars/main.yml)
   vars:
     _cassandra_install_names: >-
       {{ _cassandra_packages if cassandra_package_version == ''
@@ -172,5 +173,6 @@
     - not cassandra_offline | bool
     - _jemalloc not in _cassandra_install_before
     - ansible_facts['os_family'] == 'Debian' or cassandra_jemalloc_query.stdout | default('') != ''
+    - _cassandra_install_module_ok | bool  # (vars/main.yml)
   vars:
     _jemalloc: "{{ 'libjemalloc2' if ansible_facts['os_family'] == 'Debian' else 'jemalloc' }}"

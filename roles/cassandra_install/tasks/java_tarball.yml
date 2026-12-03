@@ -49,6 +49,7 @@
       when:
         - not cassandra_offline | bool
         - "'tar' not in _cassandra_install_before | default({})"  # installed: no repository read
+        - _cassandra_install_module_ok | bool  # (vars/main.yml)
 
     - name: Download the Java tarball
       when: _from_url

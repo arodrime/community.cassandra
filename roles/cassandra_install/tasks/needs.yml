@@ -2,17 +2,14 @@
 # What the Cassandra packages need besides Java, installed without their dependencies (packages.yml: rpm --nodeps;
 # packages_no_java.yml): _cassandra_install_needs (vars/main.yml). The ones missing: under check mode (--check,
 # apply_config's compare, drift) noted as packages to install, no package module run; else installed by the package
-# module. Where the dnf module does not load in the modules' Python (install.yml), a stop before the Cassandra
-# packages change (apply_config's compare notes it: refused before any change, drift says it)
+# module. Where no Python the dnf module runs with is there (install.yml), a stop before the Cassandra packages
+# change (apply_config's compare notes it: refused before any change, drift says it)
 - name: Install what Cassandra needs besides Java
   when: _needed | length > 0
   vars:
     _needed: "{{ _cassandra_install_needs | reject('in', _cassandra_install_before) | list }}"
     _unloaded: "{{ cassandra_install_dnf_module.rc | default(0) != 0 }}"
-    # (what the check of the dnf module ran, and its last words)
-    _tried: >-
-      {{ (cassandra_install_dnf_module.cmd | default([]) | join(' ')) ~ ': '
-         ~ ((cassandra_install_dnf_module.stderr_lines | default([]) | select | list)[-1:] | join or 'failed') }}
+    _tried: "{{ cassandra_install_dnf_module.stdout | default('') }}"  # (the Pythons install.yml looked at)
     _fix: "install {{ _needed | join(', ') }} on the node with dnf (dnf install {{ _needed | join(' ') }})"
   block:
     - name: Note what Cassandra needs besides Java (check mode)
@@ -27,7 +24,7 @@
       ansible.builtin.set_fact:
         _cassandra_source_missing: >-
           {{ _cassandra_source_missing | default([]) + [{'file': _needed | join(', '), 'fix': _fix,
-               'answer': "the dnf module does not load in the modules' Python: " ~ _tried}] }}
+               'answer': 'no Python the dnf module runs with here (tried: ' ~ _tried ~ ')'}] }}
       when:
         - _unloaded | bool
         - _cassandra_compare | default(false) | bool
@@ -41,10 +38,11 @@
       vars:
         cassandra_output: true  # a verdict: its msg as is (ops callback)
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+        _least: "{{ '3.6' if ansible_version.full is version('2.17', '<') else '3.7' if ansible_version.full is version('2.18', '<') else '3.8' }}"
         _lines:
           - "{{ inventory_hostname }}: {{ _needed | join(', ') }} to install"
-          - "the dnf module does not load in the modules' Python:"
-          - "  {{ _tried }}"
+          - "no Python the dnf module runs with here (with the dnf bindings, {{ _least }} or later):"
+          - "  tried: {{ _tried }}"
           - Its Cassandra packages were not changed.
           - "WAY OUT  {{ _fix }}, then run again."
 

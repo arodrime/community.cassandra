@@ -81,3 +81,4 @@
     - >-
       not (_cassandra_install_check and ansible_facts['distribution'] == 'Ubuntu' and cassandra_cqlsh_python_repo_uri != ''
            and cassandra_python311_policy.stdout is not search('Candidate: [0-9]'))
+    - _cassandra_install_module_ok | bool  # (vars/main.yml)

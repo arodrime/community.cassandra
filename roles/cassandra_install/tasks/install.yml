@@ -39,18 +39,29 @@
   ansible.builtin.set_fact:
     _cassandra_install_before: "{{ cassandra_install_packages_read | community.cassandra.cassandra_installed_packages }}"
 
-# The dnf module runs in the modules' Python and needs its dnf bindings there (EL 8 has them for its python3.6
-# only, which ansible-core 2.17 or later does not run): where they do not load, needs.yml runs the dnf command,
-# report.yml reads no candidate
-- name: Tell whether the dnf module loads here
-  ansible.builtin.command:
-    argv: ["{{ ansible_python_interpreter | default(ansible_facts['discovered_interpreter_python'] | default('/usr/bin/python3')) }}",
-           -c, import dnf]
+# The dnf module needs a Python with the dnf bindings that this ansible-core runs: the modules' own, else
+# platform-python or /usr/bin/python3, as the module looks for one (EL 8 has them for its python3.6 only, which
+# ansible-core 2.17 or later does not run). None: under check mode no package module run (report.yml reads no
+# version), needs.yml stops before the Cassandra packages change (apply_config's compare notes it). Its output:
+# the Pythons it tried, none fit
+- name: Look for a Python the dnf module runs with
+  ansible.builtin.shell: >-
+    for py in {{ _pythons | map('quote') | join(' ') }}; do
+    [ -x "$py" ] && "$py" -c 'import sys, dnf; sys.exit(sys.version_info < ({{ _least }}))' 2>/dev/null && exit 0;
+    done; echo {{ _pythons | join(', ') | quote }}; exit 1
   register: cassandra_install_dnf_module
   changed_when: false
   failed_when: false
   check_mode: false  # a read
-  when: ansible_facts['os_family'] == 'RedHat'
+  when: ansible_facts['pkg_mgr'] | default('') == 'dnf'
+  vars:
+    _pythons: >-
+      {{ ([ansible_facts['python']['executable'] | default('')] | select | list)
+         + ['/usr/libexec/platform-python', '/usr/bin/python3'] }}
+    # the oldest Python the modules of this ansible-core run on
+    _least: >-
+      {{ '3, 6' if ansible_version.full is version('2.17', '<') else '3, 7' if ansible_version.full is version('2.18', '<')
+         else '3, 8' }}
 
 - name: Java, the package or a tarball, as the default java
   ansible.builtin.import_tasks: java.yml

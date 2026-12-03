@@ -23,6 +23,7 @@
       when:
         - not cassandra_offline | bool
         - "['tar', 'gzip'] | reject('in', _cassandra_install_before | default({})) | list | length > 0"
+        - _cassandra_install_module_ok | bool  # (vars/main.yml)
 
     - name: Remove what an interrupted run left
       ansible.builtin.file:

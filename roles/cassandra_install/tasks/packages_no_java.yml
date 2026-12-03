@@ -27,7 +27,9 @@
       check_mode: false  # a read
 
     - name: Install the dnf download command
-      when: cassandra_install_dnf_download.rc != 0
+      when:
+        - cassandra_install_dnf_download.rc != 0
+        - _cassandra_install_module_ok | bool  # (vars/main.yml)
       block:
         - name: Install the dnf download command
           ansible.builtin.package:

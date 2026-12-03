@@ -82,3 +82,4 @@
     - _cassandra_java_home == ''
     - not cassandra_offline | bool
     - "[cassandra_java_package] | flatten | reject('in', _cassandra_install_before) | list | length > 0"
+    - _cassandra_install_module_ok | bool  # (vars/main.yml)

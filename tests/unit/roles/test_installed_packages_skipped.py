@@ -43,6 +43,7 @@ def runs(role, file, name, **variables):
 INSTALL = {"cassandra_install_java": True, "_cassandra_java_home": "", "cassandra_offline": False,
            "cassandra_cqlsh_python_manage": True, "cassandra_install_jemalloc": True, "cassandra_check_mode": False,
            "ansible_check_mode": False, "_cassandra_install_check": False, "cassandra_cqlsh_python_repo_uri": "", "cassandra_install_method": "repository",
+           "_cassandra_install_module_ok": True,  # (no check mode)
            "ansible_facts": {"os_family": "RedHat", "distribution": "RedHat"}, "cassandra_package_version": ""}
 EL8 = {"python3.11": [{"version": "3.11.13"}], "java-11-openjdk-headless": [{"version": "11.0.25"}],
        "cassandra": [{"version": "4.1.5"}], "cassandra-tools": [{"version": "4.1.5"}], "jemalloc": [{"version": "5.2"}],
@@ -74,11 +75,17 @@ def test_a_version_given_is_never_skipped():
 def test_the_other_install_tasks():
     for role, file, name, extra in (
             ("cassandra_install", "java_tarball.yml", "Install tar", {}),
-            ("cassandra_install", "dsbulk.yml", "Install tar and gzip (unarchive needs them)", {}),
-            ("cassandra_install", "packages.yml", "Install what Cassandra needs besides Java (RedHat)", {}),
-            ("cassandra_install", "install.yml", "Install what Cassandra needs besides Java", {})):
+            ("cassandra_install", "dsbulk.yml", "Install tar and gzip (unarchive needs them)", {})):
         assert runs(role, file, name, _cassandra_install_before={}, **dict(INSTALL, **extra)), name
         assert not runs(role, file, name, _cassandra_install_before=EL8, **dict(INSTALL, **extra)), name
+    # what Cassandra needs besides Java (needs.yml, packages.yml and packages_no_java.yml): its block, on what is
+    # not installed
+    needs = load_tasks(os.path.join(ROLES, "cassandra_install", "tasks", "needs.yml"))[0]
+    for before, run in (({}, True), (EL8, False)):
+        variables = dict(INSTALL, _cassandra_install_before=before,
+                         _cassandra_install_needs=["procps-ng", "shadow-utils", "python3"])
+        variables["_needed"] = templar_for(variables).template(trust_as_template(needs["vars"]["_needed"]))
+        assert templar_for(variables).template(trust_as_template("{{ %s }}" % needs["when"])) is run
     linux = {"cassandra_linux_timesync": True, "cassandra_offline": False, "_cassandra_timesync_pkg": "chrony"}
     assert runs("cassandra_linux", "timesync.yml", "Install time sync package", cassandra_timesync_read=read(), **linux)
     assert not runs("cassandra_linux", "timesync.yml", "Install time sync package", cassandra_timesync_read=read("chrony"),

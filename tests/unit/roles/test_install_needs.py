@@ -11,6 +11,7 @@ __metaclass__ = type
 
 import os
 import re
+import subprocess
 
 import pytest
 import yaml
@@ -47,9 +48,7 @@ def _run(tmp_path, check, compare=False, before=None, dnf_rc=1):
     variables = {"_cassandra_install_check": check, "_cassandra_install_before": before or {"procps-ng": [{}]},
                  "_cassandra_install_needs": ["procps-ng", "shadow-utils"], "_cassandra_compare": compare,
                  "cassandra_install_dnf_module": {
-                     "rc": dnf_rc, "cmd": ["/bin/python3.12", "-c", "import dnf"],
-                     "stderr_lines": ["Traceback (most recent call last):",
-                                      "ModuleNotFoundError: No module named 'dnf'"]}}
+                     "rc": dnf_rc, "stdout": "/usr/bin/python3.12, /usr/libexec/platform-python, /usr/bin/python3"}}
     play = [{"hosts": "localhost", "gather_facts": False, "vars": variables,
              "tasks": load_tasks(os.path.join(TASKS, "needs.yml")) + [{
                  "name": "Show the notes", "ansible.builtin.debug": {
@@ -71,8 +70,8 @@ def test_the_compare_notes_them_and_runs_no_package_module(tmp_path):
     assert "package procps-ng" not in notes  # (installed)
     # apply_config refuses it before any change, drift says it (the record of what it cannot get)
     assert ('\\"file\\": \\"shadow-utils\\", \\"fix\\": \\"install shadow-utils on the node with dnf (dnf install'
-            ' shadow-utils)\\", \\"answer\\": \\"the dnf module does not load in the modules\' Python: /bin/python3.12'
-            ' -c import dnf: ModuleNotFoundError: No module named \'dnf\'\\"') in notes, out
+            ' shadow-utils)\\", \\"answer\\": \\"no Python the dnf module runs with here (tried: /usr/bin/python3.12,'
+            ' /usr/libexec/platform-python, /usr/bin/python3)\\"') in notes, out
 
 
 @pytest.mark.playbook
@@ -81,9 +80,10 @@ def test_any_other_run_stops_before_the_packages_with_why_and_the_way_out(tmp_pa
     rc, out = _run(tmp_path, check=check)
     assert rc != 0, out
     said = " ".join(out.split())
-    assert ("localhost: shadow-utils to install the dnf module does not load in the modules' Python: /bin/python3.12"
-            " -c import dnf: ModuleNotFoundError: No module named 'dnf' Its Cassandra packages were not changed."
-            " WAY OUT install shadow-utils on the node with dnf (dnf install shadow-utils), then run again.") in said, out
+    assert ("localhost: shadow-utils to install no Python the dnf module runs with here (with the dnf bindings, 3.8"
+            " or later): tried: /usr/bin/python3.12, /usr/libexec/platform-python, /usr/bin/python3 Its Cassandra"
+            " packages were not changed. WAY OUT install shadow-utils on the node with dnf (dnf install shadow-utils),"
+            " then run again.") in said, out
     assert "Show the notes" not in out
     # (noted only under check mode; the compare's record only by the compare)
     assert re.search(r"TASK \[Note what Cassandra needs that the dnf module cannot install\] \**\nskipping", out), out
@@ -106,15 +106,55 @@ def test_the_package_module_runs_only_in_a_real_run():
     assert not [t for t in block if "ansible.builtin.command" in t or "ansible.builtin.shell" in t]
 
 
-def test_the_dnf_module_is_checked_with_the_modules_python_and_no_version_read_without_it():
+def _probe(tmp_path, modules_python_ok):
+    """install.yml's look for a Python the dnf module runs with, run by sh: the modules' Python a fake one."""
     install = load_tasks(os.path.join(TASKS, "install.yml"))
-    probe = [t for t in install if t.get("name") == "Tell whether the dnf module loads here"][0]
+    probe = [t for t in install if t.get("name") == "Look for a Python the dnf module runs with"][0]
+    fake = tmp_path / "python3.12"
+    fake.write_text("#!/bin/sh\nexit %d\n" % (0 if modules_python_ok else 1))
+    fake.chmod(0o755)
+    variables = {"ansible_facts": {"python": {"executable": str(fake)}}, "ansible_version": {"full": "2.19.4"}}
+    variables["_pythons"] = render(probe["vars"]["_pythons"], **variables)
+    variables["_least"] = render(probe["vars"]["_least"], **variables)
+    shell = render(probe["ansible.builtin.shell"], **variables)
+    return probe, subprocess.run(["sh", "-c", shell], capture_output=True, text=True, check=False)
+
+
+def test_the_dnf_module_is_looked_for_as_it_looks_for_a_python(tmp_path):
+    # (the modules' Python first, then platform-python and /usr/bin/python3, the oldest Python this ansible-core
+    # runs: EL 9 with a python3.12 for the modules has its dnf in /usr/bin/python3 (3.9), which the module uses)
+    probe, run = _probe(tmp_path, modules_python_ok=True)
+    assert run.returncode == 0, run
     assert probe["check_mode"] is False and probe["failed_when"] is False
-    assert render(probe["ansible.builtin.command"]["argv"][0], ansible_facts={
-        "discovered_interpreter_python": "/bin/python3.12"}) == "/bin/python3.12"
-    names = [t.get("name") for t in install]
-    assert names.index("Keep the snapshot") < names.index(probe["name"]) < names.index(
-        "Look for the release in the repository")
+    assert probe["when"] == "ansible_facts['pkg_mgr'] | default('') == 'dnf'"  # (yum, dnf5: not this module)
+    assert "sys.version_info < (3, 8)" in render(probe["ansible.builtin.shell"], _pythons=[], _least="3, 8")
+    for version, least in (("2.16.19", "3, 6"), ("2.17.0", "3, 7"), ("2.19.4", "3, 8")):
+        assert render(probe["vars"]["_least"], ansible_version={"full": version}) == least
+    # none fit (the dev box's /usr/bin/python3 has no dnf): the Pythons tried said
+    if not os.path.exists("/usr/libexec/platform-python"):
+        (tmp_path / "none").mkdir()
+        probe, run = _probe(tmp_path / "none", modules_python_ok=False)
+        assert run.returncode == 1 and run.stdout.strip() == (
+            "%s, /usr/libexec/platform-python, /usr/bin/python3" % (tmp_path / "none" / "python3.12")), run
+
+
+def test_no_package_module_under_check_mode_where_the_dnf_module_cannot_run():
+    with open(os.path.join(TOP, "roles", "cassandra_install", "vars", "main.yml"), encoding="utf-8") as f:
+        ok = yaml.safe_load(f)["_cassandra_install_module_ok"]
+    for check, rc, runs in ((True, 1, False), (True, 0, True), (False, 1, True)):
+        assert render(ok, _cassandra_install_check=check, cassandra_install_dnf_module={"rc": rc}) is runs
+    # every package module call of the role but needs.yml's (not run under check mode at all) is guarded, by
+    # itself or by its block
+    unguarded, todo = [], [(t, False) for t in load_tasks(os.path.join(TASKS, "main.yml"))]
+    while todo:
+        task, guarded = todo.pop(0)
+        guarded = guarded or "_cassandra_install_module_ok" in yaml.safe_dump(task.get("when", ""))
+        todo += [(t, guarded) for t in task.get("block", []) + task.get("rescue", []) + task.get("always", [])]
+        if "ansible.builtin.package" in task and not guarded and task["name"] != "Install what Cassandra needs besides Java":
+            unguarded.append(task["name"])
+    assert unguarded == [], unguarded
+
+
     # report.yml under check mode: no dnf list where it does not load; the packages said to install
     report = load_tasks(os.path.join(TASKS, "report.yml"))
     dnf = [t for t in report if t.get("name") == "Look up candidate versions (check mode, RedHat)"][0]
