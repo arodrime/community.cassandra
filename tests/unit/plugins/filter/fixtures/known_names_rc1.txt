@@ -548,6 +548,7 @@ cassandra_install_dsbulk_links	both
 cassandra_install_dsbulk_markers	both
 cassandra_install_dsbulk_moved	both
 cassandra_install_dsbulk_unpack	both
+cassandra_install_files_check	both
 cassandra_install_java	both
 cassandra_install_jemalloc	both
 cassandra_install_method	both

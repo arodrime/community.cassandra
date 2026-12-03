@@ -15,8 +15,8 @@ _cassandra_packages: >-
 _cassandra_install_read_names: >-
   {{ ([cassandra_java_package] | flatten + [cassandra_java_package] | flatten | map('regex_replace', '[=<>].*$', '') | list
       + _cassandra_packages + _cassandra_install_read_others) | unique }}
-_cassandra_install_read_others: [cassandra, cassandra-java-tarball, gzip, jemalloc, libjemalloc2, procps-ng, python3,
-                                 python3-debian, python3.11, shadow-utils, tar]
+_cassandra_install_read_others: [cassandra, cassandra-java-tarball, cassandra-tools, gzip, jemalloc, libjemalloc2, procps-ng,
+                                 python3, python3-debian, python3.11, shadow-utils, tar]
 
 _cassandra_java_tarball_entry: "{{ cassandra_java_tarballs | community.cassandra.cassandra_java_tarball(cassandra_java_version) }}"
 
