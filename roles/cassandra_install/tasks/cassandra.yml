@@ -64,7 +64,6 @@
            and _cassandra_repository_items | default([]) | length > 0)
     # (apply_config's compare: a release the repository lacks, noted by release_check.yml, not installed there)
     - cassandra_install_release.rc | default(0) == 0
-    - _cassandra_install_module_ok | bool  # (vars/main.yml)
   vars:
     _cassandra_install_names: >-
       {{ _cassandra_packages if cassandra_package_version == ''
@@ -92,6 +91,7 @@
         - not (_cassandra_install_upgrade | default(false) and ansible_facts['os_family'] == 'Debian')
         - _cassandra_java_home == '' or ansible_facts['os_family'] == 'Debian'
         - _cassandra_install_names | reject('in', _cassandra_install_before) | list | length > 0
+        - _cassandra_install_module_ok | bool  # (vars/main.yml)
 
     # The RedHat packages depend on a Java package: with Java from a tarball
     # they are installed without their dependencies, plus the ones Cassandra

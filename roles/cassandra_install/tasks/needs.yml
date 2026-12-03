@@ -9,8 +9,8 @@
   vars:
     _needed: "{{ _cassandra_install_needs | reject('in', _cassandra_install_before) | list }}"
     _unloaded: "{{ cassandra_install_dnf_module.rc | default(0) != 0 }}"
-    _tried: "{{ cassandra_install_dnf_module.stdout | default('') }}"  # (the Pythons install.yml looked at)
-    _fix: "install {{ _needed | join(', ') }} on the node with dnf (dnf install {{ _needed | join(' ') }})"
+    _tried: "{{ cassandra_install_dnf_module.stdout_lines | default([]) }}"  # (the Pythons install.yml looked at)
+    _install: "dnf install {{ _needed | join(' ') }}"
   block:
     - name: Note what Cassandra needs besides Java (check mode)
       ansible.builtin.set_fact:
@@ -23,28 +23,30 @@
     - name: Note what Cassandra needs that the dnf module cannot install
       ansible.builtin.set_fact:
         _cassandra_source_missing: >-
-          {{ _cassandra_source_missing | default([]) + [{'file': _needed | join(', '), 'fix': _fix,
-               'answer': 'no Python the dnf module runs with here (tried: ' ~ _tried ~ ')'}] }}
+          {{ _cassandra_source_missing | default([]) + [{'file': 'package ' ~ item, 'fix': 'install them on those nodes: ' ~ _install,
+               'answer': 'no Python the dnf module runs with here (with the dnf bindings, '
+                         ~ _cassandra_install_python_least ~ ' or later)'}] }}
+      loop: "{{ _needed }}"
       when:
         - _unloaded | bool
         - _cassandra_compare | default(false) | bool
 
     - name: Stop where the dnf module cannot install what Cassandra needs
       ansible.builtin.fail:
-        msg: "{{ _lines | community.cassandra.cassandra_fit | join(_nl) }}"
+        msg: "{{ (_what + _why + _end) | community.cassandra.cassandra_fit | join(_nl) }}"
       when:
         - _unloaded | bool
         - not _cassandra_compare | default(false) | bool
       vars:
         cassandra_output: true  # a verdict: its msg as is (ops callback)
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
-        _least: "{{ '3.6' if ansible_version.full is version('2.17', '<') else '3.7' if ansible_version.full is version('2.18', '<') else '3.8' }}"
-        _lines:
-          - "{{ inventory_hostname }}: {{ _needed | join(', ') }} to install"
-          - "no Python the dnf module runs with here (with the dnf bindings, {{ _least }} or later):"
-          - "  tried: {{ _tried }}"
+        _what: "{{ [inventory_hostname ~ ': to install:'] + _needed | map('regex_replace', '^', '  ') | list }}"
+        _why: >-
+          {{ ['no Python the dnf module runs with here (with the dnf bindings, ' ~ _cassandra_install_python_least
+              ~ ' or later);', '  tried:'] + _tried | map('regex_replace', '^', '  ') | list }}
+        _end:
           - Its Cassandra packages were not changed.
-          - "WAY OUT  {{ _fix }}, then run again."
+          - "WAY OUT  install them on the node: {{ _install }}, then run again."
 
     - name: Install what Cassandra needs besides Java
       ansible.builtin.package:

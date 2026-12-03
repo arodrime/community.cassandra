@@ -47,8 +47,9 @@ def _run(tmp_path, check, compare=False, before=None, dnf_rc=1):
     """needs.yml on localhost, the dnf module said not to load (as on EL 8 under python3.12)."""
     variables = {"_cassandra_install_check": check, "_cassandra_install_before": before or {"procps-ng": [{}]},
                  "_cassandra_install_needs": ["procps-ng", "shadow-utils"], "_cassandra_compare": compare,
-                 "cassandra_install_dnf_module": {
-                     "rc": dnf_rc, "stdout": "/usr/bin/python3.12, /usr/libexec/platform-python, /usr/bin/python3"}}
+                 "_cassandra_install_python_least": "3.8",
+                 "cassandra_install_dnf_module": {"rc": dnf_rc, "stdout_lines": [
+                     "/usr/bin/python3.12", "/usr/libexec/platform-python", "/usr/bin/python3"]}}
     play = [{"hosts": "localhost", "gather_facts": False, "vars": variables,
              "tasks": load_tasks(os.path.join(TASKS, "needs.yml")) + [{
                  "name": "Show the notes", "ansible.builtin.debug": {
@@ -69,9 +70,9 @@ def test_the_compare_notes_them_and_runs_no_package_module(tmp_path):
     assert '\\"item\\": \\"package shadow-utils\\", \\"before\\": \\"absent\\", \\"after\\": \\"to install\\"' in notes, out
     assert "package procps-ng" not in notes  # (installed)
     # apply_config refuses it before any change, drift says it (the record of what it cannot get)
-    assert ('\\"file\\": \\"shadow-utils\\", \\"fix\\": \\"install shadow-utils on the node with dnf (dnf install'
-            ' shadow-utils)\\", \\"answer\\": \\"no Python the dnf module runs with here (tried: /usr/bin/python3.12,'
-            ' /usr/libexec/platform-python, /usr/bin/python3)\\"') in notes, out
+    assert ('\\"file\\": \\"package shadow-utils\\", \\"fix\\": \\"install them on those nodes: dnf install'
+            ' shadow-utils\\", \\"answer\\": \\"no Python the dnf module runs with here (with the dnf bindings, 3.8 or'
+            ' later)\\"') in notes, out
 
 
 @pytest.mark.playbook
@@ -79,11 +80,13 @@ def test_the_compare_notes_them_and_runs_no_package_module(tmp_path):
 def test_any_other_run_stops_before_the_packages_with_why_and_the_way_out(tmp_path, check):
     rc, out = _run(tmp_path, check=check)
     assert rc != 0, out
-    said = " ".join(out.split())
-    assert ("localhost: shadow-utils to install no Python the dnf module runs with here (with the dnf bindings, 3.8"
-            " or later): tried: /usr/bin/python3.12, /usr/libexec/platform-python, /usr/bin/python3 Its Cassandra"
-            " packages were not changed. WAY OUT install shadow-utils on the node with dnf (dnf install shadow-utils),"
-            " then run again.") in said, out
+    msg = [x for x in out.splitlines() if x.startswith("fatal:")][0]
+    assert msg.split('"msg": "')[1].rstrip('"}').split("\\n") == [
+        "localhost: to install:", "  shadow-utils",
+        "no Python the dnf module runs with here (with the dnf bindings, 3.8 or later);", "  tried:",
+        "  /usr/bin/python3.12", "  /usr/libexec/platform-python", "  /usr/bin/python3",
+        "Its Cassandra packages were not changed.",
+        "WAY OUT  install them on the node: dnf install shadow-utils, then run again."], out
     assert "Show the notes" not in out
     # (noted only under check mode; the compare's record only by the compare)
     assert re.search(r"TASK \[Note what Cassandra needs that the dnf module cannot install\] \**\nskipping", out), out
@@ -113,7 +116,7 @@ def _probe(tmp_path, modules_python_ok):
     fake = tmp_path / "python3.12"
     fake.write_text("#!/bin/sh\nexit %d\n" % (0 if modules_python_ok else 1))
     fake.chmod(0o755)
-    variables = {"ansible_facts": {"python": {"executable": str(fake)}}, "ansible_version": {"full": "2.19.4"}}
+    variables = {"ansible_facts": {"python": {"executable": str(fake)}}, "_cassandra_install_python_least": "3.8"}
     variables["_pythons"] = render(probe["vars"]["_pythons"], **variables)
     variables["_least"] = render(probe["vars"]["_least"], **variables)
     shell = render(probe["ansible.builtin.shell"], **variables)
@@ -128,14 +131,28 @@ def test_the_dnf_module_is_looked_for_as_it_looks_for_a_python(tmp_path):
     assert probe["check_mode"] is False and probe["failed_when"] is False
     assert probe["when"] == "ansible_facts['pkg_mgr'] | default('') == 'dnf'"  # (yum, dnf5: not this module)
     assert "sys.version_info < (3, 8)" in render(probe["ansible.builtin.shell"], _pythons=[], _least="3, 8")
-    for version, least in (("2.16.19", "3, 6"), ("2.17.0", "3, 7"), ("2.19.4", "3, 8")):
-        assert render(probe["vars"]["_least"], ansible_version={"full": version}) == least
+    with open(os.path.join(TOP, "roles", "cassandra_install", "vars", "main.yml"), encoding="utf-8") as f:
+        least = yaml.safe_load(f)["_cassandra_install_python_least"]
+    for version, oldest in (("2.16.19", "3.6"), ("2.17.0", "3.7"), ("2.19.4", "3.8"), ("2.20.0", "3.9"), ("2.21.1", "3.9")):
+        assert render(least, ansible_version={"full": version}) == oldest
+    assert render(probe["vars"]["_least"], _cassandra_install_python_least="3.9") == "3, 9"
     # none fit (the dev box's /usr/bin/python3 has no dnf): the Pythons tried said
     if not os.path.exists("/usr/libexec/platform-python"):
         (tmp_path / "none").mkdir()
         probe, run = _probe(tmp_path / "none", modules_python_ok=False)
-        assert run.returncode == 1 and run.stdout.strip() == (
-            "%s, /usr/libexec/platform-python, /usr/bin/python3" % (tmp_path / "none" / "python3.12")), run
+        assert run.returncode == 1 and run.stdout.splitlines() == [
+            str(tmp_path / "none" / "python3.12"), "/usr/libexec/platform-python", "/usr/bin/python3"], run
+
+
+def test_the_compare_reaches_the_package_files_and_needs_where_the_dnf_module_cannot_run():
+    # (audit A1: the block of the Cassandra packages, packages.yml and packages_no_java.yml in it, still run
+    # under check mode: their notes and the compare's record made)
+    block = [t for t in load_tasks(os.path.join(TASKS, "cassandra.yml")) if t.get("name") == "Install Cassandra Packages"
+             and "block" in t][0]
+    variables = {"cassandra_offline": False, "_cassandra_install_check": True, "cassandra_install_method": "packages",
+                 "_cassandra_install_upgrade": False, "cassandra_install_dnf_module": {"rc": 1},
+                 "_cassandra_install_module_ok": False}
+    assert all(render("{{ %s }}" % w, **variables) for w in block["when"])
 
 
 def test_no_package_module_under_check_mode_where_the_dnf_module_cannot_run():
@@ -144,12 +161,17 @@ def test_no_package_module_under_check_mode_where_the_dnf_module_cannot_run():
     for check, rc, runs in ((True, 1, False), (True, 0, True), (False, 1, True)):
         assert render(ok, _cassandra_install_check=check, cassandra_install_dnf_module={"rc": rc}) is runs
     # every package module call of the role but needs.yml's (not run under check mode at all) is guarded, by
-    # itself or by its block
+    # itself or by a block of package module calls only (a wider block would skip needs.yml and the package files'
+    # check under check mode: audit A1)
     unguarded, todo = [], [(t, False) for t in load_tasks(os.path.join(TASKS, "main.yml"))]
     while todo:
         task, guarded = todo.pop(0)
-        guarded = guarded or "_cassandra_install_module_ok" in yaml.safe_dump(task.get("when", ""))
-        todo += [(t, guarded) for t in task.get("block", []) + task.get("rescue", []) + task.get("always", [])]
+        inner = task.get("block", []) + task.get("rescue", []) + task.get("always", [])
+        mine = "_cassandra_install_module_ok" in yaml.safe_dump(task.get("when", ""))
+        assert not mine or not inner or all("ansible.builtin.package" in t or "ansible.builtin.fail" in t
+                                            for t in inner), task["name"]
+        guarded = guarded or mine
+        todo += [(t, guarded) for t in inner]
         if "ansible.builtin.package" in task and not guarded and task["name"] != "Install what Cassandra needs besides Java":
             unguarded.append(task["name"])
     assert unguarded == [], unguarded

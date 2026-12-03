@@ -54,3 +54,8 @@ _cassandra_install_needs: >-
 # runs with is there (install.yml): it would fail ("Could not import the dnf python module"); the change list
 # (report.yml) says the packages to install
 _cassandra_install_module_ok: "{{ not (_cassandra_install_check and cassandra_install_dnf_module.rc | default(0) != 0) }}"
+
+# The oldest Python the modules of this ansible-core run on (the dnf module's Python: install.yml, needs.yml)
+_cassandra_install_python_least: >-
+  {{ '3.6' if ansible_version.full is version('2.17', '<') else '3.7' if ansible_version.full is version('2.18', '<')
+     else '3.8' if ansible_version.full is version('2.20', '<') else '3.9' }}

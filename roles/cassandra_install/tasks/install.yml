@@ -43,12 +43,12 @@
 # platform-python or /usr/bin/python3, as the module looks for one (EL 8 has them for its python3.6 only, which
 # ansible-core 2.17 or later does not run). None: under check mode no package module run (report.yml reads no
 # version), needs.yml stops before the Cassandra packages change (apply_config's compare notes it). Its output:
-# the Pythons it tried, none fit
+# the Pythons it tried, one a line, none fit
 - name: Look for a Python the dnf module runs with
   ansible.builtin.shell: >-
     for py in {{ _pythons | map('quote') | join(' ') }}; do
     [ -x "$py" ] && "$py" -c 'import sys, dnf; sys.exit(sys.version_info < ({{ _least }}))' 2>/dev/null && exit 0;
-    done; echo {{ _pythons | join(', ') | quote }}; exit 1
+    done; printf '%s\n' {{ _pythons | map('quote') | join(' ') }}; exit 1
   register: cassandra_install_dnf_module
   changed_when: false
   failed_when: false
@@ -58,10 +58,7 @@
     _pythons: >-
       {{ ([ansible_facts['python']['executable'] | default('')] | select | list)
          + ['/usr/libexec/platform-python', '/usr/bin/python3'] }}
-    # the oldest Python the modules of this ansible-core run on
-    _least: >-
-      {{ '3, 6' if ansible_version.full is version('2.17', '<') else '3, 7' if ansible_version.full is version('2.18', '<')
-         else '3, 8' }}
+    _least: "{{ _cassandra_install_python_least | replace('.', ', ') }}"  # (vars/main.yml)
 
 - name: Java, the package or a tarball, as the default java
   ansible.builtin.import_tasks: java.yml
