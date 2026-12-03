@@ -339,6 +339,17 @@ def test_prepare_lines_check_mode_says_would():
         "                      seeds 10.0.0.1, 10.0.0.2"]
 
 
+def test_prepare_lines_say_the_user_and_the_group_created():
+    # (cassandra_user_uid, cassandra_group_gid: created before the packages)
+    packages = [{"item": "group dba", "before": "absent", "after": "gid 4000"},
+                {"item": "user cassandra", "before": "absent", "after": "uid 4001, group dba"},
+                {"item": "package cassandra", "before": "absent", "after": "5.0.9"}]
+    assert texts.prepare_lines([prepared("node4", packages=packages, seeds="")]) == [
+        "node4  prepared  repository, cassandra 5.0.9, group dba (gid 4000),",
+        "                 user cassandra (uid 4001, group dba), java 17.0.12,",
+        "                 os tuning (2 changes), config (3 files)"]
+
+
 def test_prepare_lines_steps_off_or_not_managed():
     node = prepared("node7", repository="off", java={"managed": False}, disks={}, config=[], firewall="not managed",
                     ran=["cassandra_install", "cassandra_config", "cassandra_medusa"],

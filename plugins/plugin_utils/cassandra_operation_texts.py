@@ -87,6 +87,9 @@ def _prepare_texts(node):
     if "cassandra_install" in ran:
         java = node.get("java") or {}
         others = [_package(i) for i in items if _package(i) not in ("", "cassandra", str(java.get("package", "")))]
+        # the user and the group created before the packages (cassandra_user_uid, cassandra_group_gid)
+        others += ["%s (%s)" % (i["item"], i.get("after", "")) for i in items
+                   if str(i.get("item", "")).startswith(("user ", "group "))]
         texts["install"] = ", ".join([_package_text("cassandra", node.get("cassandra"), items)] + others)
         if _on(java.get("managed", True)) and java.get("home"):
             texts["java"] = "java %s (%s)" % (java.get("version") or java.get("series", ""), java["home"])
