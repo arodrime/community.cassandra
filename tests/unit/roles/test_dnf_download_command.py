@@ -33,7 +33,8 @@ def test_dnf_only_when_the_download_command_is_missing():
     assert look["ansible.builtin.command"]["argv"] == ["rpm", "-q", "--whatprovides", "dnf-command(download)"]
     assert look["check_mode"] is False and look["failed_when"] is False
     install = _find(tasks, "Install the dnf download command")
-    assert install["when"] == "cassandra_install_dnf_download.rc != 0"
+    # (under check mode not where no Python the dnf module runs with is there: vars/main.yml)
+    assert install["when"] == ["cassandra_install_dnf_download.rc != 0", "_cassandra_install_module_ok | bool"]
     stop = _find(install["rescue"], "Stop where the dnf download command could not be installed")
     failed = {"failed": True, "rc": 1, "results": [],
               "msg": "Failed to download metadata for repo 'epel': Cannot download repomd.xml: Curl error (6): Couldn't resolve host name"}

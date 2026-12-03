@@ -23,7 +23,8 @@ _VARIABLE = (re.compile(r"(?<![\w'])(\[?\w+\]?) (?:not )?in _cassandra_install_(
 # each made of names read: the role's packages (with a version: never among the names, as package_facts gives
 # them), Java's package, jemalloc's, what cqlsh_python.yml needs, the new ones of report.yml
 KNOWN = {"_cassandra_packages", "_cassandra_install_names", "item", "p", "_jemalloc", "_needed",
-         "cassandra_java_package", "[cassandra_java_package]", "_java_package"}
+         "cassandra_java_package", "[cassandra_java_package]", "_java_package",
+         "_cassandra_install_needs"}  # (needs.yml: procps-ng, shadow-utils, python3, read by the snapshot)
 
 
 def code():
