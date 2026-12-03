@@ -646,9 +646,10 @@ def test_a_release_with_its_repository_changed_is_looked_for_before_the_stop():
                  "_cassandra_install_before": {"cassandra": [{"version": "4.1.11"}]}, "ansible_facts": {"os_family": "RedHat"},
                  "inventory_hostname": "n1", "_cassandra_java_home": "", "_cassandra_repository_items": [{"item": "baseurl"}]}
     assert all(render("{{ %s }}" % w, variables) for w in check[0]["when"])
-    stop = check[1]
-    said = render(stop["ansible.builtin.fail"]["msg"], with_task_vars(stop, dict(
-        variables, cassandra_install_release={"rc": 1, "stdout_lines": ["Error: No matching Packages to list"]}))).split("\n")
+    missing = check[1]  # (the release missing: noted by apply_config's compare, else this stop)
+    stop = [t for t in missing["block"] if t["name"] == "Stop when the release is not in the repository"][0]
+    said = render(stop["ansible.builtin.fail"]["msg"], with_task_vars(stop, with_task_vars(missing, dict(
+        variables, cassandra_install_release={"rc": 1, "stdout_lines": ["Error: No matching Packages to list"]})))).split("\n")
     assert said[:2] == ["n1: dnf did not list Cassandra 4.1.12: Error: No matching Packages to list.",
                         "Its Cassandra package was not changed; its repository file was written by this run."]
     # the plan's own stop and a plain run: the way out with its "run again"
@@ -656,9 +657,9 @@ def test_a_release_with_its_repository_changed_is_looked_for_before_the_stop():
                        " there), or add that release to the repository, then run again.")
     # apply_config's node turn: one way out, as the stop block takes it (STOPPED, 1. fix it, 2. resume),
     # with what the run changed on it before
-    said = render(stop["ansible.builtin.fail"]["msg"], with_task_vars(stop, dict(
+    said = render(stop["ansible.builtin.fail"]["msg"], with_task_vars(stop, with_task_vars(missing, dict(
         variables, cassandra_install_release={"rc": 1, "stdout_lines": ["Error: No matching Packages to list"]},
-        _cassandra_install_again="resume", _cassandra_install_changed_before=["its JMX password file"]))).split("\n")
+        _cassandra_install_again="resume", _cassandra_install_changed_before=["its JMX password file"])))).split("\n")
     assert said[1:] == ["Its Cassandra package was not changed; its repository file was written by this run.",
                         "Changed on it by this run before: its JMX password file.",
                         "WAY OUT  set cassandra_package_version to a release it lists (dnf --showduplicates list"
@@ -674,9 +675,9 @@ def test_a_release_with_its_repository_changed_is_looked_for_before_the_stop():
     # upgrade's node (stopped): its own end, what it changed said
     upgrade = load("roles", "cassandra_operation", "tasks", "action_upgrade.yml")
     install = find(upgrade, "Install the target version")["vars"]
-    said = render(stop["ansible.builtin.fail"]["msg"], with_task_vars(stop, dict(
+    said = render(stop["ansible.builtin.fail"]["msg"], with_task_vars(stop, with_task_vars(missing, dict(
         variables, cassandra_install_release={"rc": 1, "stdout_lines": ["Error: No matching Packages to list"]},
-        **install))).split("\n")
+        **install)))).split("\n")
     assert said[2:] == ["Changed on it by this run before: Cassandra stopped for its upgrade.",
                         "WAY OUT  set cassandra_package_version to a release it lists (dnf --showduplicates list"
                         " cassandra there), or add that release to the repository, then run this phase again (it says"

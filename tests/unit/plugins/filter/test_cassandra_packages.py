@@ -216,8 +216,9 @@ def test_each_thing_missing_says_its_own_way_out_in_one_line():
         "jmx.jar to install on node3.example.com",
         "the check of it failed (Request failed: <urlopen error timed out>):",
         "  https://repo.example.com/jmx.jar",
-        "WAY OUT  put that file there, or set cassandra_install_tools: false in the inventory to leave the tools out;"
-        " %s; add that release to the repository; put the jar there, then run again." % DSBULK_FIX]
+        "WAY OUT  each of these, then run again:",
+        "  put %s there, or set cassandra_install_tools: false in the inventory to leave the tools out" % TOOLS,
+        "  " + DSBULK_FIX, "  add that release to the repository", "  put the jar there"]
     # one of them alone: its way out alone, the same fix said once for every node
     hostvars = dict((n, {"_cassandra_source_missing": [dsbulk]}) for n in nodes)
     assert cassandra_source_missing_stop(nodes, hostvars)[-1] == "WAY OUT  %s, then run again." % DSBULK_FIX
@@ -226,3 +227,18 @@ def test_each_thing_missing_says_its_own_way_out_in_one_line():
     lines = cassandra_source_missing_stop(nodes, hostvars)
     assert lines[3:5] == ["dsbulk 1.11.0 to install on node3.example.com", "the check of it failed (timed out):"]
     assert lines[-1] == "WAY OUT  %s, then run again." % DSBULK_FIX
+
+
+def test_drift_says_a_refusal_on_nodes_otherwise_in_sync():
+    # (audit B2: a Java tarball or the exporter's jar a source does not give on nodes that match: "IN SYNC ... nothing
+    # to apply" then "apply_config would stop" contradicted each other)
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (
+        cassandra_drift_sync, cassandra_drift_verdict)
+    nodes = [{"name": "node%d.example.com" % i, "compared": True} for i in (1, 2, 3)]
+    refused = ["the Java 17 tarball to install on node1.example.com..node3.example.com",
+               "WAY OUT  check that URL, then run again."]
+    lines = cassandra_drift_sync(nodes, [], "CMD", screen=True, refused=refused)
+    assert lines[0] == "NOT IN SYNC  apply_config would stop before any change"
+    assert not [x for x in lines if "nothing to apply" in x] and "    " + refused[0] in lines
+    assert cassandra_drift_verdict(nodes, [], refused=refused) == "apply_config would stop before any change"
+    assert cassandra_drift_sync(nodes, [], "CMD", screen=True)[0] == "IN SYNC"

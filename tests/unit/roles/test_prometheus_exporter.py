@@ -246,7 +246,8 @@ def test_the_jar_is_downloaded_with_its_checksum_and_the_mirrors_credentials():
     assert not set(args) & {"owner", "group"}
     for state, mode in (("missing", "0644"), ("other", "__omit"), ("unchecked", "__omit")):
         assert render(args["mode"], dict(jar_vars(), _cassandra_config_exporter_jar_state=state, omit="__omit")) == mode
-    assert "did not match" in get["until"]  # a wrong checksum is final
+    assert "did not match" in get["until"]  # a wrong checksum is final, an answer of the server too
+    assert "status_code | default(0) | int in range(400, 500)" in get["until"]
     mirror = {"cassandra_install_url": "https://mirror.example.net/cassandra/", "cassandra_install_username": "u",
               "cassandra_install_password": "pw"}
     on_mirror = jar_vars(url="https://mirror.example.net/jars/jmx.jar", **mirror)
@@ -257,7 +258,8 @@ def test_the_jar_is_downloaded_with_its_checksum_and_the_mirrors_credentials():
     assert true("_on_mirror | bool", elsewhere) is False  # never sent to another server
     # a jar the role downloaded is listed, for its removal later; one that cannot be: a clean stop
     assert task["block"][1]["ansible.builtin.lineinfile"]["line"] == "{{ _cassandra_config_exporter_jar | basename }}"
-    stop = task["rescue"][0]["ansible.builtin.fail"]["msg"]
+    # (rescue[0]: apply_config's compare notes it instead, test_source_missing_compare.py)
+    stop = task["rescue"][1]["ansible.builtin.fail"]["msg"]
     assert "could not be downloaded" in stop and "run again" in stop
     # (an upgrade gets it before its drain: Cassandra still runs; site.yml before the start: not started)
     assert "neither stops nor starts Cassandra there: it is left as it is" in stop and "keeps running" not in stop

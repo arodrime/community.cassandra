@@ -176,7 +176,7 @@
     _dash: "\u2014"
     # (the report's counts said by the filter, then the nodes')
     _verdict: >-
-      {{ [_cassandra_drift_report.said, _sync | community.cassandra.cassandra_drift_verdict(_stops, _compared)]
+      {{ [_cassandra_drift_report.said, _sync | community.cassandra.cassandra_drift_verdict(_stops, _compared, refused=_refused)]
          | join(', ') }}
   tasks:
     - name: Work out the drift

@@ -28,9 +28,12 @@ TOP = os.path.join(os.path.dirname(__file__), "..", "..", "..")
 
 
 class _Missing(BaseHTTPRequestHandler if BaseHTTPRequestHandler else object):
-    """A source that gives nothing."""
+    """A source that gives nothing (the requests it got kept)."""
+
+    asked = []
 
     def do_HEAD(self):
+        self.asked.append(self.path)
         self.send_response(404)
         self.end_headers()
 
@@ -47,7 +50,7 @@ def _block(role, path, name):
         if task.get("name") == name and "rescue" in task:
             task = copy.deepcopy(task)
             for t in task["block"]:
-                t["delay"] = 0  # (its retries, not what is tested)
+                t["delay"] = 0  # (a retry: tried at once, counted below)
             return task
         todo += task.get("block", []) + task.get("rescue", []) + task.get("always", [])
     raise AssertionError(name)
@@ -96,6 +99,7 @@ CASES = {
 
 
 def _run(tmp_path, case, compare):
+    del _Missing.asked[:]
     server = HTTPServer(("127.0.0.1", 0), _Missing)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -127,6 +131,8 @@ def test_the_compare_notes_what_the_source_does_not_give_and_goes_on(tmp_path, c
     assert ('{\\"file\\": \\"%s\\", \\"url\\": \\"http://****@127.0.0.1:PORT/src/%s\\", \\"status\\": 404, '
             '\\"said\\": \\"Not Found\\", \\"fix\\": \\"%s\\"}' % (what, file, fix)) in shown, out
     assert "s3cret" not in out
+    # a 404 is an answer: asked once, no retry (the owner: no automatic retry of these checks)
+    assert _Missing.asked == ["/src/" + file], _Missing.asked
 
 
 @pytest.mark.playbook

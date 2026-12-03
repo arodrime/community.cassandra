@@ -109,7 +109,7 @@ def cassandra_download_missing(failed, file, url, fix):
     """A download that failed under apply_config's compare (ansible_failed_result of get_url, check mode: a HEAD
     request), what it is (e.g. "dsbulk 1.11.0"), its URL, the way out (without ", then run again.") -> [the entry
     of _cassandra_source_missing]: its URL and what the request said masked; status 0 when get_url gave none (no
-    answer, or a local error)."""
+    answer, or an error of its own, e.g. a checksum not found)."""
     failed = failed or {}
     status = int(failed.get("status_code", 0) or 0)
     said = str(failed.get("response") or failed.get("msg") or "nothing said")
@@ -132,7 +132,7 @@ def cassandra_source_missing_stop(nodes, hostvars, unchanged=False):
     """The nodes, their hostvars (_cassandra_source_missing: what the source does not give, noted by apply_config's
     compare: cassandra_package_files_missing's, cassandra_download_missing's, or {file, answer, fix}) -> the lines
     that say it, a fact each: what and the nodes, the answer, its URL; then (unchanged) that their packages were not
-    changed; the WAY OUT last (a package file's, else the entry's fix). None missing: []. e.g.
+    changed; the WAY OUT last (a package file's, else the entry's fix; several: one a line). None missing: []. e.g.
     ["cassandra-tools-5.0.2-1.noarch.rpm to install on node1..node9", "the source answered HTTP 404 for it:",
      "  https://repo.example.com/cassandra/cassandra-tools-5.0.2-1.noarch.rpm",
      "WAY OUT  put that file there, or set cassandra_install_tools: false in the inventory to leave the tools out,"
@@ -153,11 +153,17 @@ def cassandra_source_missing_stop(nodes, hostvars, unchanged=False):
         lines += ["%s to install on %s" % (file, out.nodes(found[key])), answer] + (["  " + url] if url else [])
     if unchanged:
         lines.append("%s Cassandra packages were not changed." % ("Its" if len(set(nodes or [])) == 1 else "Their"))
+    others = []
+    for key in order:
+        if key[5] is not None and key[5] not in others:
+            others.append(key[5])
     fixes = []
-    # the package files' (no fix of their own)
+    # the package files' (no fix of their own): named when other things are missing too
     files = [k for k in order if k[5] is None]
     if files:
-        some = "that file" if len(set(k[0] for k in files)) == 1 else "those files"
+        names = sorted(set(k[0] for k in files))
+        some = ("that file" if len(names) == 1 else "those files") if not others else (
+            names[0] if len(names) == 1 else "those package files")
         put = ("put %s there" % some) if all(k[4] for k in files) else (
             "make the source give %s (cassandra_install_url, cassandra_install_username and cassandra_install_password)"
             % some)
@@ -165,10 +171,11 @@ def cassandra_source_missing_stop(nodes, hostvars, unchanged=False):
         tools = ", or set cassandra_install_tools: false in the inventory to leave the tools out" if all(
             k[3] for k in files) else ""
         fixes.append(put + tools)
-    for key in order:
-        if key[5] is not None and key[5] not in fixes:
-            fixes.append(key[5])
-    return lines + ["WAY OUT  %s, then run again." % "; ".join(fixes)]
+    fixes += others
+    if len(fixes) == 1:
+        return lines + ["WAY OUT  %s, then run again." % fixes[0]]
+    # (several: one fix a line)
+    return lines + ["WAY OUT  each of these, then run again:"] + ["  " + fix for fix in fixes]
 
 
 class FilterModule(object):

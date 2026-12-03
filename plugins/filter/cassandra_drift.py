@@ -501,12 +501,12 @@ def cassandra_drift_sync(nodes, stops=None, command="", screen=False, refused=No
     e.g. ([{name: db1, todo: True, then: restart, files: [cassandra.yaml]}, {name: db2}]) -> ["IN SYNC — ...",
     "  db1  cassandra.yaml; then restart", "  db2  in sync", ...]."""
     rows, off, unseen = _sync_rows(nodes, stops)
-    alike = not off and not unseen and not stops
-    state = _state(off, unseen, stops, len(nodes or [])).upper()
+    alike = not off and not unseen and not stops and not refused
+    state = _state(off, unseen, stops or refused, len(nodes or [])).upper()
     if not screen:  # (the report's section: its state, then the same rows)
         lines = ["%s %s the nodes against the inventory (apply_config's compare, nothing changed)" % (state, DASH)]
     else:
-        lines = ["IN SYNC" if alike else "%s  %s" % (state, cassandra_drift_verdict(nodes, stops))]
+        lines = ["IN SYNC" if alike else "%s  %s" % (state, cassandra_drift_verdict(nodes, stops, refused=refused))]
         rows = [(text, members) for text, members in rows if not alike or text != "in sync"]
     for text, members in rows:  # (on the screen: SCREEN_WIDTH, a long file list on the next lines)
         nodes = out.nodes(members)  # (a long list wraps under its start, after the nodes)
@@ -538,8 +538,8 @@ def _state(off, unseen, stops, count=0):
     return "not in sync" if off or unseen or stops else "in sync"
 
 
-def cassandra_drift_verdict(nodes, stops=None, compared=True):
-    """cassandra_drift_sync's nodes and stops; compared: false when no node was read (-e drift_nodes=false) -> the
+def cassandra_drift_verdict(nodes, stops=None, compared=True, refused=None):
+    """cassandra_drift_sync's nodes, stops and refused; compared: false when no node was read (-e drift_nodes=false) -> the
     verdict on them: "in sync", "2 nodes differ from the inventory", "1 node not compared"..."""
     if not boolean(compared, strict=False):
         return "nodes not checked"
@@ -547,7 +547,7 @@ def cassandra_drift_verdict(nodes, stops=None, compared=True):
     said = []
     if off:
         said.append("%s from the inventory" % out.plural(off, "node differs", "nodes differ"))
-    elif stops:  # (its stop said under the title, once)
+    elif stops or refused:  # (its stop said under the title, once)
         said.append("apply_config would stop before any change")
     if unseen:
         said.append("%s not compared" % out.plural(unseen, "node"))
@@ -705,7 +705,8 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
     screen = sections["screen"]
     compared = boolean(compared, strict=False)
     # (the state in a word or two: the block under it says how many nodes differ, how many were not compared)
-    state = _state(*_sync_rows(nodes, stops)[1:], stops=stops, count=len(nodes or [])) if compared else "not checked"
+    state = _state(*_sync_rows(nodes, stops)[1:], stops=stops or refused, count=len(nodes or [])) if compared \
+        else "not checked"
     lines = ["DRIFT  %s  %s  %s" % (cluster, out.plural(screen["nodes"], "node"), state),
              "  made by:  %s" % cassandra_build.label(), ""]
     if compared:

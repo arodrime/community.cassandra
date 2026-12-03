@@ -96,7 +96,10 @@ def test_apply_config_s_compare_notes_a_missing_release_refused_before_any_chang
         "    repository, then run again."]
     # (the install not compared there: the package module under check mode would fail on the missing release)
     install = find(load("roles", "cassandra_install", "tasks", "cassandra.yml"), "Install Cassandra Packages")
-    assert "cassandra_install_release.rc | default(0) == 0" in install["when"]
+    runs = {"cassandra_offline": False, "_cassandra_install_check": True, "cassandra_install_method": "repository",
+            "cassandra_install_available": {"rc": 0}, "_cassandra_install_upgrade": True, "_cassandra_repository_items": []}
+    for release, run in (({"rc": 1}, False), ({"skipped": True}, True), ({"rc": 0}, True)):
+        assert all(render("{{ %s }}" % w, dict(runs, cassandra_install_release=release)) for w in install["when"]) is run
     # any other run: the stop, the release's words on the node's line
     variables["_cassandra_compare"] = False
     assert not render("{{ %s }}" % NOTE["when"], variables) and render("{{ %s }}" % STOP["when"], variables)

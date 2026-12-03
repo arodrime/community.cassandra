@@ -171,7 +171,9 @@ def read_by_the_run():
 
 
 # facts of the rest only the exporter's own tasks set: the rest runs whenever the exporter is on
-EXPORTER_FACTS = {"_cassandra_config_exporter_jar_state", "cassandra_config_exporter_download"}
+# (_cassandra_source_missing: its jar a source does not give, noted by the compare; reset by apply_config, the gate's
+# [] there)
+EXPORTER_FACTS = {"_cassandra_config_exporter_jar_state", "cassandra_config_exporter_download", "_cassandra_source_missing"}
 # the question's own facts (confirm_ask.yml): never set by the compare, which asks nothing (check mode)
 QUESTION_FACTS = {"_cassandra_confirm_tries", "_cassandra_confirm_reply", "_cassandra_confirm_answer"}
 
