@@ -54,7 +54,8 @@
       vars:
         _tools: >-
           {{ cassandra_install_package_file | replace('{name}', 'cassandra-tools')
-             | replace('{version}', cassandra_package_version) if cassandra_install_tools | bool else '' }}
+             | replace('{version}', cassandra_package_version)
+             if cassandra_install_tools | bool and 'cassandra-tools' not in _cassandra_install_before else '' }}
 
     - name: Stop where the source does not give a package file
       ansible.builtin.fail:
@@ -101,7 +102,7 @@
       until: _cassandra_install_download is succeeded
       retries: 3
       changed_when: false  # a temp file: the install below reports the change
-      no_log: "{{ cassandra_install_url is search('@|[?]') }}"
+      no_log: "{{ cassandra_install_url is search('[@?#]') }}"
       when: not _cassandra_install_check
 
     - name: Install them without their Java dependency (RedHat)

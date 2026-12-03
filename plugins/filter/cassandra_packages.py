@@ -84,7 +84,8 @@ _STATUS_SAID = re.compile(r"^Status code was -?[0-9]+ and not \[[^]]*\]: ")
 
 def cassandra_package_files_missing(checked, url, tools_file=""):
     """The registered loop of the check of the package files (uri with Range bytes=0-0, failed_when false, a file
-    each), cassandra_install_url, the file of cassandra-tools ("" when not installed) -> [{file, url, status, said,
+    each), cassandra_install_url, the file of cassandra-tools ("" when not to install new: cassandra_install_tools
+    false, or the tools installed in another release, which tools false would leave as they are) -> [{file, url, status, said,
     tools}] for each file the source did not give (a status other than 200 or 206): its URL and what the request
     said masked (status -1: no answer), tools: true for cassandra-tools' file. Skipped: []."""
     base = str(url or "").rstrip("/")
@@ -131,7 +132,8 @@ def cassandra_package_files_stop(nodes, hostvars, unchanged=False):
     put = ("put %s there" % files) if all(k[4] for k in order) else (
         "make the source give %s (cassandra_install_url, cassandra_install_username and cassandra_install_password)"
         % files)
-    tools = ", or set cassandra_install_tools: false in the inventory to leave the tools out" if any(
+    # (the tools left out get the run through only when their file is the one missing)
+    tools = ", or set cassandra_install_tools: false in the inventory to leave the tools out" if all(
         k[3] for k in order) else ""
     return lines + ["WAY OUT  %s%s, then run again." % (put, tools)]
 

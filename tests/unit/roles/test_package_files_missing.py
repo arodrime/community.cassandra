@@ -50,7 +50,7 @@ def _check_tasks():
     return [found[name] for name in CHECK]
 
 
-def _run(tmp_path, compare, check=False, login=""):
+def _run(tmp_path, compare, check=False, login="", before=None):
     server = HTTPServer(("127.0.0.1", 0), _ToolsMissing)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -58,7 +58,8 @@ def _run(tmp_path, compare, check=False, login=""):
         variables = {"cassandra_install_url": url, "_base": url.rstrip("/"), "cassandra_install_username": "",
                      "cassandra_install_password": "", "cassandra_package_version": "5.0.2",
                      "cassandra_install_package_file": "{name}-{version}-1.noarch.rpm", "cassandra_install_tools": True,
-                     "_cassandra_install_files": ["cassandra-5.0.2-1.noarch.rpm", TOOLS], "_cassandra_compare": compare}
+                     "_cassandra_install_files": ["cassandra-5.0.2-1.noarch.rpm", TOOLS], "_cassandra_compare": compare,
+                     "_cassandra_install_before": before or {}}
         play = [{"hosts": "localhost", "gather_facts": False, "vars": variables, "tasks": _check_tasks() + [
             {"name": "Show the files noted", "ansible.builtin.debug": {"var": "_cassandra_install_files_missing"}}]}]
         (tmp_path / "play.yml").write_text(yaml.safe_dump(play))
@@ -75,7 +76,7 @@ def _run(tmp_path, compare, check=False, login=""):
 def test_the_compare_notes_the_file_and_goes_on(tmp_path):
     rc, out = _run(tmp_path, compare=True, check=True)
     assert rc == 0, out
-    assert "TASK [Stop where the source does not give a package file]" in out and "Their Cassandra" not in out
+    assert "TASK [Stop where the source does not give a package file]" in out and "WAY OUT" not in out
     assert "'file': '%s'" % TOOLS in out or "file: %s" % TOOLS in out, out
     assert "cassandra-5.0.2-1.noarch.rpm'" not in out.split("Show the files noted")[1]
 
@@ -156,3 +157,13 @@ def test_apply_config_refuses_it_before_any_change_drift_says_it():
     # the screen and the report pass it on
     assert "refused=_refused" in play["tasks"][0]["ansible.builtin.set_fact"]["_cassandra_drift_in_sync"]
     assert "refused=_refused" in play["tasks"][1]["ansible.builtin.debug"]["msg"]
+
+
+@pytest.mark.playbook
+@pytest.mark.skipif(HTTPServer is None, reason="Python 3")
+def test_tools_installed_in_another_release_get_no_tools_way_out(tmp_path):
+    # (audit B1: a release move; cassandra_install_tools false would leave the old tools next to the new cassandra)
+    rc, out = _run(tmp_path, compare=False, before={"cassandra-tools": [{"version": "5.0.1"}]})
+    assert rc != 0, out
+    said = " ".join(out.split())
+    assert "WAY OUT put that file there, then run again." in said and "leave the tools out" not in said, out

@@ -168,5 +168,5 @@ def test_another_answer_than_404_points_at_the_url_and_its_credentials():
         "  https://repo.example.com/cassandra/" + TOOLS,
         "Their Cassandra packages were not changed.",
         "WAY OUT  make the source give those files (cassandra_install_url, cassandra_install_username and"
-        " cassandra_install_password), or set cassandra_install_tools: false in the inventory to leave the tools out,"
-        " then run again."]
+        " cassandra_install_password), then run again."]
+    # (audit: the tools left out do not get the run through while another file is missing too)
