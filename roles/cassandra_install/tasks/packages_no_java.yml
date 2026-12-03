@@ -5,11 +5,7 @@
     _rpms: /var/tmp/cassandra-rpms
   block:
     - name: Install what Cassandra needs besides Java
-      ansible.builtin.package:
-        name: [procps-ng, python3, shadow-utils]
-        state: present
-      retries: 3
-      when: "['procps-ng', 'python3', 'shadow-utils'] | reject('in', _cassandra_install_before) | list | length > 0"
+      ansible.builtin.include_tasks: needs.yml
 
     - name: Start from an empty download directory
       ansible.builtin.file:

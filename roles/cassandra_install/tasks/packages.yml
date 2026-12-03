@@ -75,13 +75,8 @@
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
 
     - name: Install what Cassandra needs besides Java (RedHat)
-      ansible.builtin.package:
-        name: [procps-ng, python3, shadow-utils]
-        state: present
-      retries: 3
-      when:
-        - ansible_facts['os_family'] == 'RedHat'
-        - "['procps-ng', 'python3', 'shadow-utils'] | reject('in', _cassandra_install_before | default({})) | list | length > 0"
+      ansible.builtin.include_tasks: needs.yml
+      when: ansible_facts['os_family'] == 'RedHat'
 
     - name: Start from an empty download directory
       ansible.builtin.file:

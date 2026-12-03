@@ -1410,7 +1410,7 @@ dependency, like with a Java tarball):
    cassandra_install_username: reader              # if the mirror needs it
    cassandra_install_password: "{{ vault_cassandra_install_password }}"
 
-The OS packages Cassandra needs (procps-ng, python3, shadow-utils; python3.11 for cqlsh on RHEL 8) still come from the
+The OS packages Cassandra needs (procps-ng, shadow-utils, python3 but on RHEL 8; python3.11 for cqlsh on RHEL 8) still come from the
 hosts' OS repositories or their mirror. Files named otherwise than Apache's take ``cassandra_install_package_file``,
 and ``cassandra_install_checksums`` checks them (``sha256:...`` by file name): recommended, the package signatures
 are not checked with this method. For an upgrade, put the new version's

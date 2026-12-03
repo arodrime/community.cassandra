@@ -39,6 +39,19 @@
   ansible.builtin.set_fact:
     _cassandra_install_before: "{{ cassandra_install_packages_read | community.cassandra.cassandra_installed_packages }}"
 
+# The dnf module runs in the modules' Python and needs its dnf bindings there (EL 8 has them for its python3.6
+# only, which ansible-core 2.17 or later does not run): where they do not load, needs.yml runs the dnf command,
+# report.yml reads no candidate
+- name: Tell whether the dnf module loads here
+  ansible.builtin.command:
+    argv: ["{{ ansible_python_interpreter | default(ansible_facts['discovered_interpreter_python'] | default('/usr/bin/python3')) }}",
+           -c, import dnf]
+  register: cassandra_install_dnf_module
+  changed_when: false
+  failed_when: false
+  check_mode: false  # a read
+  when: ansible_facts['os_family'] == 'RedHat'
+
 - name: Java, the package or a tarball, as the default java
   ansible.builtin.import_tasks: java.yml
 

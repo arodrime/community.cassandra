@@ -43,3 +43,9 @@ _cassandra_java_link: "{{ cassandra_java_link | regex_replace('(?<=.)/+$', '') }
 # --check, or apply_config's compare (check_mode applied to the role, which ansible_check_mode does not tell:
 # _cassandra_compare): the role's tasks act as under --check
 _cassandra_install_check: "{{ ansible_check_mode or _cassandra_compare | default(false) | bool }}"
+
+# What the Cassandra packages need besides Java, installed without their dependencies (needs.yml): python3 (cqlsh)
+# but on EL 8, whose python3 is 3.6 (no module of ansible-core 2.17 or later runs on it, and its package can move
+# the python3 alternative): cqlsh_python.yml picks the Python cqlsh runs with there
+_cassandra_install_needs: >-
+  {{ ['procps-ng', 'shadow-utils'] + ([] if ansible_facts['distribution_major_version'] | default('') == '8' else ['python3']) }}

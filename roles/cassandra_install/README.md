@@ -33,8 +33,9 @@ Role Variables
   package files from `cassandra_install_url`, a plain directory of files (no
   repository metadata, e.g. a generic folder of a repository manager), and
   installs them without their Java dependency (`rpm -U --nodeps` with
-  procps-ng, python3 and shadow-utils on the RedHat family; `apt-get install`
-  of the files on Debian/Ubuntu, Java being a package or the local package of
+  procps-ng, shadow-utils and python3 (but on EL 8) on the RedHat family;
+  `apt-get install` of the files on Debian/Ubuntu, Java being a package or
+  the local package of
   a tarball). Only what is not installed in `cassandra_package_version`,
   which is then required, is downloaded; the files are removed after.
   `cassandra_install_package_file` names the files (Apache's names by
@@ -70,7 +71,10 @@ Role Variables
   and nodetool run. The Cassandra packages are then installed without a Java
   package: on Debian/Ubuntu a local `cassandra-java-tarball` package provides
   the Java they depend on; on the RedHat family they are installed with
-  `rpm --nodeps` (plus procps-ng, python3 and shadow-utils).
+  `rpm --nodeps` (plus procps-ng, shadow-utils and python3, but on EL 8,
+  whose python3 is 3.6: cqlsh gets its own Python there). Where the dnf
+  module does not load in the modules' Python (EL 8 with ansible-core 2.17 or
+  later), those are installed with the dnf command.
   `cassandra_java_version` must still name its major version (the `release`
   file of the unpacked Java, or of `cassandra_java_home`, is checked against
   it); `update_java` moves the nodes to a new tarball.

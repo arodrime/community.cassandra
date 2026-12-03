@@ -54,6 +54,7 @@
   when:
     - _cassandra_install_check
     - ansible_facts['os_family'] == 'RedHat'
+    - cassandra_install_dnf_module.rc | default(0) == 0  # (else: to install, no version read)
 
 - name: Keep the candidate versions
   ansible.builtin.set_fact:
@@ -71,6 +72,15 @@
       {%- endfor -%}
       {{ out }}
   when: _cassandra_install_check
+
+# (the dnf module not loaded: no version read, the packages said to install)
+- name: Keep the packages to install with no version read
+  ansible.builtin.set_fact:
+    _cassandra_install_candidates: >-
+      {{ dict(_cassandra_install_new | zip_longest([], fillvalue='to install')) | combine(_cassandra_install_candidates) }}
+  when:
+    - _cassandra_install_check
+    - cassandra_install_dnf_module.rc | default(0) != 0
 
 - name: Build the change list
   ansible.builtin.set_fact:

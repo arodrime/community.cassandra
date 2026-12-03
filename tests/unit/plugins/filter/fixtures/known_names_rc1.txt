@@ -541,6 +541,7 @@ cassandra_install_candidates_dnf	both
 cassandra_install_checksums	both
 cassandra_install_dnf_download	both
 cassandra_install_download	both
+cassandra_install_dnf_module	both
 cassandra_install_dsbulk	both
 cassandra_install_dsbulk_dir	both
 cassandra_install_dsbulk_download	both
