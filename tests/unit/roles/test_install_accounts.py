@@ -104,10 +104,11 @@ def test_a_group_absent_that_nothing_creates_is_refused_on_every_node_at_once(tm
     assert _msg(out) == [
         "REFUSED  users and groups  nothing was changed",
         "  group sitegrp (cassandra_group) is not on node1..node3",
-        "  nothing in this run creates it: the package creates the group cassandra only",
+        "  nothing in this run creates it",
+        "  the Cassandra package creates the group cassandra only",
         "  WAY OUT  set cassandra_group_gid (the collection then creates it with that",
-        "    gid), create group sitegrp on node1..node3, or fix cassandra_group, then",
-        "    run again."], out
+        "    gid), create group sitegrp on node1..node3, or set cassandra_group to a",
+        "    group the nodes have, then run again."], out
     assert log == []
 
 
@@ -122,8 +123,8 @@ def test_the_package_user_and_group_absent_before_the_package_go_through(tmp_pat
 def test_the_package_group_absent_once_the_package_is_installed_is_refused(tmp_path):
     rc, out, log = _preflight(tmp_path, {"node1": ([ROOT, CASSANDRA], True)})
     assert rc != 0, out
-    assert _msg(out)[1:3] == ["  group cassandra (cassandra_group) is not on node1",
-                              "  nothing in this run creates it: the Cassandra package is installed there"], out
+    assert _msg(out)[1:4] == ["  group cassandra (cassandra_group) is not on node1", "  nothing in this run creates it",
+                              "  the Cassandra package is installed there"], out
 
 
 @pytest.mark.playbook
@@ -135,9 +136,11 @@ def test_a_directory_group_counts_and_the_axonops_group_is_read(tmp_path):
     assert rc != 0, out
     assert _msg(out)[1:] == [
         "  group agents (cassandra_axonops_cassandra_group) is not on node1",
-        "  nothing in this run creates it: the package creates the group cassandra only",
-        "  WAY OUT  create group agents on node1, or fix",
-        "    cassandra_axonops_cassandra_group, then run again."], out
+        "  nothing in this run creates it",
+        "  the Cassandra package is installed there",
+        "  WAY OUT  create group agents on node1, or set",
+        "    cassandra_axonops_cassandra_group to a group the nodes have, then run",
+        "    again."], out
     rc, out, log = _preflight(tmp_path, {"node1": (entries, True)}, cassandra_group="sitegrp",
                               cassandra_axonops_enabled=True)
     assert rc == 0, out
@@ -151,14 +154,15 @@ def test_an_id_other_than_the_one_there_is_refused_and_nothing_changed(tmp_path)
     assert rc != 0, out
     assert _msg(out)[1:] == [
         "  group sitegrp (cassandra_group) has gid 4001 on node1, node2",
-        "  cassandra_group_gid asks for 4000: a gid is never changed, the files carry it",
-        '  WAY OUT  set cassandra_group_gid to "4001" (the gid it has), or to "" (each',
-        "    node keeps its own), then run again."], out
+        "  cassandra_group_gid asks for 4000",
+        "  an existing gid is never changed: files are owned by it",
+        '  WAY OUT  set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid',
+        "    asked: each node keeps the one it has), then run again."], out
     # the role on its own: the same stop, before Java and the packages, nothing run
     rc, out, log = _accounts(tmp_path, {"node1": (entries, True)}, cassandra_group="sitegrp", cassandra_group_gid=4000)
     assert rc != 0, out
-    assert _msg(out)[:2] == ["group sitegrp (cassandra_group) has gid 4001 on node1",
-                             "cassandra_group_gid asks for 4000: a gid is never changed, the files carry it"], out
+    assert _msg(out)[:3] == ["group sitegrp (cassandra_group) has gid 4001 on node1", "cassandra_group_gid asks for 4000",
+                             "an existing gid is never changed: files are owned by it"], out
     assert "Its Cassandra packages were not changed." in _msg(out), out
     assert log == []
 
@@ -210,9 +214,8 @@ def test_an_id_another_has_is_refused(tmp_path):
     assert rc != 0, out
     assert _msg(out)[1:] == [
         "  group sitegrp (cassandra_group) is not on node1",
-        "  gid 4000 (cassandra_group_gid) is the group others's there",
-        "  WAY OUT  set cassandra_group_gid to a gid no group has on node1, then run",
-        "    again."], out
+        "  gid 4000 (cassandra_group_gid) is already used by group others there",
+        "  WAY OUT  set cassandra_group_gid to a gid free on every node, then run again."], out
 
 
 def test_the_accounts_come_before_java_and_the_packages():

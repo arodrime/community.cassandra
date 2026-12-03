@@ -73,10 +73,9 @@ def cassandra_accounts_found(lines, wanted):
 
     A name absent: created when its id is asked (cassandra_user_uid, cassandra_group_gid) and the package is not
     installed yet (they are created before it), or by the package (the user and the group cassandra, the package not
-    installed yet), else refused; with the id asked, absent with that
-    id another's, or present with another id: refused (an id is never changed, the files on disk carry it). The user
-    created gets cassandra_group as its group (the group cassandra made first, as the package makes it, when that is
-    it and it is absent)."""
+    installed yet), else refused; with the id asked, absent with that id another's, or present with another id:
+    refused (an id is never changed: files are owned by it). The user created gets cassandra_group as its group (the
+    group cassandra made first, as the package makes it, when that is it and it is absent)."""
     found, package = _read(lines)
     refused, create, made, ids = [], [], set(), {}
     for kind in ("group", "user"):  # (the group first: the user created is given it)
@@ -103,10 +102,8 @@ def cassandra_accounts_found(lines, wanted):
             continue
         if kind == "user":
             group = _asked(wanted, "group")[1] or name
-            if (("group", group) not in made and not found.get("group:" + group)
-                    and group == PACKAGE and not package):
+            if ("group", group) not in made and not found.get("group:" + group) and group == PACKAGE:
                 create.append({"what": "group", "name": group, "id": ""})  # (as the package makes it)
-                made.add(("group", group))
             create.append({"what": "user", "name": name, "id": want, "group": group})
         else:
             create.append({"what": "group", "name": name, "id": want})
@@ -118,9 +115,11 @@ def cassandra_accounts_found(lines, wanted):
                     or (name == PACKAGE and not package)
                     or [r for r in refused if r["what"] == kind and r["name"] == name]):
                 continue
-            id_var = _KINDS[kind][2] if name == _asked(wanted, kind)[1] and not package else ""
+            # (the id option: offered before the package; asked for it once the package is there: said unused)
+            asked, mine = _asked(wanted, kind)
+            id_var = _KINDS[kind][2] if name == mine and (not package or asked != "") else ""
             refused.append({"what": kind, "name": name, "var": var, "id_var": id_var, "kind": "absent",
-                            "package": name == PACKAGE and package})
+                            "package": package})
     return {"refused": refused, "create": create, "ids": ids, "package": package}
 
 
@@ -133,21 +132,29 @@ def _said(r, nodes, ids):
                 'set %s to a number, or to "" (no %s asked)' % (r["id_var"], id_name))
     if r["kind"] == "other":
         have = sorted(set(i for i in ids if i))
-        keep = ('set %s to "%s" (the %s it has), or to "" (each node keeps its own)' % (r["id_var"], have[0], id_name)
-                if len(have) == 1 else 'set %s to "" (each node keeps its own)' % r["id_var"])
+        keep = 'or to "" (no %s asked: each node keeps the one it has)' % id_name
+        keep = ('set %s to "%s" (the %s it has), %s' % (r["id_var"], have[0], id_name, keep) if len(have) == 1
+                else "set %s %s" % (r["id_var"], keep[3:]))
         return (["%s has %s %s on %s" % (named, id_name, r["found"], nodes),
-                 "%s asks for %s: a %s is never changed, the files carry it" % (r["id_var"], r["want"], id_name)],
+                 "%s asks for %s" % (r["id_var"], r["want"]),
+                 "an existing %s is never changed: files are owned by it" % id_name],
                 keep)
     if r["kind"] == "taken":
         return (["%s is not on %s" % (named, nodes),
-                 "%s %s (%s) is the %s %s's there" % (id_name, r["want"], r["id_var"], r["what"], r["found"])],
-                "set %s to a %s no %s has on %s" % (r["id_var"], id_name, r["what"], nodes))
-    why = ("the Cassandra package is installed there" if r.get("package")
-           else "the package creates the %s %s only" % (r["what"], PACKAGE))
-    fix = "create %s %s on %s, or fix %s" % (r["what"], r["name"], nodes, r["var"])
+                 "%s %s (%s) is already used by %s %s there" % (id_name, r["want"], r["id_var"], r["what"], r["found"])],
+                "set %s to a %s free on every node" % (r["id_var"], id_name))
+    fix = "create %s %s on %s, or set %s to a %s the nodes have" % (r["what"], r["name"], nodes, r["var"], r["what"])
+    if r.get("package"):  # (the package there: it creates nothing more; an id asked creates only before it)
+        said = ["nothing in this run creates it", "the Cassandra package is installed there"]
+        if r.get("id_var"):
+            said.append("%s creates it only on a node without the package" % r["id_var"])
+        return ["%s is not on %s" % (named, nodes)] + said, fix
     if r.get("id_var"):
         fix = "set %s (the collection then creates it with that %s), %s" % (r["id_var"], id_name, fix)
-    return ["%s is not on %s" % (named, nodes), "nothing in this run creates it: " + why], fix
+    return (["%s is not on %s" % (named, nodes),
+             "nothing in this run creates it",
+             "the Cassandra package creates the %s %s only" % (r["what"], PACKAGE)],
+            fix)
 
 
 def cassandra_accounts_refusal(nodes, hostvars, unchanged=False):
@@ -155,9 +162,9 @@ def cassandra_accounts_refusal(nodes, hostvars, unchanged=False):
     fact each, the nodes of the same one together; then (unchanged) that their packages were not changed; the WAY OUT
     last (several: one a line). None refused: []. e.g.
     ["group dba (cassandra_group) is not on node1..node3",
-     "nothing in this run creates it: the package creates the group cassandra only",
+     "nothing in this run creates it", "the Cassandra package creates the group cassandra only",
      "WAY OUT  set cassandra_group_gid (the collection then creates it with that gid), create group dba on node1..node3,"
-     " or fix cassandra_group, then run again."]"""
+     " or set cassandra_group to a group the nodes have, then run again."]"""
     found, order, ids = {}, [], {}
     for node in nodes or []:
         accounts = (hostvars.get(node) or {}).get("_cassandra_accounts") or {}
@@ -177,7 +184,7 @@ def cassandra_accounts_refusal(nodes, hostvars, unchanged=False):
         if fix not in fixes:
             fixes.append(fix)
     if unchanged:
-        lines.append("%s Cassandra packages were not changed." % ("Its" if len(set(nodes or [])) == 1 else "Their"))
+        lines.append("%s Cassandra packages were not changed." % ("Its" if len(nodes or []) == 1 else "Their"))
     if len(fixes) == 1:
         return lines + ["WAY OUT  %s, then run again." % fixes[0]]
     return lines + ["WAY OUT  each of these, then run again:"] + ["  " + fix for fix in fixes]

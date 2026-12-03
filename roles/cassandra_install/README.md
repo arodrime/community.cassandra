@@ -59,20 +59,20 @@ Role Variables
   user and the group Cassandra runs as (`cassandra_user`, `cassandra_group`,
   `cassandra` by default), e.g. the same on every node of a site. Set, and
   that user or group absent on a node without the Cassandra package yet:
-  created with that id before Java and the packages, as the Cassandra package creates its own (a system user, home
-  `/var/lib/cassandra` not created, group `cassandra_group`; Debian:
-  shell `/usr/sbin/nologin`, as `adduser --system`), so the package keeps
-  it. Present with another id: the role stops before Java and the packages,
-  an id is never changed (the files on disk carry it). Empty: the one there,
-  else the one the package creates. The users and groups are read with
-  `getent`: one from a directory (LDAP, sssd) counts as there. With or
-  without them, a user or a group the roles use (`cassandra_user`,
-  `cassandra_group`, `cassandra_config_group`, the AxonOps agent's and
-  Medusa's) that is absent and that nothing in the run creates (the package
-  creates the user and the group `cassandra` only, on install only) stops
-  the role, and the playbooks' preflight refuses it before any change
-  (`--check` and `apply_config`'s compare too), naming the nodes and the way
-  out.
+  created with that id before Java and the packages, as the package creates
+  its own (a system user, home `/var/lib/cassandra` not created, group
+  `cassandra_group`; Debian: shell `/usr/sbin/nologin`, as
+  `adduser --system`), so the package keeps it. Present with another id: the
+  role stops before Java and the packages, an id is never changed (files are
+  owned by it). Empty: the one there, else the one the package creates. The
+  users and groups are read with `getent`: one from a directory (LDAP,
+  sssd) counts as there. With or without them, a user or a group the roles
+  use (`cassandra_user`, `cassandra_group`, `cassandra_config_group`, the
+  AxonOps agent's and Medusa's) that is absent and that nothing in the run
+  creates (the package creates the user and the group `cassandra` only, on
+  install only) stops the role, and the playbooks' preflight refuses it
+  before any change (`--check` and `apply_config`'s compare too), naming the
+  nodes and the way out.
 * `cassandra_packages` (default `cassandra`): package or list of packages;
   `cassandra-tools` is added unless `cassandra_install_tools` is `false`.
 * `cassandra_install_jemalloc` (default `true`): install jemalloc when

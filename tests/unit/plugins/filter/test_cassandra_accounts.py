@@ -47,7 +47,7 @@ def test_another_name_absent_is_refused_whatever_the_package():
         # (the package there: no id offered, a group is created before the packages only)
         assert found["refused"] == [{"what": "group", "name": "dba", "var": "cassandra_group",
                                      "id_var": "" if package else "cassandra_group_gid", "kind": "absent",
-                                     "package": False}]
+                                     "package": package}]
     # a name of another role's variable only: no id option to offer
     found = cassandra_accounts_found(_read("group:agents\t"), _wanted(groups=[["cassandra_axonops_cassandra_group",
                                                                                 "agents"]]))
@@ -124,9 +124,9 @@ def test_the_refusal_says_each_fact_once_with_its_nodes():
     nodes = ["node1", "node2", "node3"]
     assert cassandra_accounts_refusal(nodes, _nodes(found, *nodes)) == [
         "group dba (cassandra_group) is not on node1..node3",
-        "nothing in this run creates it: the package creates the group cassandra only",
+        "nothing in this run creates it", "the Cassandra package creates the group cassandra only",
         "WAY OUT  set cassandra_group_gid (the collection then creates it with that gid), create group dba on node1..node3,"
-        " or fix cassandra_group, then run again."]
+        " or set cassandra_group to a group the nodes have, then run again."]
     assert cassandra_accounts_refusal(nodes, {}) == []
     # the role on its own node
     lines = cassandra_accounts_refusal(["node1"], _nodes(found, "node1"), unchanged=True)
@@ -140,43 +140,42 @@ def test_several_refusals_one_way_out_a_line():
                                                     _wanted(user="svc", group="dba")), "n2"))
     assert cassandra_accounts_refusal(["n1", "n2"], hostvars) == [
         "group dba (cassandra_group) is not on n1",
-        "nothing in this run creates it: the package creates the group cassandra only",
+        "nothing in this run creates it", "the Cassandra package creates the group cassandra only",
         "user svc (cassandra_user) is not on n1, n2",
-        "nothing in this run creates it: the package creates the user cassandra only",
+        "nothing in this run creates it", "the Cassandra package creates the user cassandra only",
         "WAY OUT  each of these, then run again:",
         "  set cassandra_group_gid (the collection then creates it with that gid), create group dba on n1, or"
-        " fix cassandra_group",
+        " set cassandra_group to a group the nodes have",
         "  set cassandra_user_uid (the collection then creates it with that uid), create user svc on n1, n2,"
-        " or fix cassandra_user"]
+        " or set cassandra_user to a user the nodes have"]
 
 
 def test_the_package_ones_once_it_is_installed_say_so():
     found = cassandra_accounts_found(_read("passwd:cassandra\tcassandra:x:9:9::/:/x", "group:cassandra\t", package=True),
                                      _wanted())
-    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1"))[1] == (
-        "nothing in this run creates it: the Cassandra package is installed there")
+    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1"))[1:3] == [
+        "nothing in this run creates it", "the Cassandra package is installed there"]
 
 
 def test_another_id_offers_the_one_there_only_when_every_node_has_it():
     def found(gid):
         return cassandra_accounts_found(_read("group:dba\tdba:x:%s:" % gid), _wanted(group="dba", gid="4000"))
     same = cassandra_accounts_refusal(["n1", "n2"], dict(_nodes(found(4001), "n1"), **_nodes(found(4001), "n2")))
-    assert same == ["group dba (cassandra_group) has gid 4001 on n1, n2",
-                    "cassandra_group_gid asks for 4000: a gid is never changed, the files carry it",
-                    'WAY OUT  set cassandra_group_gid to "4001" (the gid it has), or to "" (each node keeps its own),'
-                    " then run again."]
+    assert same == ["group dba (cassandra_group) has gid 4001 on n1, n2", "cassandra_group_gid asks for 4000",
+                    "an existing gid is never changed: files are owned by it",
+                    'WAY OUT  set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid asked: each node keeps the one it has), then run again.']
     # (a node with the gid asked: offering the other would refuse it next)
     mixed = cassandra_accounts_refusal(["n1", "n2"], dict(_nodes(found(4001), "n1"), **_nodes(found(4000), "n2")))
-    assert mixed == ["group dba (cassandra_group) has gid 4001 on n1",
-                     "cassandra_group_gid asks for 4000: a gid is never changed, the files carry it",
-                     'WAY OUT  set cassandra_group_gid to "" (each node keeps its own), then run again.']
+    assert mixed == ["group dba (cassandra_group) has gid 4001 on n1", "cassandra_group_gid asks for 4000",
+                     "an existing gid is never changed: files are owned by it",
+                     'WAY OUT  set cassandra_group_gid to "" (no gid asked: each node keeps the one it has), then run again.']
 
 
 def test_the_other_refusals_said():
     taken = cassandra_accounts_found(_read("passwd:cassandra\t", "uid:4001\tbob:x:4001:1::/:/x"), _wanted(uid="4001"))
     assert cassandra_accounts_refusal(["n1"], _nodes(taken, "n1")) == [
-        "user cassandra (cassandra_user) is not on n1", "uid 4001 (cassandra_user_uid) is the user bob's there",
-        "WAY OUT  set cassandra_user_uid to a uid no user has on n1, then run again."]
+        "user cassandra (cassandra_user) is not on n1", "uid 4001 (cassandra_user_uid) is already used by user bob there",
+        "WAY OUT  set cassandra_user_uid to a uid free on every node, then run again."]
     invalid = cassandra_accounts_found(_read(), _wanted(uid="x1"))
     assert cassandra_accounts_refusal(["n1"], _nodes(invalid, "n1")) == [
         'cassandra_user_uid is "x1" for n1: a uid is a number up to 2147483647',
@@ -193,8 +192,8 @@ def test_the_same_way_out_said_once():
     def found(gid):
         return cassandra_accounts_found(_read("group:dba\tdba:x:%s:" % gid), _wanted(group="dba", gid="4000"))
     lines = cassandra_accounts_refusal(["n1", "n2"], dict(_nodes(found(4001), "n1"), **_nodes(found(4002), "n2")))
-    assert lines[-1] == 'WAY OUT  set cassandra_group_gid to "" (each node keeps its own), then run again.'
-    assert len([x for x in lines if x.startswith("WAY OUT")]) == 1 and len(lines) == 5
+    assert lines[-1] == 'WAY OUT  set cassandra_group_gid to "" (no gid asked: each node keeps the one it has), then run again.'
+    assert len([x for x in lines if x.startswith("WAY OUT")]) == 1 and len(lines) == 7
 
 
 def test_an_empty_name_is_not_read():
@@ -203,11 +202,29 @@ def test_an_empty_name_is_not_read():
 
 
 def test_an_id_asked_creates_only_before_the_package():
-    # (a node that has the package: no run creates it there, e.g. cleanup, rolling_restart; refused, no id offered)
+    # (a node that has the package: no run creates it there, e.g. cleanup, rolling_restart; refused, the id said
+    # unused, no id offered)
     found = cassandra_accounts_found(_read("group:dba\t", "gid:4000\t", "passwd:cassandra\tcassandra:x:9:9::/:/x",
                                            package=True), _wanted(group="dba", gid="4000"))
     assert found["create"] == []
-    assert found["refused"] == [{"what": "group", "name": "dba", "var": "cassandra_group", "id_var": "",
-                                 "kind": "absent", "package": False}]
-    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1"))[-1] == (
-        "WAY OUT  create group dba on n1, or fix cassandra_group, then run again.")
+    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1")) == [
+        "group dba (cassandra_group) is not on n1", "nothing in this run creates it",
+        "the Cassandra package is installed there", "cassandra_group_gid creates it only on a node without the package",
+        "WAY OUT  create group dba on n1, or set cassandra_group to a group the nodes have, then run again."]
+
+
+def test_the_largest_id_is_taken():
+    found = cassandra_accounts_found(_read("passwd:cassandra\t", "group:cassandra\tcassandra:x:9:"),
+                                     _wanted(uid="2147483647"))
+    assert found["refused"] == [] and found["create"][0]["id"] == "2147483647"
+
+
+def test_a_node_without_the_group_leaves_the_one_offered_to_the_others():
+    # (n2 has no group dba yet: its empty id is no gid of its own)
+    other = cassandra_accounts_found(_read("group:dba\tdba:x:4001:"), _wanted(group="dba", gid="4000"))
+    absent = cassandra_accounts_found(_read("group:dba\t", "gid:4000\t"), _wanted(group="dba", gid="4000"))
+    assert absent["refused"] == [] and absent["create"] == [{"what": "group", "name": "dba", "id": "4000"}]
+    lines = cassandra_accounts_refusal(["n1", "n2"], dict(_nodes(other, "n1"), **_nodes(absent, "n2")))
+    assert lines[-1].startswith('WAY OUT  set cassandra_group_gid to "4001" (the gid it has)'), lines
+    assert cassandra_accounts_refusal(["n1", "n2"], _nodes(other, "n1", "n2"), unchanged=True)[-2] == (
+        "Their Cassandra packages were not changed.")

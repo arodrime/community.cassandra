@@ -50,9 +50,10 @@ cassandra_install_checksums: {}
 # cassandra_group: "cassandra" by default), e.g. the same on every node of a
 # site. Set, and that user or group absent on a node without the Cassandra
 # package yet: created with that id before Java and the packages (the
-# Cassandra package then keeps it); present with another id: refused, never
-# changed (the files on disk carry it). "" (default): the one there, else the one the Cassandra package creates (the user and the
-# group cassandra only: another name absent is refused before any change).
+# package then keeps it). Present with another id: refused, never changed
+# (files are owned by it). "" (default): the one there, else the one the
+# Cassandra package creates (the user and the group cassandra only: another
+# name absent is refused before any change).
 cassandra_user_uid: ""
 cassandra_group_gid: ""
 
