@@ -196,6 +196,13 @@ def test_a_failed_download_is_noted_its_url_and_words_masked():
     sums = cassandra_download_missing({"status_code": 404, "url": "https://u:********@repo.example.com/SUMS?x=1"},
                                       "dsbulk 1.11.0", "https://repo.example.com/d.tar.gz", DSBULK_FIX)[0]
     assert sums["url"] == "https://****@repo.example.com/SUMS?****"
+    assert cassandra_source_missing_stop(["db1"], {"db1": {"_cassandra_source_missing": [sums]}})[:3] == [
+        "dsbulk 1.11.0 to install on db1", "the source answered HTTP 404 for its checksum:",
+        "  https://****@repo.example.com/SUMS?****"]
+    # its own URL, the login masked by get_url: the answer for it
+    own = cassandra_download_missing({"status_code": 404, "url": "https://u:********@repo.example.com/d.tar.gz"},
+                                     "dsbulk 1.11.0", "https://u:pw@repo.example.com/d.tar.gz", DSBULK_FIX)[0]
+    assert "answer" not in own and own["url"] == "https://****@repo.example.com/d.tar.gz"
 
 
 def test_each_thing_missing_says_its_own_way_out_in_one_line():

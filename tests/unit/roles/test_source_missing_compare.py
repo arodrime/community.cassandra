@@ -82,12 +82,12 @@ def _jar(url, tmp_path):
 CASES = {
     "dsbulk": (_dsbulk, "dsbulk 1.11.0", "dsbulk-1.11.0.tar.gz",
                "check cassandra_dsbulk_url and cassandra_dsbulk_checksum (or set cassandra_dsbulk_install to false)",
-               "dsbulk 1.11.0 could not be downloaded from http://****@127.0.0.1:PORT/src/dsbulk-1.11.0.tar.gz:"
+               "dsbulk 1.11.0 could not be downloaded from http://****@127.0.0.1:PORT/src/dsbulk-1.11.0.tar.gz?****:"
                " HTTP 404, Not Found. dsbulk was not installed. Check cassandra_dsbulk_url and"
                " cassandra_dsbulk_checksum (or set cassandra_dsbulk_install to false), then run again."),
     "java": (_java, "the Java 17 tarball", "jdk-17.tar.gz",
              "check that URL (cassandra_java_tarball, or the cassandra_java_tarballs entry of Java 17) and its checksum",
-             "The Java tarball could not be downloaded from http://****@127.0.0.1:PORT/src/jdk-17.tar.gz: HTTP 404,"
+             "The Java tarball could not be downloaded from http://****@127.0.0.1:PORT/src/jdk-17.tar.gz?****: HTTP 404,"
              " Not Found. Nothing was unpacked. Check that URL (cassandra_java_tarball, or the cassandra_java_tarballs"
              " entry of Java 17) and its checksum, then run again."),
     "jar": (_jar, "jmx_prometheus_javaagent-1.0.1.jar", "jmx_prometheus_javaagent-1.0.1.jar",
@@ -105,6 +105,9 @@ def _run(tmp_path, case, compare):
     try:
         url = "http://reader:s3cret@127.0.0.1:%d/src/" % server.server_port
         block, variables = CASES[case][0](url, tmp_path)
+        for name in ("cassandra_dsbulk_url", "cassandra_java_tarball", "cassandra_prometheus_exporter_url"):
+            if name in variables:  # (a signature: masked too)
+                variables[name] += "?sig=t0ken"
         variables.update({"cassandra_install_username": "", "cassandra_install_password": ""})
         if compare is not None:  # (None: not set, a role run on its own)
             variables["_cassandra_compare"] = compare
@@ -128,11 +131,11 @@ def test_the_compare_notes_what_the_source_does_not_give_and_goes_on(tmp_path, c
     assert rc == 0, out
     shown = out.split("Show what the source does not give")[1]
     what, file, fix = CASES[case][1:4]
-    assert ('{\\"file\\": \\"%s\\", \\"url\\": \\"http://****@127.0.0.1:PORT/src/%s\\", \\"status\\": 404, '
+    assert ('{\\"file\\": \\"%s\\", \\"url\\": \\"http://****@127.0.0.1:PORT/src/%s?****\\", \\"status\\": 404, '
             '\\"said\\": \\"Not Found\\", \\"fix\\": \\"%s\\"}' % (what, file, fix)) in shown, out
-    assert "s3cret" not in out
+    assert "s3cret" not in out and "t0ken" not in out
     # a 404 is an answer: asked once, no retry (the owner: no automatic retry of these checks)
-    assert _Missing.asked == ["/src/" + file], _Missing.asked
+    assert _Missing.asked == ["/src/%s?sig=t0ken" % file], _Missing.asked
 
 
 @pytest.mark.playbook
@@ -144,7 +147,7 @@ def test_any_other_run_keeps_its_stop_with_why_and_the_way_out(tmp_path, case, c
     assert rc != 0, out
     said = " ".join(out.split())
     assert CASES[case][4] in said, out
-    assert "Show what the source does not give" not in out and "s3cret" not in out
+    assert "Show what the source does not give" not in out and "s3cret" not in out and "t0ken" not in out
     # (not noted there: nothing reads the record outside apply_config's compare)
     assert re.search(r"TASK \[Note [^]]*\] \**\nskipping: \[localhost\]", out), out
 

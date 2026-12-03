@@ -115,8 +115,11 @@ def cassandra_download_missing(failed, file, url, fix):
     status = int(failed.get("status_code", 0) or 0)
     said = str(failed.get("response") or failed.get("msg") or "nothing said")
     said = re.sub(r"^HTTP Error [0-9]+: ", "", said).strip().rstrip(".")
-    return [{"file": str(file), "url": cassandra_url_masked(failed.get("url") or url), "status": status,
-             "said": cassandra_url_masked(said), "fix": str(fix)}]
+    entry = {"file": str(file), "url": cassandra_url_masked(failed.get("url") or url), "status": status,
+             "said": cassandra_url_masked(said), "fix": str(fix)}
+    if status > 0 and entry["url"] != cassandra_url_masked(url):  # (its checksum's URL, read first)
+        entry["answer"] = "the source answered HTTP %d for its checksum:" % status
+    return [entry]
 
 
 def _answer(entry):
