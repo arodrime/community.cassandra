@@ -70,9 +70,9 @@ def test_the_compare_notes_them_and_runs_no_package_module(tmp_path):
     assert '\\"item\\": \\"package shadow-utils\\", \\"before\\": \\"absent\\", \\"after\\": \\"to install\\"' in notes, out
     assert "package procps-ng" not in notes  # (installed)
     # apply_config refuses it before any change, drift says it (the record of what it cannot get)
-    assert ('\\"file\\": \\"package shadow-utils\\", \\"fix\\": \\"install it with dnf on those nodes: dnf install'
-            ' shadow-utils\\", \\"answer\\": \\"no Python the dnf module runs with on those nodes (with the dnf'
-            ' bindings, 3.8 or later)\\"') in notes, out
+    assert ('\\"file\\": \\"package shadow-utils\\", \\"fix\\": \\"dnf install shadow-utils on {nodes}\\",'
+            ' \\"answer\\": \\"no Python the dnf module runs with there (with the dnf bindings, 3.8 or'
+            ' later)\\"') in notes, out
 
 
 @pytest.mark.playbook
@@ -128,6 +128,9 @@ def test_the_dnf_module_is_looked_for_as_it_looks_for_a_python(tmp_path):
     # runs: EL 9 with a python3.12 for the modules has its dnf in /usr/bin/python3 (3.9), which the module uses)
     probe, run = _probe(tmp_path, modules_python_ok=True)
     assert run.returncode == 0, run
+    # (the modules' Python one of the others, e.g. platform-python under ansible-core 2.16: tried once)
+    assert render(probe["vars"]["_pythons"], ansible_facts={"python": {"executable": "/usr/libexec/platform-python"}}) == [
+        "/usr/libexec/platform-python", "/usr/bin/python3"]
     assert probe["check_mode"] is False and probe["failed_when"] is False
     assert probe["when"] == "ansible_facts['pkg_mgr'] | default('') == 'dnf'"  # (yum, dnf5: not this module)
     assert "sys.version_info < (3, 8)" in render(probe["ansible.builtin.shell"], _pythons=[], _least="3, 8")
@@ -203,9 +206,11 @@ def test_the_refusal_names_each_package_once_with_its_nodes():
         rendered[node] = {"_cassandra_source_missing": record}
     assert cassandra_source_missing_stop(["node1", "node2", "node3"], rendered) == [
         "package procps-ng to install on node1",
-        "no Python the dnf module runs with on those nodes (with the dnf bindings, 3.8 or later)",
+        "no Python the dnf module runs with there (with the dnf bindings, 3.8 or later)",
         "package shadow-utils to install on node1..node3",
-        "no Python the dnf module runs with on those nodes (with the dnf bindings, 3.8 or later)",
         "WAY OUT  each of these, then run again:",
-        "  install it with dnf on those nodes: dnf install procps-ng",
-        "  install it with dnf on those nodes: dnf install shadow-utils"]
+        "  dnf install procps-ng on node1",
+        "  dnf install shadow-utils on node1..node3"]
+    # one node, one package: its own way out
+    assert cassandra_source_missing_stop(["node2"], rendered)[-1] == (
+        "WAY OUT  dnf install shadow-utils on node2, then run again.")

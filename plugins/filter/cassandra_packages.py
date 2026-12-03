@@ -136,7 +136,8 @@ def cassandra_source_missing_stop(nodes, hostvars, unchanged=False):
     """The nodes, their hostvars (_cassandra_source_missing: what the source does not give, noted by apply_config's
     compare: cassandra_package_files_missing's, cassandra_download_missing's, or {file, answer, fix}) -> the lines
     that say it, a fact each: what and the nodes, the answer, its URL; then (unchanged) that their packages were not
-    changed; the WAY OUT last (a package file's, else the entry's fix; several: one a line). None missing: []. e.g.
+    changed; the WAY OUT last (a package file's, else the entry's fix, {nodes} in it the nodes of its line; several:
+    one a line); an answer with no URL said once for the lines that follow with the same one. None missing: []. e.g.
     ["cassandra-tools-5.0.2-1.noarch.rpm to install on node1..node9", "the source answered HTTP 404 for it:",
      "  https://repo.example.com/cassandra/cassandra-tools-5.0.2-1.noarch.rpm",
      "WAY OUT  put that file there, or set cassandra_install_tools: false in the inventory to leave the tools out,"
@@ -151,16 +152,20 @@ def cassandra_source_missing_stop(nodes, hostvars, unchanged=False):
             found.setdefault(key, []).append(str(node))
     if not order:
         return []
-    lines = []
+    lines, said = [], None
     for key in order:
         file, url, answer = key[:3]
-        lines += ["%s to install on %s" % (file, out.nodes(found[key])), answer] + (["  " + url] if url else [])
+        lines.append("%s to install on %s" % (file, out.nodes(found[key])))
+        # (an answer with no URL under it said once for the lines that follow with the same one)
+        lines += ([answer] if url or answer != said else []) + (["  " + url] if url else [])
+        said = None if url else answer
     if unchanged:
         lines.append("%s Cassandra packages were not changed." % ("Its" if len(set(nodes or [])) == 1 else "Their"))
     others = []
-    for key in order:
-        if key[5] is not None and key[5] not in others:
-            others.append(key[5])
+    for key in order:  # ({nodes} in a fix: the nodes of its line)
+        fix = key[5] if key[5] is None else key[5].replace("{nodes}", out.nodes(found[key]))
+        if fix is not None and fix not in others:
+            others.append(fix)
     fixes = []
     # the package files' (no fix of their own): named when other things are missing too
     files = [k for k in order if k[5] is None]
