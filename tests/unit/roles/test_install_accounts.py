@@ -106,7 +106,8 @@ def test_a_group_absent_that_nothing_creates_is_refused_on_every_node_at_once(tm
         "  group sitegrp (cassandra_group) is not on node1..node3",
         "  nothing in this run creates it: the package creates the group cassandra only",
         "  WAY OUT  set cassandra_group_gid (the collection then creates it with that",
-        "    gid), create it on node1..node3, or fix cassandra_group, then run again."], out
+        "    gid), create group sitegrp on node1..node3, or fix cassandra_group, then",
+        "    run again."], out
     assert log == []
 
 
@@ -135,8 +136,8 @@ def test_a_directory_group_counts_and_the_axonops_group_is_read(tmp_path):
     assert _msg(out)[1:] == [
         "  group agents (cassandra_axonops_cassandra_group) is not on node1",
         "  nothing in this run creates it: the package creates the group cassandra only",
-        "  WAY OUT  create it on node1, or fix cassandra_axonops_cassandra_group, then",
-        "    run again."], out
+        "  WAY OUT  create group agents on node1, or fix",
+        "    cassandra_axonops_cassandra_group, then run again."], out
     rc, out, log = _preflight(tmp_path, {"node1": (entries, True)}, cassandra_group="sitegrp",
                               cassandra_axonops_enabled=True)
     assert rc == 0, out

@@ -144,7 +144,7 @@ def _said(r, nodes, ids):
                 "set %s to a %s no %s has on %s" % (r["id_var"], id_name, r["what"], nodes))
     why = ("the Cassandra package is installed there" if r.get("package")
            else "the package creates the %s %s only" % (r["what"], PACKAGE))
-    fix = "create it on %s, or fix %s" % (nodes, r["var"])
+    fix = "create %s %s on %s, or fix %s" % (r["what"], r["name"], nodes, r["var"])
     if r.get("id_var"):
         fix = "set %s (the collection then creates it with that %s), %s" % (r["id_var"], id_name, fix)
     return ["%s is not on %s" % (named, nodes), "nothing in this run creates it: " + why], fix
@@ -156,7 +156,7 @@ def cassandra_accounts_refusal(nodes, hostvars, unchanged=False):
     last (several: one a line). None refused: []. e.g.
     ["group dba (cassandra_group) is not on node1..node3",
      "nothing in this run creates it: the package creates the group cassandra only",
-     "WAY OUT  set cassandra_group_gid (the collection then creates it with that gid), create it on node1..node3,"
+     "WAY OUT  set cassandra_group_gid (the collection then creates it with that gid), create group dba on node1..node3,"
      " or fix cassandra_group, then run again."]"""
     found, order, ids = {}, [], {}
     for node in nodes or []:

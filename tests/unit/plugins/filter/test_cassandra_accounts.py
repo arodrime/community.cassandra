@@ -125,7 +125,7 @@ def test_the_refusal_says_each_fact_once_with_its_nodes():
     assert cassandra_accounts_refusal(nodes, _nodes(found, *nodes)) == [
         "group dba (cassandra_group) is not on node1..node3",
         "nothing in this run creates it: the package creates the group cassandra only",
-        "WAY OUT  set cassandra_group_gid (the collection then creates it with that gid), create it on node1..node3,"
+        "WAY OUT  set cassandra_group_gid (the collection then creates it with that gid), create group dba on node1..node3,"
         " or fix cassandra_group, then run again."]
     assert cassandra_accounts_refusal(nodes, {}) == []
     # the role on its own node
@@ -144,10 +144,10 @@ def test_several_refusals_one_way_out_a_line():
         "user svc (cassandra_user) is not on n1, n2",
         "nothing in this run creates it: the package creates the user cassandra only",
         "WAY OUT  each of these, then run again:",
-        "  set cassandra_group_gid (the collection then creates it with that gid), create it on n1, or fix"
-        " cassandra_group",
-        "  set cassandra_user_uid (the collection then creates it with that uid), create it on n1, n2, or fix"
-        " cassandra_user"]
+        "  set cassandra_group_gid (the collection then creates it with that gid), create group dba on n1, or"
+        " fix cassandra_group",
+        "  set cassandra_user_uid (the collection then creates it with that uid), create user svc on n1, n2,"
+        " or fix cassandra_user"]
 
 
 def test_the_package_ones_once_it_is_installed_say_so():
@@ -210,4 +210,4 @@ def test_an_id_asked_creates_only_before_the_package():
     assert found["refused"] == [{"what": "group", "name": "dba", "var": "cassandra_group", "id_var": "",
                                  "kind": "absent", "package": False}]
     assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1"))[-1] == (
-        "WAY OUT  create it on n1, or fix cassandra_group, then run again.")
+        "WAY OUT  create group dba on n1, or fix cassandra_group, then run again.")
