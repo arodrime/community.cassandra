@@ -79,10 +79,12 @@
             _cassandra_source_missing: >-
               {{ _cassandra_source_missing | default([])
                  + ansible_failed_result | community.cassandra.cassandra_download_missing(
-                     'the Java ' ~ cassandra_java_version ~ ' tarball', cassandra_java_tarball,
-                     'check that URL (cassandra_java_tarball, or the cassandra_java_tarballs entry of Java '
-                     ~ cassandra_java_version ~ ') and its checksum') }}
+                     'the Java ' ~ cassandra_java_version ~ ' tarball', cassandra_java_tarball, _fix) }}
           when: _cassandra_compare | default(false) | bool
+          vars:
+            _fix: >-
+              check that URL (cassandra_java_tarball, or the cassandra_java_tarballs entry of
+              Java {{ cassandra_java_version }}) and its checksum
 
         # what was asked (the URL, a login or query in it masked) and what came back
         # (the node is named by the line of its failure: not again in the message)

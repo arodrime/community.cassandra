@@ -162,6 +162,8 @@ def test_apply_config_refuses_it_before_any_change_drift_says_it():
     # the screen and the report pass it on
     assert "refused=_refused" in play["tasks"][0]["ansible.builtin.set_fact"]["_cassandra_drift_in_sync"]
     assert "refused=_refused" in play["tasks"][1]["ansible.builtin.debug"]["msg"]
+    # (the run report's status: what apply_config would refuse counted)
+    assert "cassandra_drift_verdict(_stops, _compared, refused=_refused)" in play["vars"]["_verdict"]
 
 
 @pytest.mark.playbook

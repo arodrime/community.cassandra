@@ -107,15 +107,16 @@ def cassandra_package_files_missing(checked, url, tools_file=""):
 
 def cassandra_download_missing(failed, file, url, fix):
     """A download that failed under apply_config's compare (ansible_failed_result of get_url, check mode: a HEAD
-    request), what it is (e.g. "dsbulk 1.11.0"), its URL, the way out (without ", then run again.") -> [the entry
-    of _cassandra_source_missing]: its URL and what the request said masked; status 0 when get_url gave none (no
-    answer, or an error of its own, e.g. a checksum not found)."""
+    request), what it is (e.g. "dsbulk 1.11.0"), its URL (the result's own first: the one that failed, a checksum
+    URL read first), the way out (without ", then run again.") -> [the entry of _cassandra_source_missing]: its URL
+    and what the request said masked; status 0 when get_url gave none (no answer, or an error of its own, e.g. a
+    checksum not found)."""
     failed = failed or {}
     status = int(failed.get("status_code", 0) or 0)
     said = str(failed.get("response") or failed.get("msg") or "nothing said")
     said = re.sub(r"^HTTP Error [0-9]+: ", "", said).strip().rstrip(".")
-    return [{"file": str(file), "url": cassandra_url_masked(url), "status": status, "said": cassandra_url_masked(said),
-             "fix": str(fix)}]
+    return [{"file": str(file), "url": cassandra_url_masked(failed.get("url") or url), "status": status,
+             "said": cassandra_url_masked(said), "fix": str(fix)}]
 
 
 def _answer(entry):

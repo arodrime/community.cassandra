@@ -264,6 +264,17 @@ def test_worth_a_look_on_the_screen_after_between_nodes():
     assert titles[-3:] == ["BETWEEN NODES", "WORTH A LOOK", "OFF STOCK"]
 
 
+
+def test_the_screen_title_says_not_in_sync_when_apply_config_would_refuse():
+    # (a Java tarball or the exporter's jar a source does not give, on nodes otherwise in sync: not "in sync")
+    shown = sections(every(), width="terminal", reads={})
+    nodes = [{"name": n, "compared": True} for n in ("db1", "db2", "db3")]
+    refused = ["the Java 17 tarball to install on db1..db3", "WAY OUT  check that URL, then run again."]
+    assert cassandra_drift_screen(shown, nodes, [], COMMAND, "prod")[0].endswith("  in sync")
+    lines = cassandra_drift_screen(shown, nodes, [], COMMAND, "prod", refused=refused)
+    assert lines[0].endswith("  not in sync") and lines[3] == "NOT IN SYNC  apply_config would stop before any change"
+
+
 # --- the values ---------------------------------------------------------------------------------------------------
 
 class Broken(dict):

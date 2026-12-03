@@ -57,9 +57,10 @@
             _cassandra_source_missing: >-
               {{ _cassandra_source_missing | default([])
                  + ansible_failed_result | community.cassandra.cassandra_download_missing(
-                     'dsbulk ' ~ cassandra_dsbulk_version, cassandra_dsbulk_url,
-                     'check cassandra_dsbulk_url and cassandra_dsbulk_checksum (or set cassandra_dsbulk_install to false)') }}
+                     'dsbulk ' ~ cassandra_dsbulk_version, cassandra_dsbulk_url, _fix) }}
           when: _cassandra_compare | default(false) | bool
+          vars:
+            _fix: check cassandra_dsbulk_url and cassandra_dsbulk_checksum (or set cassandra_dsbulk_install to false)
 
         - name: Stop on the failed dsbulk download
           ansible.builtin.fail:

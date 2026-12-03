@@ -135,10 +135,12 @@
         _cassandra_source_missing: >-
           {{ _cassandra_source_missing | default([])
              + ansible_failed_result | community.cassandra.cassandra_download_missing(
-                 _cassandra_config_exporter_jar | basename, cassandra_prometheus_exporter_url,
-                 'fix cassandra_prometheus_exporter_url or cassandra_prometheus_exporter_checksum (set both with'
-                 ~ ' cassandra_prometheus_exporter_version), or put the jar there') }}
+                 _cassandra_config_exporter_jar | basename, cassandra_prometheus_exporter_url, _fix) }}
       when: _cassandra_compare | default(false) | bool
+      vars:
+        _fix: >-
+          fix cassandra_prometheus_exporter_url or cassandra_prometheus_exporter_checksum (set both with
+          cassandra_prometheus_exporter_version), or put the jar there
 
     - name: Stop where the jar could not be downloaded
       ansible.builtin.fail:

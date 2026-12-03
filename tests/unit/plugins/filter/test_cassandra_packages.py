@@ -192,6 +192,10 @@ def test_a_failed_download_is_noted_its_url_and_words_masked():
     assert said["status"] == 0 and said["said"] == (
         "Unable to find a checksum for file 'd.tar.gz' in 'https://****@repo.example.com/SUMS'")
     assert cassandra_download_missing(None, "x", "", "f")[0]["said"] == "nothing said"
+    # (a checksum given as a URL is read first: its URL is the one that failed, said as such)
+    sums = cassandra_download_missing({"status_code": 404, "url": "https://u:********@repo.example.com/SUMS?x=1"},
+                                      "dsbulk 1.11.0", "https://repo.example.com/d.tar.gz", DSBULK_FIX)[0]
+    assert sums["url"] == "https://****@repo.example.com/SUMS?****"
 
 
 def test_each_thing_missing_says_its_own_way_out_in_one_line():
