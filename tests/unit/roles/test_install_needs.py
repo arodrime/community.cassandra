@@ -70,7 +70,7 @@ def test_the_compare_notes_them_and_runs_no_package_module(tmp_path):
     assert '\\"item\\": \\"package shadow-utils\\", \\"before\\": \\"absent\\", \\"after\\": \\"to install\\"' in notes, out
     assert "package procps-ng" not in notes  # (installed)
     # apply_config refuses it before any change, drift says it (the record of what it cannot get)
-    assert ('\\"file\\": \\"package shadow-utils\\", \\"fix\\": \\"dnf install shadow-utils on {nodes}\\",'
+    assert ('\\"file\\": \\"package shadow-utils\\", \\"fix\\": \\"on {nodes}: dnf install shadow-utils\\",'
             ' \\"answer\\": \\"no Python the dnf module runs with there (with the dnf bindings, 3.8 or'
             ' later)\\"') in notes, out
 
@@ -208,9 +208,10 @@ def test_the_refusal_names_each_package_once_with_its_nodes():
         "package procps-ng to install on node1",
         "no Python the dnf module runs with there (with the dnf bindings, 3.8 or later)",
         "package shadow-utils to install on node1..node3",
+        "no Python the dnf module runs with there (with the dnf bindings, 3.8 or later)",
         "WAY OUT  each of these, then run again:",
-        "  dnf install procps-ng on node1",
-        "  dnf install shadow-utils on node1..node3"]
+        "  on node1: dnf install procps-ng",
+        "  on node1..node3: dnf install shadow-utils"]
     # one node, one package: its own way out
     assert cassandra_source_missing_stop(["node2"], rendered)[-1] == (
-        "WAY OUT  dnf install shadow-utils on node2, then run again.")
+        "WAY OUT  on node2: dnf install shadow-utils, then run again.")

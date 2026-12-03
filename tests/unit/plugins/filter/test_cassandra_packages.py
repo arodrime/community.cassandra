@@ -253,3 +253,14 @@ def test_drift_says_a_refusal_on_nodes_otherwise_in_sync():
     assert not [x for x in lines if "nothing to apply" in x] and "    " + refused[0] in lines
     assert cassandra_drift_verdict(nodes, [], refused=refused) == "apply_config would stop before any change"
     assert cassandra_drift_sync(nodes, [], "CMD", screen=True)[0] == "IN SYNC"
+
+
+def test_each_line_says_its_own_answer():
+    # (audit: an answer said once for the lines after it left the nodes of those lines with no reason)
+    release = {"answer": "dnf did not list it: nothing listed.", "fix": "add that release to the repository"}
+    hostvars = {"node1": {"_cassandra_source_missing": [dict(release, file="Cassandra 5.0.2")]},
+                "node2": {"_cassandra_source_missing": [dict(release, file="Cassandra 5.0.3")]}}
+    assert cassandra_source_missing_stop(["node1", "node2"], hostvars) == [
+        "Cassandra 5.0.2 to install on node1", "dnf did not list it: nothing listed.",
+        "Cassandra 5.0.3 to install on node2", "dnf did not list it: nothing listed.",
+        "WAY OUT  add that release to the repository, then run again."]

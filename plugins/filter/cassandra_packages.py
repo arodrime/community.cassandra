@@ -137,7 +137,7 @@ def cassandra_source_missing_stop(nodes, hostvars, unchanged=False):
     compare: cassandra_package_files_missing's, cassandra_download_missing's, or {file, answer, fix}) -> the lines
     that say it, a fact each: what and the nodes, the answer, its URL; then (unchanged) that their packages were not
     changed; the WAY OUT last (a package file's, else the entry's fix, {nodes} in it the nodes of its line; several:
-    one a line); an answer with no URL said once for the lines that follow with the same one. None missing: []. e.g.
+    one a line). None missing: []. e.g.
     ["cassandra-tools-5.0.2-1.noarch.rpm to install on node1..node9", "the source answered HTTP 404 for it:",
      "  https://repo.example.com/cassandra/cassandra-tools-5.0.2-1.noarch.rpm",
      "WAY OUT  put that file there, or set cassandra_install_tools: false in the inventory to leave the tools out,"
@@ -152,13 +152,10 @@ def cassandra_source_missing_stop(nodes, hostvars, unchanged=False):
             found.setdefault(key, []).append(str(node))
     if not order:
         return []
-    lines, said = [], None
+    lines = []
     for key in order:
         file, url, answer = key[:3]
-        lines.append("%s to install on %s" % (file, out.nodes(found[key])))
-        # (an answer with no URL under it said once for the lines that follow with the same one)
-        lines += ([answer] if url or answer != said else []) + (["  " + url] if url else [])
-        said = None if url else answer
+        lines += ["%s to install on %s" % (file, out.nodes(found[key])), answer] + (["  " + url] if url else [])
     if unchanged:
         lines.append("%s Cassandra packages were not changed." % ("Its" if len(set(nodes or [])) == 1 else "Their"))
     others = []

@@ -24,7 +24,7 @@
       ansible.builtin.set_fact:
         _cassandra_source_missing: >-
           {{ _cassandra_source_missing | default([]) + [{'file': 'package ' ~ item,
-               'fix': 'dnf install ' ~ item ~ ' on {nodes}',
+               'fix': 'on {nodes}: dnf install ' ~ item,
                'answer': 'no Python the dnf module runs with there (with the dnf bindings, '
                          ~ _cassandra_install_python_least ~ ' or later)'}] }}
       loop: "{{ _needed }}"
