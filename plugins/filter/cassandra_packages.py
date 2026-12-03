@@ -3,7 +3,9 @@
 """The installed packages of a few names, read with one command (rpm -q, dpkg-query -W) instead of
 package_facts: package_facts puts every package of the node in its facts, which Ansible copies again for each
 task (seconds per task with a real server's packages). cassandra_package_query: the command (argv) for the
-names; cassandra_installed_packages: its output as package_facts gives these names (name -> its installed versions)."""
+names; cassandra_installed_packages: its output as package_facts gives these names (name -> its installed versions).
+And what a source does not give (a package file, dsbulk, the exporter's jar, a Java tarball, a release), noted by
+apply_config's compare (_cassandra_source_missing) and said by cassandra_source_missing_stop."""
 
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
@@ -103,20 +105,43 @@ def cassandra_package_files_missing(checked, url, tools_file=""):
     return missing
 
 
-def cassandra_package_files_stop(nodes, hostvars, unchanged=False):
-    """The nodes, their hostvars (_cassandra_install_files_missing: cassandra_package_files_missing's) -> the lines
-    that say which files the source did not give, a fact each: the file and the nodes, the answer, its URL; then
-    (unchanged) that their packages were not changed; the WAY OUT last. None missing: []. e.g.
+def cassandra_download_missing(failed, file, url, fix):
+    """A download that failed under apply_config's compare (ansible_failed_result of get_url, check mode: a HEAD
+    request), what it is (e.g. "dsbulk 1.11.0"), its URL, the way out (without ", then run again.") -> [the entry
+    of _cassandra_source_missing]: its URL and what the request said masked; status 0 when get_url gave none (no
+    answer, or a local error)."""
+    failed = failed or {}
+    status = int(failed.get("status_code", 0) or 0)
+    said = str(failed.get("response") or failed.get("msg") or "nothing said")
+    said = re.sub(r"^HTTP Error [0-9]+: ", "", said).strip().rstrip(".")
+    return [{"file": str(file), "url": cassandra_url_masked(url), "status": status, "said": cassandra_url_masked(said),
+             "fix": str(fix)}]
+
+
+def _answer(entry):
+    if entry.get("answer"):
+        return entry["answer"]
+    if entry.get("status", 0) > 0:
+        return "the source answered HTTP %d for it:" % entry["status"]
+    if entry.get("status") == -1:  # (uri: no answer)
+        return "no answer from the source for it (%s):" % entry["said"]
+    return "the check of it failed (%s):" % entry["said"]
+
+
+def cassandra_source_missing_stop(nodes, hostvars, unchanged=False):
+    """The nodes, their hostvars (_cassandra_source_missing: what the source does not give, noted by apply_config's
+    compare: cassandra_package_files_missing's, cassandra_download_missing's, or {file, answer, fix}) -> the lines
+    that say it, a fact each: what and the nodes, the answer, its URL; then (unchanged) that their packages were not
+    changed; the WAY OUT last (a package file's, else the entry's fix). None missing: []. e.g.
     ["cassandra-tools-5.0.2-1.noarch.rpm to install on node1..node9", "the source answered HTTP 404 for it:",
      "  https://repo.example.com/cassandra/cassandra-tools-5.0.2-1.noarch.rpm",
      "WAY OUT  put that file there, or set cassandra_install_tools: false in the inventory to leave the tools out,"
      " then run again."]"""
     found, order = {}, []
     for node in nodes or []:
-        for entry in (hostvars.get(node) or {}).get("_cassandra_install_files_missing") or []:
-            answer = ("the source answered HTTP %d for it:" % entry["status"] if entry["status"] > 0
-                      else "no answer from the source for it (%s):" % entry["said"])
-            key = (entry["file"], entry["url"], answer, bool(entry.get("tools")), entry["status"] == 404)
+        for entry in (hostvars.get(node) or {}).get("_cassandra_source_missing") or []:
+            key = (entry["file"], entry.get("url", ""), _answer(entry), bool(entry.get("tools")),
+                   entry.get("status") == 404, entry.get("fix"))
             if key not in found:
                 order.append(key)
             found.setdefault(key, []).append(str(node))
@@ -125,17 +150,25 @@ def cassandra_package_files_stop(nodes, hostvars, unchanged=False):
     lines = []
     for key in order:
         file, url, answer = key[:3]
-        lines += ["%s to install on %s" % (file, out.nodes(found[key])), answer, "  " + url]
+        lines += ["%s to install on %s" % (file, out.nodes(found[key])), answer] + (["  " + url] if url else [])
     if unchanged:
         lines.append("%s Cassandra packages were not changed." % ("Its" if len(set(nodes or [])) == 1 else "Their"))
-    files = "that file" if len(set(k[0] for k in order)) == 1 else "those files"
-    put = ("put %s there" % files) if all(k[4] for k in order) else (
-        "make the source give %s (cassandra_install_url, cassandra_install_username and cassandra_install_password)"
-        % files)
-    # (the tools left out get the run through only when their file is the one missing)
-    tools = ", or set cassandra_install_tools: false in the inventory to leave the tools out" if all(
-        k[3] for k in order) else ""
-    return lines + ["WAY OUT  %s%s, then run again." % (put, tools)]
+    fixes = []
+    # the package files' (no fix of their own)
+    files = [k for k in order if k[5] is None]
+    if files:
+        some = "that file" if len(set(k[0] for k in files)) == 1 else "those files"
+        put = ("put %s there" % some) if all(k[4] for k in files) else (
+            "make the source give %s (cassandra_install_url, cassandra_install_username and cassandra_install_password)"
+            % some)
+        # (the tools left out get the run through only when their file is the one missing)
+        tools = ", or set cassandra_install_tools: false in the inventory to leave the tools out" if all(
+            k[3] for k in files) else ""
+        fixes.append(put + tools)
+    for key in order:
+        if key[5] is not None and key[5] not in fixes:
+            fixes.append(key[5])
+    return lines + ["WAY OUT  %s, then run again." % "; ".join(fixes)]
 
 
 class FilterModule(object):
@@ -143,4 +176,5 @@ class FilterModule(object):
         return {"cassandra_package_query": cassandra_package_query,
                 "cassandra_installed_packages": cassandra_installed_packages,
                 "cassandra_package_files_missing": cassandra_package_files_missing,
-                "cassandra_package_files_stop": cassandra_package_files_stop}
+                "cassandra_download_missing": cassandra_download_missing,
+                "cassandra_source_missing_stop": cassandra_source_missing_stop}

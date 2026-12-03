@@ -128,6 +128,17 @@
         mode: "0644"
       when: cassandra_config_exporter_download is changed
   rescue:
+    # (apply_config's compare, check mode: the HEAD request failed; noted, apply_config refuses it, drift says it)
+    - name: Note the exporter's jar the source does not give
+      ansible.builtin.set_fact:
+        _cassandra_source_missing: >-
+          {{ _cassandra_source_missing | default([])
+             + ansible_failed_result | community.cassandra.cassandra_download_missing(
+                 _cassandra_config_exporter_jar | basename, cassandra_prometheus_exporter_url,
+                 'fix cassandra_prometheus_exporter_url or cassandra_prometheus_exporter_checksum (set both with'
+                 ~ ' cassandra_prometheus_exporter_version), or put the jar there') }}
+      when: _cassandra_compare | default(false) | bool
+
     - name: Stop where the jar could not be downloaded
       ansible.builtin.fail:
         msg: >-
@@ -137,6 +148,7 @@
           The JVM options that load it are not written, and this run neither stops nor starts Cassandra there: it is
           left as it is. Fix cassandra_prometheus_exporter_url or cassandra_prometheus_exporter_checksum (set both with
           cassandra_prometheus_exporter_version), or put the jar there, then run again.
+      when: not _cassandra_compare | default(false) | bool
       vars:
         _status: "{{ ansible_failed_result.status_code | default(-1) }}"
         _said: >-

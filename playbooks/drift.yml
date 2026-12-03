@@ -162,8 +162,8 @@
     _stops: >-
       {{ _nodes | map('extract', hostvars) | selectattr('_cassandra_apply_config_stops', 'defined')
          | map(attribute='_cassandra_apply_config_stops') | first | default([]) }}
-    # a stop of apply_config after its compare: a package file to install that its source does not give
-    _refused: "{{ _nodes | community.cassandra.cassandra_package_files_stop(hostvars) }}"
+    # a stop of apply_config after its compare: what a source does not give (a file to install, a release)
+    _refused: "{{ _nodes | community.cassandra.cassandra_source_missing_stop(hostvars) }}"
     # what WORTH A LOOK reads on each node, its lines as printed (the nodes read only; given as none when the nodes
     # were not read: the settings only)
     _reads: >-

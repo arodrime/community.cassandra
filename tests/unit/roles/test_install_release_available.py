@@ -14,7 +14,9 @@ from ansible_collections.community.cassandra.tests.unit.playbooks.test_apply_con
 
 TASKS = load("roles", "cassandra_install", "tasks", "release_check.yml")
 LOOK = find(TASKS, "Look for the release in the repository")
+MISSING = find(TASKS, "The release is not in the repository")
 STOP = find(TASKS, "Stop when the release is not in the repository")
+NOTE = find(TASKS, "Note the release the repository does not give")
 BASE = {"_cassandra_install_upgrade": True, "_cassandra_install_check": False, "cassandra_package_version": "4.1.12", "cassandra_offline": False,
         "cassandra_install_method": "repository", "_cassandra_install_before": {"cassandra": [{"version": "4.1.11"}]},
         "ansible_facts": {"os_family": "RedHat"}, "inventory_hostname": "n1", "_cassandra_java_home": ""}
@@ -39,7 +41,8 @@ def test_the_release_is_looked_for_on_a_change_of_release(changes, looked):
 
 
 def _said(**variables):
-    return render(STOP["ansible.builtin.fail"]["msg"], with_task_vars(STOP, dict(BASE, **variables))).split("\n")
+    variables = with_task_vars(STOP, with_task_vars(MISSING, dict(BASE, **variables)))
+    return render(STOP["ansible.builtin.fail"]["msg"], variables).split("\n")
 
 
 def test_a_missing_release_stops_with_the_package_manager_s_words():
@@ -51,7 +54,7 @@ def test_a_missing_release_stops_with_the_package_manager_s_words():
         "Its Cassandra package was not changed.",
         "WAY OUT  set cassandra_package_version to a release it lists (dnf --showduplicates list cassandra there), or"
         " add that release to the repository, then run again."]
-    assert "cassandra_install_release.rc | default(0) != 0" in STOP["when"]
+    assert "cassandra_install_release.rc | default(0) != 0" in MISSING["when"]
     # (cassandra.yml runs them before the install)
     names = [t.get("name") for t in load("roles", "cassandra_install", "tasks", "cassandra.yml")]
     assert names.index("Check the release is in the repository") < names.index("Install Cassandra Packages")
@@ -63,25 +66,40 @@ def test_a_missing_release_stops_with_the_package_manager_s_words():
                         "Its Cassandra package was not changed; its repository file was written by this run."]
 
 
-def test_apply_config_s_plan_refuses_a_missing_release_in_the_block_of_its_stops():
-    # e2e: apply_config --check said dnf's words as a bare "fatal" per node, its other stops a REFUSED block
+def test_apply_config_s_compare_notes_a_missing_release_refused_before_any_change():
+    # e2e: apply_config --check said dnf's words as a bare "fatal" per node; then a REFUSED block per node, which
+    # ended drift with no report when every node lacked it: noted by the compare (_cassandra_compare), refused once
+    # by apply_config with the other things a source does not give, said by drift
     plan = [p for p in load("playbooks", "apply_config.yml") if p.get("name") == "Find what each node needs"][0]
     compare = find(plan["tasks"], "Compare the repository, the packages and the firewall")
-    head = render(compare["vars"]["_cassandra_install_refused_head"], {"hostvars": {"localhost": {
-        "_cassandra_cluster_shown": "zorglub"}}})
-    assert head == "apply_config  zorglub"
+    assert compare["vars"]["_cassandra_compare"] is True
     listed = {"rc": 1, "stdout": "Error: No matching Packages to list", "stdout_lines": ["Error: No matching Packages to list"]}
-    said = _said(cassandra_install_release=listed, _cassandra_install_refused_head=head, _cassandra_install_check=True)
-    assert said[:2] == ["REFUSED  apply_config  zorglub  nothing was changed",
-                        "  n1: dnf did not list Cassandra 4.1.12: Error: No matching Packages to list."]
-    assert " ".join(x.strip() for x in said[2:]) == (
-        "WAY OUT  set cassandra_package_version to a release it lists (dnf --showduplicates list cassandra there), or"
-        " add that release to the repository, then run again.")
-    assert all(len(x) <= 79 for x in said)
-    # its repository written by this run (not the plan's: the window's), or no head given: the plain lines
-    assert _said(cassandra_install_release=listed, _cassandra_install_refused_head=head,
-                 _cassandra_repository_items=[{"item": "baseurl"}])[0].startswith("n1: dnf did not list")
-    assert _said(cassandra_install_release=listed)[0].startswith("n1: dnf did not list")
+    variables = with_task_vars(MISSING, dict(BASE, cassandra_install_release=listed, _cassandra_install_check=True,
+                                             _cassandra_compare=True))
+    assert render("{{ %s }}" % NOTE["when"], variables) and not render("{{ %s }}" % STOP["when"], variables)
+    noted = render(NOTE["ansible.builtin.set_fact"]["_cassandra_source_missing"], variables)
+    assert noted == [{"file": "Cassandra 4.1.12", "answer": "dnf did not list it: Error: No matching Packages to list.",
+                      "fix": "set cassandra_package_version to a release it lists (dnf --showduplicates list cassandra"
+                             " there), or add that release to the repository"}]
+    refuse = find(plan["tasks"], "Refuse what a source does not give")
+    nodes = ["n1", "n2", "n3"]
+    hostvars = dict((n, {"_cassandra_source_missing": noted}) for n in nodes)
+    hostvars["localhost"] = {"_cassandra_cluster_shown": "zorglub"}
+    msg = render(refuse["ansible.builtin.fail"]["msg"], with_task_vars(refuse, {"ansible_play_hosts": nodes,
+                                                                                "hostvars": hostvars}))
+    assert msg.split("\n") == [
+        "REFUSED  apply_config  zorglub  nothing was changed",
+        "  Cassandra 4.1.12 to install on n1..n3",
+        "  dnf did not list it: Error: No matching Packages to list.",
+        "  WAY OUT  set cassandra_package_version to a release it lists (dnf",
+        "    --showduplicates list cassandra there), or add that release to the",
+        "    repository, then run again."]
+    # (the install not compared there: the package module under check mode would fail on the missing release)
+    install = find(load("roles", "cassandra_install", "tasks", "cassandra.yml"), "Install Cassandra Packages")
+    assert "cassandra_install_release.rc | default(0) == 0" in install["when"]
+    # any other run: the stop, the release's words on the node's line
+    variables["_cassandra_compare"] = False
+    assert not render("{{ %s }}" % NOTE["when"], variables) and render("{{ %s }}" % STOP["when"], variables)
 
 
 def test_a_repository_dnf_cannot_read_is_not_said_missing_the_release():

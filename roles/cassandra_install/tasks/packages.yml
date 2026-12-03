@@ -21,6 +21,12 @@
     _dir: /var/tmp/cassandra-packages
     _base: "{{ cassandra_install_url | regex_replace('/+$', '') }}"
     _paths: "{{ _cassandra_install_files | map('regex_replace', '^', _dir ~ '/') | list }}"
+    # the files the source does not give (the check below)
+    _missing: "{{ cassandra_install_files_check | community.cassandra.cassandra_package_files_missing(_base, _tools) }}"
+    _tools: >-
+      {{ cassandra_install_package_file | replace('{name}', 'cassandra-tools')
+         | replace('{version}', cassandra_package_version)
+         if cassandra_install_tools | bool and 'cassandra-tools' not in _cassandra_install_before else '' }}
   block:
     - name: A password goes with a user
       ansible.builtin.assert:
@@ -47,23 +53,22 @@
       no_log: "{{ cassandra_install_url is search('[@?#]') }}"  # credentials or a signature in the URL
       check_mode: false  # read-only
 
+    # (the record of apply_config's compare, reset by it: what the source does not give)
     - name: Note the package files the source does not give
       ansible.builtin.set_fact:
-        _cassandra_install_files_missing: >-
-          {{ cassandra_install_files_check | community.cassandra.cassandra_package_files_missing(_base, _tools) }}
-      vars:
-        _tools: >-
-          {{ cassandra_install_package_file | replace('{name}', 'cassandra-tools')
-             | replace('{version}', cassandra_package_version)
-             if cassandra_install_tools | bool and 'cassandra-tools' not in _cassandra_install_before else '' }}
+        _cassandra_source_missing: "{{ _cassandra_source_missing | default([]) + _missing }}"
+      when:
+        - _missing | length > 0
+        - _cassandra_compare | default(false) | bool
 
     - name: Stop where the source does not give a package file
       ansible.builtin.fail:
         msg: >-
-          {{ [inventory_hostname] | community.cassandra.cassandra_package_files_stop(hostvars, unchanged=true)
+          {{ [inventory_hostname] | community.cassandra.cassandra_source_missing_stop(
+               {inventory_hostname: {'_cassandra_source_missing': _missing}}, unchanged=true)
              | community.cassandra.cassandra_fit | join(_nl) }}
       when:
-        - _cassandra_install_files_missing | length > 0
+        - _missing | length > 0
         - not _cassandra_compare | default(false) | bool
       vars:
         cassandra_output: true  # a verdict: its msg as is (ops callback)
@@ -134,7 +139,7 @@
       changed_when: true
       when:
         - _cassandra_install_check
-        - _cassandra_install_files_missing | length == 0  # (else said above, or by apply_config, drift)
+        - _missing | length == 0  # (else said above, or by apply_config, drift)
       vars:
         cassandra_output: true
 

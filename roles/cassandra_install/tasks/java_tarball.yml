@@ -73,6 +73,17 @@
             or cassandra_java_tarball_download.status_code | default(0) | int in range(400, 500)
             or 'did not match' in cassandra_java_tarball_download.msg | default('')
       rescue:
+        # (apply_config's compare, check mode: the HEAD request failed; noted, apply_config refuses it, drift says it)
+        - name: Note the Java tarball the source does not give
+          ansible.builtin.set_fact:
+            _cassandra_source_missing: >-
+              {{ _cassandra_source_missing | default([])
+                 + ansible_failed_result | community.cassandra.cassandra_download_missing(
+                     'the Java ' ~ cassandra_java_version ~ ' tarball', cassandra_java_tarball,
+                     'check that URL (cassandra_java_tarball, or the cassandra_java_tarballs entry of Java '
+                     ~ cassandra_java_version ~ ') and its checksum') }}
+          when: _cassandra_compare | default(false) | bool
+
         # what was asked (the URL, a login or query in it masked) and what came back
         # (the node is named by the line of its failure: not again in the message)
         - name: Stop on the failed download
@@ -83,6 +94,7 @@
               {{ ('HTTP ' ~ _status ~ ', ') if _status | int not in [-1, 200] else '' }}{{ _said }}.
               Nothing was unpacked. Check that URL (cassandra_java_tarball, or the cassandra_java_tarballs entry of
               Java {{ cassandra_java_version }}) and its checksum, then run again.
+          when: not _cassandra_compare | default(false) | bool
           vars:
             _status: "{{ ansible_failed_result.status_code | default(-1) }}"
             _said: >-

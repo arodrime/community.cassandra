@@ -13,7 +13,7 @@ from ansible.errors import AnsibleFilterError
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_packages import (
     cassandra_package_query, cassandra_installed_packages, cassandra_package_files_missing,
-    cassandra_package_files_stop)
+    cassandra_source_missing_stop, cassandra_download_missing)
 
 
 def test_the_command_reads_the_names_given():
@@ -124,7 +124,7 @@ def test_no_answer_and_a_login_in_the_url_are_said_masked():
 
 
 def _hostvars(nodes, *entries):
-    return dict((n, {"_cassandra_install_files_missing": list(entries)}) for n in nodes)
+    return dict((n, {"_cassandra_source_missing": list(entries)}) for n in nodes)
 
 
 def _missing(file=TOOLS, status=404, tools=True, said="HTTP Error 404"):
@@ -134,20 +134,20 @@ def _missing(file=TOOLS, status=404, tools=True, said="HTTP Error 404"):
 
 def test_the_stop_names_the_nodes_the_file_the_answer_and_the_way_out():
     nodes = ["node%d.example.com" % i for i in range(1, 10)]
-    assert cassandra_package_files_stop(nodes, _hostvars(nodes, _missing())) == [
+    assert cassandra_source_missing_stop(nodes, _hostvars(nodes, _missing())) == [
         "%s to install on 9 nodes: node1.example.com..node9.example.com" % TOOLS,
         "the source answered HTTP 404 for it:",
         "  https://repo.example.com/cassandra/" + TOOLS,
         "WAY OUT  put that file there, or set cassandra_install_tools: false in the inventory to leave the tools out,"
         " then run again."]
     # none missing: no line
-    assert cassandra_package_files_stop(nodes, dict((n, {}) for n in nodes)) == []
-    assert cassandra_package_files_stop(nodes, _hostvars(nodes)) == []
+    assert cassandra_source_missing_stop(nodes, dict((n, {}) for n in nodes)) == []
+    assert cassandra_source_missing_stop(nodes, _hostvars(nodes)) == []
 
 
 def test_the_stop_of_one_node_says_its_packages_were_not_changed():
     hostvars = _hostvars(["node1.example.com"], _missing(file="cassandra-5.0.2-1.noarch.rpm", tools=False))
-    assert cassandra_package_files_stop(["node1.example.com"], hostvars, unchanged=True) == [
+    assert cassandra_source_missing_stop(["node1.example.com"], hostvars, unchanged=True) == [
         "cassandra-5.0.2-1.noarch.rpm to install on node1.example.com",
         "the source answered HTTP 404 for it:",
         "  https://repo.example.com/cassandra/cassandra-5.0.2-1.noarch.rpm",
@@ -158,7 +158,7 @@ def test_the_stop_of_one_node_says_its_packages_were_not_changed():
 def test_another_answer_than_404_points_at_the_url_and_its_credentials():
     hostvars = dict(_hostvars(["db1"], _missing(), _missing(file="cassandra-5.0.2-1.noarch.rpm", tools=False)),
                     db2=_hostvars(["db2"], _missing(status=-1, said="timed out"))["db2"])
-    lines = cassandra_package_files_stop(["db1", "db2"], hostvars, unchanged=True)
+    lines = cassandra_source_missing_stop(["db1", "db2"], hostvars, unchanged=True)
     assert lines == [
         "%s to install on db1" % TOOLS, "the source answered HTTP 404 for it:",
         "  https://repo.example.com/cassandra/" + TOOLS,
@@ -170,3 +170,59 @@ def test_another_answer_than_404_points_at_the_url_and_its_credentials():
         "WAY OUT  make the source give those files (cassandra_install_url, cassandra_install_username and"
         " cassandra_install_password), then run again."]
     # (audit: the tools left out do not get the run through while another file is missing too)
+
+
+# --- the same record for the other downloads apply_config's compare checks (dsbulk, the exporter's jar, a Java
+# tarball: get_url's HEAD under check mode) and a release the repository lacks: every node failed there, drift
+# ended with no report ----------------------------------------------------------------------------------------------
+
+DSBULK_FIX = "check cassandra_dsbulk_url and cassandra_dsbulk_checksum (or set cassandra_dsbulk_install to false)"
+
+
+def test_a_failed_download_is_noted_its_url_and_words_masked():
+    failed = {"failed": True, "msg": "Request failed", "status_code": 404, "response": "HTTP Error 404: Not Found"}
+    assert cassandra_download_missing(failed, "dsbulk 1.11.0", "https://u:s3cret@repo.example.com/d.tar.gz?sig=x",
+                                      DSBULK_FIX) == [
+        {"file": "dsbulk 1.11.0", "url": "https://****@repo.example.com/d.tar.gz?****", "status": 404,
+         "said": "Not Found", "fix": DSBULK_FIX}]
+    # no status (get_url: no answer, or an error of its own): its words, masked
+    said = cassandra_download_missing({"msg": "Unable to find a checksum for file 'd.tar.gz' in"
+                                              " 'https://u:s3cret@repo.example.com/SUMS'."}, "dsbulk 1.11.0",
+                                      "https://repo.example.com/d.tar.gz", DSBULK_FIX)[0]
+    assert said["status"] == 0 and said["said"] == (
+        "Unable to find a checksum for file 'd.tar.gz' in 'https://****@repo.example.com/SUMS'")
+    assert cassandra_download_missing(None, "x", "", "f")[0]["said"] == "nothing said"
+
+
+def test_each_thing_missing_says_its_own_way_out_in_one_line():
+    nodes = ["node1.example.com", "node2.example.com", "node3.example.com"]
+    dsbulk = cassandra_download_missing({"status_code": 404}, "dsbulk 1.11.0",
+                                        "https://repo.example.com/dsbulk-1.11.0.tar.gz", DSBULK_FIX)[0]
+    jar = cassandra_download_missing({"msg": "Request failed: <urlopen error timed out>"}, "jmx.jar",
+                                     "https://repo.example.com/jmx.jar", "put the jar there")[0]
+    release = {"file": "Cassandra 5.0.9", "answer": "dnf did not list it: nothing listed.",
+               "fix": "add that release to the repository"}
+    hostvars = dict((n, {"_cassandra_source_missing": [dsbulk, _missing(), release]}) for n in nodes)
+    hostvars["node3.example.com"]["_cassandra_source_missing"].append(jar)
+    assert cassandra_source_missing_stop(nodes, hostvars) == [
+        "dsbulk 1.11.0 to install on node1.example.com..node3.example.com",
+        "the source answered HTTP 404 for it:",
+        "  https://repo.example.com/dsbulk-1.11.0.tar.gz",
+        "%s to install on node1.example.com..node3.example.com" % TOOLS,
+        "the source answered HTTP 404 for it:",
+        "  https://repo.example.com/cassandra/" + TOOLS,
+        "Cassandra 5.0.9 to install on node1.example.com..node3.example.com",
+        "dnf did not list it: nothing listed.",
+        "jmx.jar to install on node3.example.com",
+        "the check of it failed (Request failed: <urlopen error timed out>):",
+        "  https://repo.example.com/jmx.jar",
+        "WAY OUT  put that file there, or set cassandra_install_tools: false in the inventory to leave the tools out;"
+        " %s; add that release to the repository; put the jar there, then run again." % DSBULK_FIX]
+    # one of them alone: its way out alone, the same fix said once for every node
+    hostvars = dict((n, {"_cassandra_source_missing": [dsbulk]}) for n in nodes)
+    assert cassandra_source_missing_stop(nodes, hostvars)[-1] == "WAY OUT  %s, then run again." % DSBULK_FIX
+    # the same fix for two answers (a 404 on one node, no answer on another): said once
+    hostvars["node3.example.com"] = {"_cassandra_source_missing": [dict(dsbulk, status=0, said="timed out")]}
+    lines = cassandra_source_missing_stop(nodes, hostvars)
+    assert lines[3:5] == ["dsbulk 1.11.0 to install on node3.example.com", "the check of it failed (timed out):"]
+    assert lines[-1] == "WAY OUT  %s, then run again." % DSBULK_FIX

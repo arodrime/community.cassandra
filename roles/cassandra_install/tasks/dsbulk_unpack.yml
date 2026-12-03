@@ -50,6 +50,16 @@
             cassandra_install_dsbulk_download is succeeded
             or 'did not match' in cassandra_install_dsbulk_download.msg | default('')
       rescue:
+        # (apply_config's compare, check mode: the HEAD request failed; noted, apply_config refuses it, drift says it)
+        - name: Note the dsbulk the source does not give
+          ansible.builtin.set_fact:
+            _cassandra_source_missing: >-
+              {{ _cassandra_source_missing | default([])
+                 + ansible_failed_result | community.cassandra.cassandra_download_missing(
+                     'dsbulk ' ~ cassandra_dsbulk_version, cassandra_dsbulk_url,
+                     'check cassandra_dsbulk_url and cassandra_dsbulk_checksum (or set cassandra_dsbulk_install to false)') }}
+          when: _cassandra_compare | default(false) | bool
+
         - name: Stop on the failed dsbulk download
           ansible.builtin.fail:
             msg: >-
@@ -58,6 +68,7 @@
               {{ ('HTTP ' ~ _status ~ ', ') if _status | int not in [-1, 200] else '' }}{{ _said }}.
               dsbulk was not installed. Check cassandra_dsbulk_url and cassandra_dsbulk_checksum
               (or set cassandra_dsbulk_install to false), then run again.
+          when: not _cassandra_compare | default(false) | bool
           vars:
             _status: "{{ ansible_failed_result.status_code | default(-1) }}"
             _said: >-

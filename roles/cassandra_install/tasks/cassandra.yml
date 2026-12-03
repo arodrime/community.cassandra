@@ -62,6 +62,8 @@
     - not _cassandra_install_check or cassandra_install_method == 'packages' or cassandra_install_available.rc | default(0) == 0
     - not (_cassandra_install_check and _cassandra_install_upgrade | default(false) | bool
            and _cassandra_repository_items | default([]) | length > 0)
+    # (apply_config's compare: a release the repository lacks, noted by release_check.yml, not installed there)
+    - cassandra_install_release.rc | default(0) == 0
   vars:
     _cassandra_install_names: >-
       {{ _cassandra_packages if cassandra_package_version == ''

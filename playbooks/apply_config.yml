@@ -85,6 +85,7 @@
              | community.cassandra.cassandra_apply_only(_command) }}
         _cassandra_apply_full: "{{ apply_full | default(false) | bool }}"
         _cassandra_apply_verify: "{{ apply_verify | default(false) | bool }}"
+        _cassandra_source_missing: []  # what a source does not give, noted by the compare (refused after it)
         _cassandra_apply_command: "{{ _command }}"
         # (a resume: the command that starts over, the run's parts kept with the interrupted one's)
         _cassandra_apply_command_over: >-
@@ -324,6 +325,7 @@
     - name: Compare the config
       vars:
         cassandra_config_confirm: false
+        _cassandra_compare: true  # (check mode applied to it: the exporter's jar a source does not give noted)
         _cassandra_config_no_question: true  # a preview (apply: check_mode asks anyway), whatever -e cassandra_config_confirm says
         cassandra_config_reload_seeds: false
         cassandra_change_report_dir: ""  # the real run reports
@@ -479,18 +481,15 @@
         # a newer release of its series: compared as its restart window installs it (the package itself is the
         # Cassandra row of the restart)
         _cassandra_install_upgrade: "{{ (cassandra_apply_config_version | default({})).kind | default('') == 'release' }}"
-        # (a release its repository does not list: refused before any change, as the run's other stops say it)
-        _cassandra_install_refused_head: >-
-          apply_config  {{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}
       when:
         - (cassandra_apply_config_version | default({})).kind | default('') in ['', 'release']
         # a package left half done: its install not compared (its version is not one; e2e: "has Cassandra 5.0.8, the
         # inventory asks for 5.0.9" from the first of two packages, before the refusal of its start below)
         - _cassandra_compared_role != 'cassandra_install' or not cassandra_apply_config_unfinished | default('')
 
-    # cassandra_install_method packages: a package file to install that its source does not give (the compare above
-    # notes it, packages.yml): refused before any change, --check too; drift's compare says it in IN SYNC
-    - name: Refuse a package file the source does not give
+    # what a source does not give (the compares above note it: a package file, dsbulk, the exporter's jar, a Java
+    # tarball, a release of the repository): refused before any change, --check too; drift's compare says it in IN SYNC
+    - name: Refuse what a source does not give
       ansible.builtin.fail:
         msg: "{{ ('apply_config  ' ~ _cluster) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
       run_once: true
@@ -501,7 +500,7 @@
         cassandra_output: true  # a verdict: its msg as is (ops callback)
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
         _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
-        _said: "{{ ansible_play_hosts | community.cassandra.cassandra_package_files_stop(hostvars) }}"
+        _said: "{{ ansible_play_hosts | community.cassandra.cassandra_source_missing_stop(hostvars) }}"
 
     # A node running another Java than cassandra_java_version (the plan of update_java, shared): installed, made the
     # one Cassandra starts with, then the node's one restart, checked to run it (action_apply_config.yml)

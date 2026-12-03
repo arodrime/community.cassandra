@@ -7,7 +7,6 @@
   ansible.builtin.set_fact:
     _cassandra_install_items: []
     _cassandra_install_dsbulk_change: {}
-    _cassandra_install_files_missing: []
 
 - name: Check the install method
   ansible.builtin.assert:

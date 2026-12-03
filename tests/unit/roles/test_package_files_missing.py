@@ -9,6 +9,7 @@ __metaclass__ = type
 # says it in IN SYNC.
 
 import os
+import re
 import threading
 
 import pytest
@@ -41,13 +42,14 @@ class _ToolsMissing(BaseHTTPRequestHandler if BaseHTTPRequestHandler else object
 
 
 def _check_tasks():
+    """The check's tasks, and the variables of their block."""
     todo = load_tasks(os.path.join(TOP, "roles", "cassandra_install", "tasks", "packages.yml"))
     found = {}
     while todo:
         t = todo.pop(0)
         found.setdefault(t.get("name"), t)
         todo += t.get("block", []) + t.get("rescue", []) + t.get("always", [])
-    return [found[name] for name in CHECK]
+    return [found[name] for name in CHECK], found["Download and install the package files"]["vars"]
 
 
 def _run(tmp_path, compare, check=False, login="", before=None):
@@ -55,13 +57,14 @@ def _run(tmp_path, compare, check=False, login="", before=None):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         url = "http://%s127.0.0.1:%d/cassandra/" % (login, server.server_port)
-        variables = {"cassandra_install_url": url, "_base": url.rstrip("/"), "cassandra_install_username": "",
+        tasks, block_vars = _check_tasks()
+        variables = dict(block_vars, **{"cassandra_install_url": url, "_base": url.rstrip("/"), "cassandra_install_username": "",
                      "cassandra_install_password": "", "cassandra_package_version": "5.0.2",
                      "cassandra_install_package_file": "{name}-{version}-1.noarch.rpm", "cassandra_install_tools": True,
                      "_cassandra_install_files": ["cassandra-5.0.2-1.noarch.rpm", TOOLS], "_cassandra_compare": compare,
-                     "_cassandra_install_before": before or {}}
-        play = [{"hosts": "localhost", "gather_facts": False, "vars": variables, "tasks": _check_tasks() + [
-            {"name": "Show the files noted", "ansible.builtin.debug": {"var": "_cassandra_install_files_missing"}}]}]
+                     "_cassandra_install_before": before or {}})
+        play = [{"hosts": "localhost", "gather_facts": False, "vars": variables, "tasks": tasks + [
+            {"name": "Show the files noted", "ansible.builtin.debug": {"var": "_cassandra_source_missing"}}]}]
         (tmp_path / "play.yml").write_text(yaml.safe_dump(play))
         args = ["-i", "localhost,"] + LOCAL + [str(tmp_path / "play.yml")] + (["--check"] if check else [])
         rc, out = run_playbook(args, {"ANSIBLE_INVENTORY_UNPARSED_WARNING": "0",
@@ -94,6 +97,8 @@ def test_a_run_stops_the_node_with_why_and_the_way_out(tmp_path, check):
     # no raw uri result (the rc5 output: a dump of each node's result), nothing of the login
     assert "Status code was" not in out and "s3cret" not in out
     assert "Show the files noted" not in out
+    # (not noted there: nothing reads the record outside apply_config's compare)
+    assert re.search(r"TASK \[Note the package files the source does not give\] \**\nskipping: \[localhost\]", out), out
 
 
 def _load(name):
@@ -113,13 +118,13 @@ MISSING = [{"file": TOOLS, "url": "https://repo.example.com/cassandra/" + TOOLS,
 def test_apply_config_refuses_it_before_any_change_drift_says_it():
     find = find_play(_load("apply_config.yml"), "Find what each node needs")
     names = [t.get("name") for t in find["tasks"]]
-    refuse = _task(find, "Refuse a package file the source does not give")
+    refuse = _task(find, "Refuse what a source does not give")
     # after the compare of the packages, before anything is written (the first write: the JMX password file)
     assert names.index("Compare the repository, the packages and the firewall") < names.index(refuse["name"]) \
         < names.index("Show the plan and confirm the run")
     assert refuse["run_once"] is True and "ansible.builtin.fail" in refuse
     assert "not _cassandra_apply_config_compare_only | default(false) | bool" in refuse["when"][1]
-    hostvars = dict((n, {"_cassandra_install_files_missing": MISSING}) for n in NODES)
+    hostvars = dict((n, {"_cassandra_source_missing": MISSING}) for n in NODES)
     said = render_as_given(refuse["vars"]["_said"], dict(trusted(refuse["vars"]), hostvars=hostvars,
                                                          ansible_play_hosts=NODES))
     msg = render_as_given(refuse["ansible.builtin.fail"]["msg"], dict(

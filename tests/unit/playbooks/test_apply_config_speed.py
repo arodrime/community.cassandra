@@ -26,8 +26,9 @@ FACTS_LEFT = {
 FACTS_MODULES = ("ansible.builtin.package_facts", "ansible.builtin.service_facts", "package_facts", "service_facts")
 # the tasks of the playbooks and roles (each task of a block, the block not counted): a task more costs every node
 # a build of its variables, run or skipped. Raise it with the reason in the commit, or lower it
-TASKS_MAX = 2086  # +34: apply_config gate (cassandra_config plan, checks once, users' files), apply_only; +1: plan.yml type check
+TASKS_MAX = 2090  # +34: apply_config gate (cassandra_config plan, checks once, users' files), apply_only; +1: plan.yml type check
 # +3: the package files the source does not give (noted and stopped in packages.yml, refused by apply_config)
+# +4: dsbulk, the exporter's jar, a Java tarball, a release the source does not give, noted by apply_config's compare
 # +2: import_cluster's stop on several clusters, none named (the clusters read once, then the stop)
 # +4 (rc3b): apply_config writes the files' diffs next to its report
 # +2 (rc3 UI): a staged file changed, its own stop (staged.yml, 2); cassandra_config's question, the shared one
