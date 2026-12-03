@@ -488,6 +488,21 @@
         # inventory asks for 5.0.9" from the first of two packages, before the refusal of its start below)
         - _cassandra_compared_role != 'cassandra_install' or not cassandra_apply_config_unfinished | default('')
 
+    # cassandra_install_method packages: a package file to install that its source does not give (the compare above
+    # notes it, packages.yml): refused before any change, --check too; drift's compare says it in IN SYNC
+    - name: Refuse a package file the source does not give
+      ansible.builtin.fail:
+        msg: "{{ ('apply_config  ' ~ _cluster) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+      run_once: true
+      when:
+        - _said | length > 0
+        - not _cassandra_apply_config_compare_only | default(false) | bool  # drift's compare: nothing changed, no stop
+      vars:
+        cassandra_output: true  # a verdict: its msg as is (ops callback)
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+        _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
+        _said: "{{ ansible_play_hosts | community.cassandra.cassandra_package_files_stop(hostvars) }}"
+
     # A node running another Java than cassandra_java_version (the plan of update_java, shared): installed, made the
     # one Cassandra starts with, then the node's one restart, checked to run it (action_apply_config.yml)
     - name: Work out the Java of the nodes running another one

@@ -489,13 +489,14 @@ def _sync_rows(nodes, stops):
     return said, off, unseen
 
 
-def cassandra_drift_sync(nodes, stops=None, command="", screen=False):
+def cassandra_drift_sync(nodes, stops=None, command="", screen=False, refused=None):
     """nodes: [{name, compared (false: the compare left it no facts, unreachable or failed there: "not compared",
     never in sync), todo, then, files: [the config files that differ], os: [the OS settings], medusa: [Medusa's],
     extras: [{section}] (the repository, packages, firewall), restart: [{section}] (its Java, Cassandra's package,
     its unit), unit: [the unit files that differ from the role's, by name]}] as apply_config's compare left them;
     stops: apply_config's stops before any change (a procedure of
-    its own: its lines); command: apply_config --check --diff's; screen: the screen's block (IN SYNC, or NOT IN SYNC
+    its own: its lines); refused: its refusals once compared (a package file its source does not give: their
+    lines, the way out last); command: apply_config --check --diff's; screen: the screen's block (IN SYNC, or NOT IN SYNC
     and how many nodes differ; the nodes in sync not listed when every node is) -> IN SYNC's lines.
     e.g. ([{name: db1, todo: True, then: restart, files: [cassandra.yaml]}, {name: db2}]) -> ["IN SYNC — ...",
     "  db1  cassandra.yaml; then restart", "  db2  in sync", ...]."""
@@ -518,6 +519,9 @@ def cassandra_drift_sync(nodes, stops=None, command="", screen=False):
     if stops:
         lines.append("  apply_config would stop before any change (a procedure of its own first):")
         lines += ["    %s" % line for line in stops]
+    if refused:
+        lines.append("  apply_config would stop before any change:")
+        lines += out.fit(["    %s" % line for line in refused], SCREEN_WIDTH)
     if off and command:
         lines += ["  the settings themselves, before and after (changing nothing):", "    " + command]
     if unseen and not stops:
@@ -692,8 +696,9 @@ def _care(item):
     return found
 
 
-def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster="", compared=True, details=False):
-    """sections: cassandra_drift_sections' at the screen's width; nodes, stops, command: cassandra_drift_sync's;
+def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster="", compared=True, details=False,
+                           refused=None):
+    """sections: cassandra_drift_sections' at the screen's width; nodes, stops, command, refused: cassandra_drift_sync's;
     compared: false when no node was read (-e drift_nodes=false); details: BETWEEN NODES with what changing costs and
     OFF STOCK's table (the report's sections), else OFF STOCK in a line -> the screen's lines: DRIFT, the cluster, its
     nodes and the verdict; IN SYNC (or NOT IN SYNC); BETWEEN NODES; WORTH A LOOK; OFF STOCK."""
@@ -704,7 +709,7 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
     lines = ["DRIFT  %s  %s  %s" % (cluster, out.plural(screen["nodes"], "node"), state),
              "  made by:  %s" % cassandra_build.label(), ""]
     if compared:
-        lines += cassandra_drift_sync(nodes, stops, command, screen=True)
+        lines += cassandra_drift_sync(nodes, stops, command, screen=True, refused=refused)
     else:
         lines += ["NOT CHECKED  the nodes", "  -e drift_nodes=false: the inventory alone, no node contacted"]
     # (the screen's sections, or the report's with details; what deserves a look: health_check's; a rule last,

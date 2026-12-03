@@ -12,7 +12,8 @@ import pytest
 from ansible.errors import AnsibleFilterError
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_packages import (
-    cassandra_package_query, cassandra_installed_packages)
+    cassandra_package_query, cassandra_installed_packages, cassandra_package_files_missing,
+    cassandra_package_files_stop)
 
 
 def test_the_command_reads_the_names_given():
@@ -85,3 +86,87 @@ def test_the_reads_run_in_english():
     # translated, nothing is understood and the read fails rather than taking every name for missing
     with pytest.raises(AnsibleFilterError):
         cassandra_installed_packages({"rc": 1, "stdout": "le paquet chrony n'est pas installé", "stderr": ""})
+
+
+# --- cassandra_install_method packages: a file the source does not give (seen on 9 nodes: drift died on the raw
+# 404 of cassandra-tools' file, no report) -------------------------------------------------------------------------
+
+URL = "https://repo.example.com/cassandra/"
+TOOLS = "cassandra-tools-5.0.2-1.noarch.rpm"
+
+
+def _checked(*results):
+    return {"results": [dict(r, item=r["item"]) for r in results]}
+
+
+def test_the_files_the_source_does_not_give():
+    checked = _checked({"item": "cassandra-5.0.2-1.noarch.rpm", "status": 206},
+                       {"item": TOOLS, "status": 404, "msg": "Status code was 404 and not [200, 206]: HTTP Error 404"},
+                       {"item": "other-5.0.2-1.noarch.rpm", "status": 200},
+                       {"item": "x.rpm", "skipped": True})
+    assert cassandra_package_files_missing(checked, URL, TOOLS) == [
+        {"file": TOOLS, "url": "https://repo.example.com/cassandra/" + TOOLS, "status": 404,
+         "said": "HTTP Error 404", "tools": True}]
+    # skipped as a whole (nothing to install), or every file there
+    assert cassandra_package_files_missing({"skipped": True}, URL) == []
+    assert cassandra_package_files_missing(_checked({"item": TOOLS, "status": 200}), URL, TOOLS) == []
+
+
+def test_no_answer_and_a_login_in_the_url_are_said_masked():
+    said = "Status code was -1 and not [200, 206]: Request failed: <urlopen error [Errno 111] Connection refused>"
+    missing = cassandra_package_files_missing(
+        _checked({"item": "cassandra-5.0.2-1.noarch.rpm", "status": -1, "msg": said}),
+        "https://u:s3cret@repo.example.com/c?sig=abc", "")
+    assert missing == [{"file": "cassandra-5.0.2-1.noarch.rpm", "url": "https://****@repo.example.com/c?****",
+                        "status": -1, "said": "Request failed: <urlopen error [Errno 111] Connection refused>",
+                        "tools": False}]
+    assert "s3cret" not in str(missing) and "sig=abc" not in str(missing)
+
+
+def _hostvars(nodes, *entries):
+    return dict((n, {"_cassandra_install_files_missing": list(entries)}) for n in nodes)
+
+
+def _missing(file=TOOLS, status=404, tools=True, said="HTTP Error 404"):
+    return {"file": file, "url": "https://repo.example.com/cassandra/" + file, "status": status, "said": said,
+            "tools": tools}
+
+
+def test_the_stop_names_the_nodes_the_file_the_answer_and_the_way_out():
+    nodes = ["node%d.example.com" % i for i in range(1, 10)]
+    assert cassandra_package_files_stop(nodes, _hostvars(nodes, _missing())) == [
+        "%s to install on 9 nodes: node1.example.com..node9.example.com" % TOOLS,
+        "the source answered HTTP 404 for it:",
+        "  https://repo.example.com/cassandra/" + TOOLS,
+        "WAY OUT  put that file there, or set cassandra_install_tools: false in the inventory to leave the tools out,"
+        " then run again."]
+    # none missing: no line
+    assert cassandra_package_files_stop(nodes, dict((n, {}) for n in nodes)) == []
+    assert cassandra_package_files_stop(nodes, _hostvars(nodes)) == []
+
+
+def test_the_stop_of_one_node_says_its_packages_were_not_changed():
+    hostvars = _hostvars(["node1.example.com"], _missing(file="cassandra-5.0.2-1.noarch.rpm", tools=False))
+    assert cassandra_package_files_stop(["node1.example.com"], hostvars, unchanged=True) == [
+        "cassandra-5.0.2-1.noarch.rpm to install on node1.example.com",
+        "the source answered HTTP 404 for it:",
+        "  https://repo.example.com/cassandra/cassandra-5.0.2-1.noarch.rpm",
+        "Its Cassandra packages were not changed.",
+        "WAY OUT  put that file there, then run again."]
+
+
+def test_another_answer_than_404_points_at_the_url_and_its_credentials():
+    hostvars = dict(_hostvars(["db1"], _missing(), _missing(file="cassandra-5.0.2-1.noarch.rpm", tools=False)),
+                    db2=_hostvars(["db2"], _missing(status=-1, said="timed out"))["db2"])
+    lines = cassandra_package_files_stop(["db1", "db2"], hostvars, unchanged=True)
+    assert lines == [
+        "%s to install on db1" % TOOLS, "the source answered HTTP 404 for it:",
+        "  https://repo.example.com/cassandra/" + TOOLS,
+        "cassandra-5.0.2-1.noarch.rpm to install on db1", "the source answered HTTP 404 for it:",
+        "  https://repo.example.com/cassandra/cassandra-5.0.2-1.noarch.rpm",
+        "%s to install on db2" % TOOLS, "no answer from the source for it (timed out):",
+        "  https://repo.example.com/cassandra/" + TOOLS,
+        "Their Cassandra packages were not changed.",
+        "WAY OUT  make the source give those files (cassandra_install_url, cassandra_install_username and"
+        " cassandra_install_password), or set cassandra_install_tools: false in the inventory to leave the tools out,"
+        " then run again."]

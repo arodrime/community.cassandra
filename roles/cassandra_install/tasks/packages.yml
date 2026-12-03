@@ -28,8 +28,10 @@
         fail_msg: cassandra_install_password is set without cassandra_install_username.
         quiet: true
 
-    # Under --check nothing is downloaded: the files must be there all the same
-    - name: Check the package files are there (--check)
+    # Before any change, --check too (nothing downloaded there): the files must be there. A file the source does
+    # not give stops the node with why and the way out; apply_config's compare (_cassandra_compare) notes it
+    # instead: apply_config refuses it before any change, drift says it
+    - name: Check the package files are there
       ansible.builtin.uri:
         url: "{{ _base }}/{{ item }}"
         headers:
@@ -40,9 +42,31 @@
         force_basic_auth: "{{ cassandra_install_username != '' }}"
         timeout: 30
       loop: "{{ _cassandra_install_files }}"
-      no_log: "{{ cassandra_install_url is search('@|[?]') }}"  # credentials or a signature in the URL
+      register: cassandra_install_files_check
+      failed_when: false  # said below
+      no_log: "{{ cassandra_install_url is search('[@?#]') }}"  # credentials or a signature in the URL
       check_mode: false  # read-only
-      when: _cassandra_install_check
+
+    - name: Note the package files the source does not give
+      ansible.builtin.set_fact:
+        _cassandra_install_files_missing: >-
+          {{ cassandra_install_files_check | community.cassandra.cassandra_package_files_missing(_base, _tools) }}
+      vars:
+        _tools: >-
+          {{ cassandra_install_package_file | replace('{name}', 'cassandra-tools')
+             | replace('{version}', cassandra_package_version) if cassandra_install_tools | bool else '' }}
+
+    - name: Stop where the source does not give a package file
+      ansible.builtin.fail:
+        msg: >-
+          {{ [inventory_hostname] | community.cassandra.cassandra_package_files_stop(hostvars, unchanged=true)
+             | community.cassandra.cassandra_fit | join(_nl) }}
+      when:
+        - _cassandra_install_files_missing | length > 0
+        - not _cassandra_compare | default(false) | bool
+      vars:
+        cassandra_output: true  # a verdict: its msg as is (ops callback)
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
 
     - name: Install what Cassandra needs besides Java (RedHat)
       ansible.builtin.package:
@@ -107,7 +131,9 @@
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }}: would download and install {{ _cassandra_install_files | join(', ') }}"
       changed_when: true
-      when: _cassandra_install_check
+      when:
+        - _cassandra_install_check
+        - _cassandra_install_files_missing | length == 0  # (else said above, or by apply_config, drift)
       vars:
         cassandra_output: true
 
