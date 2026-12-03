@@ -53,6 +53,44 @@
 - name: Check the release is in the repository
   ansible.builtin.import_tasks: release_check.yml
 
+# (apply_config's compare where the dnf module cannot run: refused before any change, as needs.yml's; else
+# another release would fail only once the node is drained and stopped. Installed in the asked version: nothing.
+# Out of the install's block: noted whatever the repository, changed by this run or not)
+- name: Note the Cassandra packages the dnf module cannot install
+  ansible.builtin.set_fact:
+    _cassandra_source_missing: >-
+      {{ _cassandra_source_missing | default([]) + [{'file': 'package ' ~ item, 'fix': _fix, 'answer': _answer}] }}
+  loop: "{{ _not_there }}"
+  vars:
+    # the packages not installed (a version given: not installed in it), as the install would name them
+    _not_there: >-
+      {%- set out = [] -%}
+      {%- for p, seen in _seen.items() if (_v or seen | first | default('')) not in seen -%}
+      {%-   set _ = out.append(p ~ ('-' ~ _v if _v else '')) -%}
+      {%- endfor -%}
+      {{ out }}
+    # each package's installed versions
+    _seen: >-
+      {%- set out = {} -%}
+      {%- for p in _cassandra_packages -%}
+      {%-   set _ = out.update({p: _cassandra_install_before[p] | default([]) | map(attribute='version') | list}) -%}
+      {%- endfor -%}
+      {{ out }}
+    _v: "{{ cassandra_package_version }}"
+    _python: "a Python with the dnf bindings, {{ _cassandra_install_python_least }} or later"
+    _answer: "no Python the dnf module runs with there (with the dnf bindings, {{ _cassandra_install_python_least }} or later)"
+    # (EL 8: dnf bindings for its Python 3.6 only, which ansible-core 2.16 runs)
+    _fix: >-
+      {{ 'for {nodes}: run from a controller with ansible-core 2.16 (EL 8 has the dnf bindings for Python 3.6 only)'
+         if ansible_facts['distribution_major_version'] | default('') == '8' else 'on {nodes}: ' ~ _python }}
+  when:
+    - not cassandra_offline | bool
+    - cassandra_install_method in ['repository', 'system']
+    - ansible_facts['os_family'] == 'RedHat'
+    - _cassandra_java_home == ''
+    - not _cassandra_install_module_ok | bool
+    - _cassandra_compare | default(false) | bool
+
 # (the plan of another release, the repository changed by this run: the release is not judged on the repository there
 # now, which may lack it (a mirror re-pointed for that release); apply_config looks for it once that repository is
 # written, before the stop)

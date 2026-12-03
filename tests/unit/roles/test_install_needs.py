@@ -215,3 +215,51 @@ def test_the_refusal_names_each_package_once_with_its_nodes():
     # one node, one package: its own way out
     assert cassandra_source_missing_stop(["node2"], rendered)[-1] == (
         "WAY OUT  on node2: dnf install shadow-utils, then run again.")
+
+
+def test_the_compare_refuses_another_release_the_dnf_module_cannot_install():
+    # (rc6 audit A1: EL 8 under ansible-core 2.17+, another release of the series: the compare skipped the package
+    # module and noted nothing, so apply_config drained and stopped the node before the dnf module failed)
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_packages import cassandra_source_missing_stop
+    # (round 3: a task of its own, out of the install's block, which a compare skips when the run changes the
+    # repository too)
+    note = [t for t in load_tasks(os.path.join(TASKS, "cassandra.yml"))
+            if t.get("name") == "Note the Cassandra packages the dnf module cannot install"][0]
+    variables = {"cassandra_offline": False, "cassandra_install_method": "repository",
+                 "ansible_facts": {"os_family": "RedHat"}, "_cassandra_java_home": "", "_cassandra_compare": True,
+                 "_cassandra_install_module_ok": False}
+    assert all(render("{{ %s }}" % w, **variables) for w in note["when"])
+    for other in ({"_cassandra_compare": False}, {"_cassandra_install_module_ok": True}, {"_cassandra_java_home": "/j"},
+                  {"ansible_facts": {"os_family": "Debian"}}, {"cassandra_offline": True}):
+        assert not all(render("{{ %s }}" % w, **dict(variables, **other)) for w in note["when"]), other
+
+    def loop(version, before):
+        seen = render(note["vars"]["_seen"], _cassandra_packages=["cassandra", "cassandra-tools"],
+                      _cassandra_install_before=before)
+        return render(note["loop"], _not_there=render(note["vars"]["_not_there"], _v=version, _seen=seen))
+
+    # (rc6 audit round 2: installed in the asked version, the steady state, is nothing to note)
+    at = {"cassandra": [{"version": "5.0.10"}], "cassandra-tools": [{"version": "5.0.10"}]}
+    assert loop("5.0.10", at) == []
+    assert loop("", at) == []
+    assert loop("", {"cassandra": [{"version": "5.0.10"}]}) == ["cassandra-tools"]
+    assert loop("5.0.10", {"cassandra": [{"version": "5.0.10"}]}) == ["cassandra-tools-5.0.10"]
+    names = ["cassandra-5.0.10", "cassandra-tools-5.0.10"]
+    assert loop("5.0.10", {"cassandra": [{"version": "5.0.9"}], "cassandra-tools": [{"version": "5.0.9"}]}) == names
+    assert loop("5.0.10", {}) == names
+    words = {"_cassandra_install_python_least": "3.8", "ansible_facts": {"distribution_major_version": "9"}}
+    for name in ("_python", "_answer", "_fix"):  # (each from the ones before)
+        words[name] = render(note["vars"][name], **words)
+    record = []
+    for item in names:
+        record = render(note["ansible.builtin.set_fact"]["_cassandra_source_missing"], item=item,
+                        _cassandra_source_missing=record, **words)
+    assert cassandra_source_missing_stop(["node1"], {"node1": {"_cassandra_source_missing": record}}) == [
+        "package cassandra-5.0.10 to install on node1",
+        "no Python the dnf module runs with there (with the dnf bindings, 3.8 or later)",
+        "package cassandra-tools-5.0.10 to install on node1",
+        "no Python the dnf module runs with there (with the dnf bindings, 3.8 or later)",
+        "WAY OUT  on node1: a Python with the dnf bindings, 3.8 or later, then run again."]
+    # EL 8: its dnf bindings for its Python 3.6 only, the controller the one way out
+    assert render(note["vars"]["_fix"], ansible_facts={"distribution_major_version": "8"}, _python="x") == (
+        "for {nodes}: run from a controller with ansible-core 2.16 (EL 8 has the dnf bindings for Python 3.6 only)")
