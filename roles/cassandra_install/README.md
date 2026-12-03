@@ -40,8 +40,11 @@ Role Variables
   `cassandra_install_package_file` names the files (Apache's names by
   default: `{name}-{version}-1.noarch.rpm`, `{name}_{version}_all.deb`), and
   `cassandra_install_checksums` can give their checksums by file name
-  (`{"cassandra-5.0.7-1.noarch.rpm": "sha256:..."}`). Same variable as in
-  `cassandra_repository`; `tarball` is not supported yet.
+  (`{"cassandra-5.0.7-1.noarch.rpm": "sha256:..."}`). The files to install are
+  checked there before the node's packages change (`--check` too): one the
+  source does not give stops the node, with the file, the answer and the way
+  out (`apply_config` refuses it before any change, `drift` reports it). Same
+  variable as in `cassandra_repository`; `tarball` is not supported yet.
 * `cassandra_install_url`, `cassandra_install_username`,
   `cassandra_install_password`: the repository or the directory of the files,
   and its credentials (Apache's repositories by default, no credentials).
