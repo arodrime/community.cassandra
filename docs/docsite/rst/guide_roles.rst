@@ -1272,8 +1272,8 @@ They must exist on every node, or be created by the run: the Cassandra package c
 ``cassandra_user`` / ``cassandra_group`` with that id before the packages, on a node without them yet (e.g. a site's
 group, the same gid on every node). The preflight reads them with ``getent`` (a group from a directory, LDAP or
 sssd, counts) and refuses, before any change and under ``--check`` too, one absent that nothing in the run creates,
-an id asked that differs from the one there (an id is never changed: files are owned by it), one another user or
-group has, or one that is not a number up to 2147483647::
+an id asked that differs from the one there (an id is never changed: files are owned by it), an id another user or
+group has, or one that is not a whole number from 0 to 2147483647::
 
     REFUSED  users and groups  nothing was changed
       group sitegrp (cassandra_group) is not on node1..node3

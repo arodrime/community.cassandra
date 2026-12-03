@@ -181,8 +181,8 @@ def test_the_other_refusals_said():
         "WAY OUT  set cassandra_user_uid to a uid free on every node, then run again."]
     invalid = cassandra_accounts_found(_read(), _wanted(uid="x1"))
     assert cassandra_accounts_refusal(["n1"], _nodes(invalid, "n1")) == [
-        'cassandra_user_uid is "x1" on n1', "a uid is a number up to 2147483647",
-        'WAY OUT  set cassandra_user_uid to a number, or to "" (no uid asked), then run again.']
+        'cassandra_user_uid is "x1" on n1', "a uid is a whole number from 0 to 2147483647",
+        'WAY OUT  set cassandra_user_uid to a whole number, or to "" (no uid asked), then run again.']
 
 
 def test_both_ids_asked_the_package_group_made_once():

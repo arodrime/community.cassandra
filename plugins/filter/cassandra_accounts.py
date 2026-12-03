@@ -128,8 +128,9 @@ def _said(r, nodes, ids):
     id_name = _KINDS[r["what"]][1]
     named = "%s %s (%s)" % (r["what"], r["name"], r["var"])
     if r["kind"] == "invalid":
-        return (['%s is "%s" on %s' % (r["id_var"], r["want"], nodes), "a %s is a number up to %d" % (id_name, _ID_MAX)],
-                'set %s to a number, or to "" (no %s asked)' % (r["id_var"], id_name))
+        return (['%s is "%s" on %s' % (r["id_var"], r["want"], nodes),
+                 "a %s is a whole number from 0 to %d" % (id_name, _ID_MAX)],
+                'set %s to a whole number, or to "" (no %s asked)' % (r["id_var"], id_name))
     if r["kind"] == "other":
         have = sorted(set(i for i in ids if i))
         keep = 'or to "" (no %s asked: each node keeps the one it has)' % id_name

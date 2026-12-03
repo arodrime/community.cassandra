@@ -65,9 +65,9 @@ Role Variables
   `adduser --system`), so the package keeps it. Present with another id: the
   role stops before Java and the packages, an id is never changed (files are
   owned by it); so does an id another user or group has, or one that is not
-  a number up to 2147483647. Empty: the one there, else the one the package creates. The
-  users and groups are read with `getent`: one from a directory (LDAP,
-  sssd) counts as there. With or without them, a user or a group the roles
+  a whole number from 0 to 2147483647. Empty: the one there, else the one
+  the package creates. The users and groups are read with `getent`: one
+  from a directory (LDAP, sssd) counts as there. With or without them, a user or a group the roles
   use (`cassandra_user`, `cassandra_group`, `cassandra_config_group`, the
   AxonOps agent's and Medusa's) that is absent and that nothing in the run
   creates (the package creates the user and the group `cassandra` only, on
