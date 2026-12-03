@@ -332,6 +332,9 @@ def _between_items(values, drift, nodes, cluster, everyone, unmanaged, stock_of)
                         for n in everyone]}
     data = report_sections(layout, None)
     items, dummy = setting_items(layout, data, layout["nodes"])
+    # (raw and dicts: the convergence's own action, never drift's; a node without the value there is a Python
+    # marker, which Ansible cannot store: left out, the items plain data)
+    items = [dict((k, v) for k, v in i.items() if k not in ("raw", "dicts")) for i in items]
     return [_shown_values(i, set(n for n in everyone if i["key"] not in (drift.get(n) or {}))) for i in items]
 
 

@@ -1,0 +1,6 @@
+bugfixes:
+  - >-
+    drift and drift_fix - no longer fail on ansible-core 2.19 with ``Type 'object' is unsupported for variable
+    storage`` when a setting differs between nodes and some nodes have no value of it: a dict key set on a few nodes
+    only (``cassandra_linux_sysctl``, ``cassandra_extra_settings``...), or a setting whose default the controller
+    cannot work out (``cassandra_java_package``...) set on some nodes only.
