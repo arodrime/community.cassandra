@@ -293,7 +293,8 @@ def cassandra_accounts_warnings(nodes, hostvars, installs=False):
     for key, r in order:
         nodes_said = out.nodes(found[key])
         if r["kind"] == "absent":  # (the refusal's facts; its way out a line of its own)
-            said, fix = _said(r, nodes_said, [])
+            # (no id offered: a run that installs nothing there creates nothing with it)
+            said, fix = _said(dict(r, id_var="") if not r.get("package") else r, nodes_said, [])
             lines += ["WARNING  " + said[0]] + [IND + x for x in said[1:]] + [IND + fix]
             continue
         id_name = _KINDS[r["what"]][1]

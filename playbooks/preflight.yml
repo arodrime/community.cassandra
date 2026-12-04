@@ -308,15 +308,16 @@
         - _cassandra_preflight_node_views | default(false) | bool
         - _cassandra_preflight_running | bool
 
-    # before any change, --check too: on a node this run installs (_cassandra_preflight_installs: create_cluster,
-    # add_node, add_datacenter, replace_node, topology; a node without the Cassandra package yet) a user or a group
-    # Cassandra runs with that is absent and that nothing in the run creates (the package creates the user and the
-    # group cassandra only, cassandra_user_uid / cassandra_group_gid theirs), or an id asked that differs from the one
-    # there (never changed: the files on disk carry it): elsewhere both a WARNING; an id asked that another has, or
-    # that is no number; or, AxonOps on and the
-    # run applying its role (those on the nodes they install; apply_config on every node unless apply_only leaves
-    # axonops out: _cassandra_preflight_axonops), a membership its usermod cannot make (a user or a group of another
-    # source than /etc/passwd, /etc/group)
+    # before any change, --check too:
+    # - an id asked that another user or group has, or that is no number;
+    # - on a node this run installs (_cassandra_preflight_installs: create_cluster, add_node, add_datacenter,
+    #   replace_node, topology; a node without the Cassandra package yet), a user or a group Cassandra runs with that
+    #   is absent and that nothing in the run creates (the package creates the user and the group cassandra only,
+    #   cassandra_user_uid / cassandra_group_gid theirs), or an id asked that differs from the one there (never
+    #   changed: the files on disk carry it); elsewhere both a WARNING (the task after the refusal);
+    # - AxonOps on and the run applying its role (those on the nodes they install; apply_config on every node unless
+    #   apply_only leaves axonops out: _cassandra_preflight_axonops), a membership its usermod cannot make (a user or
+    #   a group of another source than /etc/passwd, /etc/group)
     - name: Read the users and groups Cassandra runs with
       ansible.builtin.include_role:
         name: community.cassandra.cassandra_install
