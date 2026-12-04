@@ -82,7 +82,7 @@ def test_a_pem_begin_never_closed_masks_its_own_line_only():
 @pytest.mark.parametrize("name", ["pw", "pass", "credentials", "credential"])
 def test_a_nested_key_named_as_a_secret_alone_masked_in_a_line(name):
     # (rc4 integration audit F1: hidden() took auth: {pw: ...} for a secret, the line rule showed "pw: zorglub" in
-    # drift_fix's diff and its report)
+    # a diff and its report)
     assert secrets.hidden("cassandra_extra_settings", {"auth": {name: "zorglub"}})
     assert secrets.mask("    %s: zorglub" % name) == "    %s: ****" % name
     assert secrets.mask("bypass: 1\ncompass: 2\npw_file: /x") == "bypass: 1\ncompass: 2\npw_file: /x"
@@ -139,3 +139,15 @@ def test_an_option_s_line_continued_never_hides_the_next_line_s_secret():
     shown = node.masked([line + "\n" for line in text])
     assert [line.rstrip("\n") for line in shown] == secrets.mask("\n".join(text)).split("\n")
     assert "hunter2" not in "".join(shown) and "S3CR" not in "".join(shown) and "first" not in "".join(shown)
+
+
+def test_mask_lines_masks_a_key_s_value_and_a_pem_block():
+    # (audit r4 A1: cassandra_axonops_key and a PEM key, no secret word in their names; the shared rule since rc4)
+    text = ("cassandra_axonops_key: zorglub-AXKEY\ncassandra_ssl_server_key: |\n  -----BEGIN PRIVATE KEY-----\n"
+            "  zorglubPEM\n  -----END PRIVATE KEY-----\nother: |\n  -----BEGIN RSA PRIVATE KEY-----\n  zorglubRSA\n"
+            "  -----END RSA PRIVATE KEY-----\nkept: 1\n")
+    lines = secrets.mask_lines(text.splitlines())
+    assert "zorglub" not in "\n".join(lines) and lines[0] == "cassandra_axonops_key: ****" and lines[-1] == "kept: 1"
+    # (audit r5 C1: a PEM on one line: the key alone)
+    lines = secrets.mask_lines(['cert: "-----BEGIN PRIVATE KEY-----zorglub-----END PRIVATE KEY-----"', "kept: 1"])
+    assert lines == ['cert: "****"', "kept: 1"], lines

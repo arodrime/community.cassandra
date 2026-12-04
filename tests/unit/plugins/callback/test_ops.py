@@ -808,7 +808,7 @@ def test_the_plan_title_and_the_stop_block_are_blocks_of_their_own():
 
 # the playbooks without a plan titled by their name: a report (health_check, status, drift), the import's own screen
 # ("IMPORT prod ..."), the help text, preflight's checks
-NO_PLAN = ("drift", "drift_fix", "health_check", "help", "import_cluster", "preflight", "status")
+NO_PLAN = ("drift", "health_check", "help", "import_cluster", "preflight", "status")
 
 
 def test_the_plan_titles_are_the_operations_the_playbooks_name():

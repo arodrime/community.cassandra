@@ -238,8 +238,8 @@ _OPERATIONS = ("add_node", "replace_node", "decommission_node", "remove_dead_nod
                "start_rack", "change_seeds", "apply_config", "update_java", "sync_clocks", "add_datacenter",
                "remove_datacenter", "create_cluster", "upgrade", "cleanup", "topology", "rolling_restart", "rolling_reboot")
 # - the other first words of a plan or a screen ("REFUSED  topology ..."; import_cluster's "IMPORT prod ..." apart;
-#   drift's "DRIFT  prod  24 nodes  in sync", drift_fix's "DRIFT FIX  prod  --check: nothing written");
-_SCREEN_HEADS = ("PLAN", "REFUSED", "READY", "NOTHING TO DO", "DRIFT", "DRIFT FIX")
+#   drift's "DRIFT  prod  24 nodes  in sync");
+_SCREEN_HEADS = ("PLAN", "REFUSED", "READY", "NOTHING TO DO", "DRIFT")
 # - the first words of a recap, a stop block's too ("STOPPED  rolling_restart  prod  at node2", "WAY OUT  ...").
 _RECAP_HEADS = ("DONE", "FAILED", "STOPPED", "CHECK", "HEALTHY", "NOT HEALTHY", "NOTHING TO DO", "WAY OUT")
 # a plan or a screen (its first line): a heavy rule above it

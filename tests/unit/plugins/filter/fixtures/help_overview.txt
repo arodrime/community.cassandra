@@ -301,14 +301,6 @@ Cluster 'Orders' (inventory group orders): 4 nodes, 1 more marked absent
 
 ==== Takeover ======================================================================================
 
-  ● drift_fix          Gives every node the value most nodes have of each setting drift shows in
-                       BETWEEN NODES, in the inventory's files only (never a node), once Ansible
-                       itself has checked the edits on a copy; --check first, then git diff and
-                       apply_config --check --diff.
-      $ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.drift_fix
-      Example (what it would write):
-      $ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.drift_fix --check
-
   ● import_cluster     Reads a running cluster into an inventory, changing nothing on the nodes. A
                        new cluster: give one of its nodes (-i <node>,), the others are found in the
                        ring. A re-import reads the cluster from the inventory (its logins too),

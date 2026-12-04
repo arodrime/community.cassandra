@@ -3,12 +3,12 @@ __metaclass__ = type
 
 # What the drift filters give Ansible is plain data (dict, list, str, numbers, bool, None): ansible-core 2.19 stores
 # nothing else ("Type 'object' is unsupported for variable storage."). The convergence's marker of a node without a
-# value once reached drift's items (differ), in drift's set_fact and in drift_fix's lookup. Invented data only.
+# value once reached drift's items (differ) and drift's set_fact. Invented data only.
 
 import random
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (
-    cassandra_drift_differ, cassandra_drift_screen, cassandra_drift_sections, cassandra_drift_sync)
+    cassandra_drift_screen, cassandra_drift_sections, cassandra_drift_sync)
 from ansible_collections.community.cassandra.tests.unit.plugins.filter.test_cassandra_drift import (
     SCREEN_NODES, owner_like)
 
@@ -41,7 +41,6 @@ def checked(values, facts=None, reads=None, dcs=1):
     for width in ("terminal", None):
         result = cassandra_drift_sections(values, nodes, "prod", facts, width=width, reads=reads, **CMD)
         assert not_plain(result) == [], (values, facts)
-    assert not_plain(cassandra_drift_differ(values, nodes, "prod", facts)) == []
     sync = [{"name": n["name"]} for n in nodes]
     assert not_plain(cassandra_drift_screen(result, sync, [], "", "prod", details=True)) == []
     assert not_plain(cassandra_drift_sync(sync, [], "", screen=True)) == []

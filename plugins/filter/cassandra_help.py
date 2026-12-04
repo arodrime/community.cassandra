@@ -81,11 +81,6 @@ OPERATIONS = [
      "options": [("-e drift_nodes=false", "inventory only, no node contacted", "true"),
                  ("-e drift_details=true", "every setting on the screen too", "false")],
      "example": ("the inventory alone", ["-e drift_nodes=false"])},
-    {"name": "drift_fix", "theme": "takeover", "confirm": False, "guide": "Drift from stock",
-     "summary": "Gives every node the value most nodes have of each setting drift shows in BETWEEN NODES, in the"
-                " inventory's files only (never a node), once Ansible itself has checked the edits on a copy;"
-                " --check first, then git diff and apply_config --check --diff.",
-     "example": ("what it would write", ["--check"])},
     {"name": "add_node", "theme": "nodes", "cql": "plan", "guide": "Adding a node",
      "summary": "Adds new hosts to the running cluster: all prepared at once, then each started and bootstrapped in"
                 " turn. Put them in their rack's group first; one in cassandra_seeds joins as a regular node, then"

@@ -267,7 +267,7 @@ def test_the_change_format_now_red_inventory_green_diff_lines_by_their_mark():
     assert [(text.strip(), name) for text, name in parts[12]][1:3] == [("1", "COLOR_DIFF_REMOVE"),
                                                                        ("2", "COLOR_DIFF_ADD")]
     assert parts[11] == [(below[11], None)] and parts[13] is None
-    # (no section, drift_fix's: a long name first, its values on the next line, a long value under it)
+    # (no section: a long name first, its values on the next line, a long value under it)
     changes = Changes()
     head = "  variable / line in the file   now      inventory  nodes"
     lone = [head, " ", "  cassandra_a_rather_long_variable_name_here", "                                (below)  2" +

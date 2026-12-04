@@ -109,7 +109,7 @@ def test_a_setting_that_differs_stops_with_a_sentence():
     assert "_cassandra_service_seeds" not in msg and "{" not in msg
 
 
-# the modules that write a file, and what names the inventory dir in their dest (import_cluster, drift_fix: _dir)
+# the modules that write a file, and what names the inventory dir in their dest (import_cluster: _dir)
 WRITERS = ("copy", "template", "lineinfile", "blockinfile", "replace", "assemble", "ini_file")
 INVENTORY_DEST = re.compile(r"\b(_dir|inventory_dir)\b")
 

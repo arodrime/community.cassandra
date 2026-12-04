@@ -1343,7 +1343,7 @@ the variable and the line of the file it writes, a column per group of nodes whe
 else a row per value; each group of nodes once, by DC/rack; ten settings at most), the ``grep -Rnw`` that finds where
 the inventory's files set each one and the ``apply_config --check --diff`` to run after an edit, WORTH A LOOK (below),
 OFF STOCK in a line
-(how many settings), and NEXT (``drift_fix --check`` when it can align a setting, ``health_check``). Every line is in ``reports/<cluster group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (where
+(how many settings), and NEXT (when a setting differs: the way to one value, below; ``health_check``). Every line is in ``reports/<cluster group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (where
 ``apply_config``'s reports are; ``cassandra_run_report_dir`` gives another dir); ``-e
 drift_details=true`` shows BETWEEN NODES and OFF STOCK whole on the screen too. They come in these sections:
 
@@ -1391,32 +1391,16 @@ Secrets are never shown (``****``). drift reads the values Ansible gives each no
 ``grep`` reads the ``-i`` sources and the ``group_vars`` and ``host_vars`` next to a source file (not seen: ``-e``,
 vars plugins, inventory plugins or scripts, vaulted files; a host list given to ``-i`` has no file).
 
-**drift_fix** gives every node the value most nodes have of each setting of BETWEEN NODES, in the inventory's files
-only (never a node). Run it with ``--check`` first, then without, then review and apply::
+**One value per setting**: ``import_cluster`` run again puts the value most nodes have in the cluster's
+``group_vars`` and the others in ``host_vars``. Remove by hand the ``host_vars`` lines of the nodes to align, then
+see what ``apply_config`` would change on the nodes::
 
-   $ ansible-playbook -i inventory community.cassandra.drift_fix --check   # what it would write
-   $ ansible-playbook -i inventory community.cassandra.drift_fix           # writes the inventory
+   $ ansible-playbook -i inventory community.cassandra.import_cluster -e import_force=true
    $ git diff
    $ ansible-playbook -i inventory community.cassandra.apply_config --check --diff
 
-Its edits are simple: the value in the cluster's ``group_vars`` (none when most nodes are on the default), the
-variable taken out of the cluster's ``host_vars`` and of the groups of its nodes only, each file's other lines and
-comments kept. It does not model where Ansible reads a value: Ansible itself is the judge. drift_fix reads the
-inventory again from a temporary copy with the edits made (Ansible's own parsers, vars plugins and the run's vault
-secrets) and compares every value of every host with the inventory as it is; nothing is written unless the only
-values that change are the aligned settings, on the cluster's hosts. A setting Ansible would still give a node
-another value (set in a hosts file, in a group other clusters read...) is left to a hand edit, and so are a tie, a
-secret, a template (``{{ }}``), a vaulted file, a key of a dict, a version, a data move, a cluster-wide switch, a
-keystore, the JMX users and the sizes of a machine: each with the ``grep`` that finds it. The screen shows the
-settings aligned in the change format, the files written (``--diff``: their lines; the report always has them), the
-settings left, and NEXT. The inventory must be one dir (a hosts file and its ``group_vars``/``host_vars``, or a dir
-of them) holding nothing but the run's inventory, its ``group_vars`` and ``host_vars``, and files known to be no
-inventory (a README, ``ansible.cfg``, ``requirements.yml``, ``.gitignore``, a linter's config): another inventory
-there would read the same vars files unchecked (``-i`` the whole dir, move it out, or edit by hand). No file of the
-run's inventory may be one Ansible would run or whose source it would query again (a script, a plugin's config). Not seen: another inventory out of the dir whose ``group_vars`` or
-``host_vars`` is a link into it. A file edited between the read and the write is not written over. The runbook,
-:ref:`ansible_collections.community.cassandra.docsite.guide_runbook`,
-gives the whole workflow, with its screens.
+The runbook, :ref:`ansible_collections.community.cassandra.docsite.guide_runbook`, gives the whole workflow, with
+its screens.
 
 
 Restricted networks (air-gapped)

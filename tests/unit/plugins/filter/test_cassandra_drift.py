@@ -14,7 +14,6 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_drift impo
     BETWEEN_SHOWN, ELLIPSIS, SCREEN_WIDTH, _grep_paths, cassandra_drift_screen,
     cassandra_drift_sections, cassandra_drift_sync, cassandra_drift_values, cassandra_drift_verdict)
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_drift_fix import left_why
 from ansible_collections.community.cassandra.tests.unit.helpers import change_table, golden_lines
 
 SECRET = "zorglub-s3cr3t"
@@ -50,7 +49,6 @@ def every(**values):
 
 # --- OFF STOCK -----------------------------------------------------------------------------------------------------
 
-GREP = "grep -Rnw %s inventories/prod.yml"  # (the -i file; no group_vars next to it here)
 
 
 def stock(result):
@@ -156,9 +154,10 @@ def test_a_node_on_the_default_differs_from_the_others():
     # (a value that fits in its column: inline, never by a name)
     assert cells(result["between"], "cassandra_data_dir") == ["cassandra_data_dir", "/var/lib/cassandra/data (default)",
                                                               "/data/x"]
-    # where the data is: moved by hand, not a config change: drift_fix leaves it, drift's NEXT names no drift_fix
-    assert left_why(result["differ"][0]) == "a data move, by hand first"
-    assert not any("drift_fix" in line for line in result["screen"]["next"])
+    # a setting differs: NEXT gives the way to one value (import again, the host_vars lines removed by hand)
+    assert result["screen"]["next"][1:3] == ["  one value per setting, in the inventory:",
+                                             "  1. import again: most nodes' value in group_vars, the others in"
+                                             " host_vars"]
 
 
 def test_dict_settings_by_key():
@@ -512,7 +511,10 @@ def test_the_details_on_the_screen_cut_long_values(monkeypatch):
     rows = change_table(lines, lines.index("OFF STOCK  uat  135 inventory settings not at the default"))
     assert [r[1] for r in rows if r[0] == "cassandra_jvm_extra_options"][0].startswith('["-XX:+ZorglubOption1",')
     assert ELLIPSIS not in "\n".join(lines)
-    assert not any("host_vars" in line or "group_vars" in line for line in lines)
+    # (no file named from drift's own model of the inventory: NEXT names the import's layout alone)
+    files = [line for line in lines if "host_vars" in line or "group_vars" in line]
+    assert files == ["  1. import again: most nodes' value in group_vars, the others in host_vars",
+                     "  2. remove by hand the host_vars lines of the nodes to align"], files
 
 
 def test_the_report_keeps_every_value_whole():
@@ -783,138 +785,3 @@ def test_headings_and_check_commands_in_79_columns_for_a_long_cluster_name():
         assert lines[1].startswith("  ") and lines[1].strip(), lines[:3]
         assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), lines
     assert result["between"][-1].endswith("community.cassandra.apply_config --check --diff")  # (whole: a command)
-
-
-# --- drift_fix's screen ----------------------------------------------------------------------------------------------
-
-def fix_screen(result, **kw):
-    from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import cassandra_drift_fix_screen
-    values = {"db1": {"cassandra_log_pattern": "%-5level [%thread] %date{ISO8601} %F:%L - %msg%n zorglub"},
-              "db2": {"cassandra_log_pattern": "%-5level [%thread] %date{ISO8601} %F:%L - %msg%n zorglub"},
-              "db3": {}}
-    items = sections(values)["differ"]
-    return items, cassandra_drift_fix_screen(result, items, NODES, "prod", **dict(CMD, **kw))
-
-
-def test_drift_fix_numbers_its_groups_as_drift_does(monkeypatch):
-    monkeypatch.setattr(cassandra_build, "label", lambda: "community.cassandra 3.0.0-rc4")
-    result = {"files": [{"path": "host_vars/db1.yml", "before": "cassandra_log_pattern: x\nzorglub: 1\n",
-                         "after": "zorglub: 1\n", "new": False}],
-              "aligned": [{"name": "cassandra_log_pattern", "key": "cassandra_log_pattern", "hosts": ["db3"]}],
-              "left": [], "refused": []}
-    dummy, lines = fix_screen(result, check=True)
-    assert lines[0] == "DRIFT FIX  prod  --check: nothing written"
-    # (the long values whole under the row: the default now, the value most nodes have in the inventory)
-    at = next(i for i, line in enumerate(lines) if line.startswith("  cassandra_log_pattern"))
-    assert lines[at].split()[1:] == ["(below)", "(default)", "(below)", "group", "2"], lines
-    assert lines[at + 1].startswith("    now (group 2): %-5level [%thread]")
-    assert lines[at + 3].startswith("    inventory (group 2): ")
-    # (its groups numbered as drift's: group 1 the nodes most have, listed, group 2 the one that changes)
-    assert "  group 1 (2)   dc1/rack1   db1  db2" in lines and "  group 2 (1)   dc1/rack1   db3" in lines
-    assert "  host_vars/db1.yml   1 variable taken out" in lines
-    assert lines[-3:-1] == ["  then, what apply_config would change on the nodes:",
-                            "    ansible-playbook -i inventories/prod.yml community.cassandra.apply_config --check --diff"]
-    assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line))
-    # --diff: the file's lines, never cut, its secrets masked
-    result["files"][0].update(before="cassandra_log_pattern: x\ncassandra_jmx_password: zorglub-s3cret\n",
-                              after="cassandra_jmx_password: zorglub-s3cret\n")
-    dummy, lines = fix_screen(result, diff=True)
-    assert "  -cassandra_log_pattern: x" in lines and "zorglub-s3cret" not in "\n".join(lines)
-    # (audit r1 adversarial A1: a secret's block lines away from the diff's context: masked all the same)
-    secret = "cassandra_server_keystore_password: |\n  ZORGLUB1\n  ZORGLUB2\n  ZORGLUB3\nzorglub_a: 1\nzorglub_b: 2\n"
-    result["files"][0].update(before=secret + "cassandra_log_pattern: x\n", after=secret)
-    dummy, lines = fix_screen(result, diff=True)
-    assert "  -cassandra_log_pattern: x" in lines and "ZORGLUB" not in "\n".join(lines), lines
-
-
-def test_drift_fix_refused_says_why_and_its_way_out():
-    dummy, lines = fix_screen({"refused": ["host_vars/db3.yml: not writable by this user"], "files": [],
-                               "aligned": [], "left": [], "stop": "file"})
-    assert lines == ["REFUSED  drift_fix  prod  nothing was written", "  what stops it:",
-                     "    host_vars/db3.yml: not writable by this user",
-                     "  WAY OUT  change that file (its rights, its layout) or edit by hand where",
-                     "           these find each setting, then run drift_fix again:",
-                     "    " + GREP % "cassandra_log_pattern"]
-
-
-def test_drift_fix_nothing_to_do_lists_what_it_leaves():
-    dummy, lines = fix_screen({"files": [], "aligned": [], "refused": [],
-                               "left": [("cassandra_log_pattern", "a tie: as many nodes on each value")]})
-    assert lines == ["NOTHING TO DO  drift_fix  prod  no setting it aligns", "",
-                     "LEFT AS THEY ARE  1 setting, to edit by hand if at all", " ", "  cassandra_log_pattern",
-                     "    a tie: as many nodes on each value", "    " + GREP % "cassandra_log_pattern"]
-
-
-def test_drift_fix_headings_and_way_outs_in_79_columns_for_a_long_cluster_name():
-    # (audit r1 A2, A3: the cluster's name inline went past 79; each stop its own WAY OUT)
-    from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (
-        FIX_WAY_OUT, cassandra_drift_fix_screen)
-    items = sections({"db1": {"cassandra_concurrent_reads": 64}, "db2": {"cassandra_concurrent_reads": 64},
-                      "db3": {}})["differ"]
-    name = "a_cluster_with_a_long_long_long_name"
-    for result in [{"files": [], "left": []}, {"files": [], "left": [("x", "y")]}] + [
-            {"refused": ["why"], "stop": stop, "dir": "/x/inventories"} for stop in FIX_WAY_OUT]:
-        lines = cassandra_drift_fix_screen(result, items, NODES, name, **CMD)
-        assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), lines
-
-
-def test_drift_fix_changed_files_and_a_failed_write(tmp_path):
-    # (audit r4 B2, B5: the playbook's stop on a file changed since the run read it, its FAILED block)
-    from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (
-        cassandra_drift_fix_changed, cassandra_drift_fix_failed)
-    (tmp_path / "a.yml").write_text("x: 1\n")
-    (tmp_path / "b.yml").write_text("y: 2\n")
-    files = [{"path": "a.yml", "before": "x: 1\n", "after": "", "gone": False},
-             {"path": "b.yml", "before": "y: 1\n", "after": "y: 3\n", "gone": False},
-             {"path": "c.yml", "before": None, "after": "z: 1\n", "gone": False}]
-    assert cassandra_drift_fix_changed(files[:1], str(tmp_path), "prod") == []
-    assert cassandra_drift_fix_changed(files, str(tmp_path), "prod") == [
-        "REFUSED  drift_fix  prod  nothing was written", "  changed since this run read them:", "    b.yml",
-        "  WAY OUT  run drift_fix again (it reads the files as they are now)"]
-    (tmp_path / "b.yml").write_text("y: 3\n")
-    lines = cassandra_drift_fix_failed(files, str(tmp_path), "prod")
-    assert lines[:5] == ["FAILED  drift_fix  prod  a file could not be written", "  written:", "    b.yml",
-                         "  not written:", "    a.yml"] and lines[5] == "    c.yml"
-    assert all(len(line) <= SCREEN_WIDTH for line in lines)
-
-
-def test_drift_fix_says_what_git_status_showed(monkeypatch):
-    monkeypatch.setattr(cassandra_build, "label", lambda: "community.cassandra 3.0.0-rc4")
-    result = {"files": [{"path": "host_vars/db1.yml", "before": "cassandra_log_pattern: x\n", "after": "",
-                         "new": False}], "aligned": [{"name": "cassandra_log_pattern", "key": "cassandra_log_pattern"}],
-              "left": [], "refused": [], "git": {"rc": 0, "lines": [" M group_vars/prod/main.yml", "?? zz.yml"]}}
-    dummy, lines = fix_screen(result)
-    at = lines.index("WARNING  not committed in git before the fix (??: untracked, not in git diff):")
-    assert lines[at + 1:at + 3] == ["   M group_vars/prod/main.yml", "  ?? zz.yml"] and "    git diff" in lines
-    assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line))
-    result["git"] = {"rc": 128, "lines": []}
-    dummy, lines = fix_screen(result)
-    assert "  review the edits: the report has them (no git status of the inventory dir: rc 128)" in lines
-
-
-def test_drift_fix_diff_masks_a_key_s_value_and_a_pem_block():
-    # (audit r4 A1: cassandra_axonops_key and a PEM key, no secret word in their names; the shared rule since rc4)
-    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import mask_lines
-    text = ("cassandra_axonops_key: zorglub-AXKEY\ncassandra_ssl_server_key: |\n  -----BEGIN PRIVATE KEY-----\n"
-            "  zorglubPEM\n  -----END PRIVATE KEY-----\nother: |\n  -----BEGIN RSA PRIVATE KEY-----\n  zorglubRSA\n"
-            "  -----END RSA PRIVATE KEY-----\nkept: 1\n")
-    lines = mask_lines(text.splitlines())
-    assert "zorglub" not in "\n".join(lines) and lines[0] == "cassandra_axonops_key: ****" and lines[-1] == "kept: 1"
-    # (audit r5 C1: a PEM on one line: the key alone)
-    lines = mask_lines(['cert: "-----BEGIN PRIVATE KEY-----zorglub-----END PRIVATE KEY-----"', "kept: 1"])
-    assert lines == ['cert: "****"', "kept: 1"], lines
-
-
-def test_drift_fix_another_inventory_s_way_out_is_the_whole_dir():
-    # (audit r8 B1: -i inventories/orders.yml beside billing.yml: the exact command, the whole dir)
-    dummy, lines = fix_screen({"refused": ["billing.yml is not in the run's inventory"], "stop": "content",
-                               "dir": "/x/inventories", "files": [], "aligned": [], "left": []})
-    assert "    ansible-playbook -i inventories community.cassandra.drift_fix -e cassandra_hosts=prod --check" in lines
-
-
-def test_a_drift_fix_diff_masks_a_nested_secret_key():
-    # (rc4 integration audit F1: a dict sub-key named pw, in the context lines of a drift_fix diff)
-    before = "cassandra_extra_settings:\n  auth:\n    pw: zorglub\ncassandra_x: 1\n"
-    lines = cassandra_drift._fix_files([{"path": "group_vars/demo/main.yml", "before": before,
-                                         "after": before.replace("cassandra_x: 1", "cassandra_x: 2")}], True, 79)
-    assert "zorglub" not in "\n".join(lines) and any("pw: ****" in line for line in lines)

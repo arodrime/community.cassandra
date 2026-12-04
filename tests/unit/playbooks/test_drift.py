@@ -102,8 +102,8 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
                  "  the settings only: the nodes were not read (-e drift_nodes=false)",
                  "  kept by hand (cassandra_config_keep_files): logback.xml on db1 (1 node)"]:
         assert line in shown, (line, output)
-    # (the heap, sized for the machine, and the data dir, a data move: by hand, no drift_fix named)
-    assert "drift_fix" not in output, output
+    # (settings differ: NEXT gives the way to one value, the import again then the host_vars lines by hand)
+    assert any(line.endswith("community.cassandra.import_cluster -e import_force=true") for line in shown), output
     # (the change format: the settings split the nodes their own ways: a row per value, its group of nodes)
     at = next(i for i, line in enumerate(shown) if line.split() == "variable / line in the file inventory nodes".split())
     assert [line.split() for line in shown[at + 2:at + 5]] == [["cassandra_heap_size", "8G", "group", "1"],
@@ -339,3 +339,20 @@ def test_fixes_names_the_files_to_edit_and_writes_none(tmp_path):
     assert dict((p, (inv / p).read_text()) for p in FIX_VARS) == before
     with open(os.path.join(TOP, "playbooks", "drift.yml"), encoding="utf-8") as f:
         assert "ansible.builtin.copy" not in f.read()  # (no file of the inventory written: the edits are yours)
+
+
+def test_no_file_names_the_removed_inventory_fix_playbook():
+    # (rc6: the playbook is removed, the import places the values: only the changelog may still name it)
+    removed = "drift" + "_fix"
+    found = []
+    for top, dirs, files in os.walk(TOP):
+        dirs[:] = [d for d in dirs if d not in (".git", "changelogs", "output", "__pycache__", ".pytest_cache")]
+        for name in files:
+            path = os.path.join(top, name)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    if removed in f.read():
+                        found.append(os.path.relpath(path, TOP))
+            except UnicodeDecodeError:
+                continue
+    assert found == [], found

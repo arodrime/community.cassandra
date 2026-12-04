@@ -17,7 +17,6 @@ cassandra_drift_sync: the nodes as apply_config's compare left them (drift's IN 
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
-import difflib
 import functools
 import os
 import re
@@ -38,10 +37,9 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_import_rep
 from ansible_collections.community.cassandra.plugins.filter.cassandra_output import terminal_width
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_build
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_changes as changes
-from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_drift_fix as fix
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_worth_a_look as look
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK, mask, mask_lines
+from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_secrets import MASK
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_apply_config_coverage import (
     IMPOSSIBLE, NOT_A_SETTING, category)
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
@@ -379,12 +377,6 @@ def _read(values, nodes, cluster, facts):
     return values, by_name, everyone, rows, drift, other, per_node, items
 
 
-def cassandra_drift_differ(values, nodes, cluster="", facts=None):
-    """cassandra_drift_sections' values, nodes, cluster, facts -> BETWEEN NODES' settings alone (drift_fix's), no
-    section laid out."""
-    return _read(values, nodes, cluster, facts)[-1]
-
-
 def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=None, default_inventory=None, hosts="",
                              cwd=None, width=None, reads=None):
     """values: cassandra_drift_values' (Ansible's values of each node); nodes: [{name, dc, rack}] in the inventory's
@@ -593,12 +585,17 @@ def _command(commands, name, extra=None):
 
 
 def _next(items, commands):
-    """NEXT: drift_fix --check when a setting that differs is one it may align (its --check says which it does:
-    the others by hand, BETWEEN NODES' grep); the cluster's health: health_check's."""
+    """NEXT: when a setting differs, the way to one value per setting (a re-import, which puts the most nodes'
+    value in group_vars and the others in host_vars; the host_vars lines removed by hand; apply_config's
+    --check --diff); the cluster's health: health_check's."""
     lines = ["NEXT"]
-    if any(not fix.left_why(item) for item in items):
-        lines += ["  give the nodes one value, in the inventory (what it would write):",
-                  _command(commands, "drift_fix", ["--check"])]
+    if items:
+        lines += ["  one value per setting, in the inventory:",
+                  "  1. import again: most nodes' value in group_vars, the others in host_vars",
+                  _command(commands, "import_cluster", ["-e import_force=true"]),
+                  "  2. remove by hand the host_vars lines of the nodes to align",
+                  "  3. what apply_config would change on the nodes:",
+                  _command(commands, "apply_config", ["--check", "--diff"])]
     return lines + ["  the cluster's health, live:", _command(commands, "health_check")]
 
 
@@ -723,163 +720,9 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
     return lines + [""] + shown[0] + [""] + sections["look"] + [""] + shown[1] + [""] + screen["next"] + [""]
 
 
-# --- drift_fix's screen (the change format: plugin_utils/cassandra_changes.py) ---------------------------------------
-
-def _fix_table(aligned, items, nodes, width):
-    """The settings drift_fix aligns: a row per value that changes (now, the inventory's after the fix, its
-    nodes), the groups."""
-    everyone = sorted(set(n for item in items for dummy, members in item["values"] for n in members))
-    groups, rows = changes.Groups(everyone, _places(nodes, everyone)), []
-    keys = set(a["key"] for a in aligned)
-    for item in [i for i in items if i["key"] in keys]:
-        for dummy, members in item["values"]:  # (groups numbered as drift numbers them: its order)
-            groups.label(members)
-        top = _secret_text(item["values"][0][0])
-        line = changes.line_of(item["key"])[1]
-        for i, (text, members) in enumerate(item["values"][1:]):
-            rows.append(changes.Row(item["name"] if i == 0 else "", [_secret_text(text), top], groups.label(members),
-                                    [("", line)] if line and i == len(item["values"]) - 2 else []))
-    return changes.screen((changes.NOW, changes.INVENTORY, "nodes"), rows, groups, width, "  ")
-
-
-def _fix_files(files, diff, width):
-    """The files drift_fix writes: each with how many variables it sets and takes out; diff: each one's unified
-    diff (its secrets ****), never cut."""
-    rows = []
-    for f in files:
-        before, after = fix.top_keys(f["before"] or "") or {}, fix.top_keys(f["after"]) or {}
-        set_ = [k for k in after if k not in before or not fix.same(before[k], after[k])]
-        out_ = [k for k in before if k not in after]
-        rows.append((f["path"], ", ".join(w for w in (
-            out.plural(len(set_), "variable") + " set" if set_ else "",
-            out.plural(len(out_), "variable") + " taken out" if out_ else "", "a new file" if f.get("new") else "",
-            "file removed (only import_cluster's comments were left)" if f.get("gone") else "") if w)))
-    lines = aligned_rows(rows, "  ", width)
-    if diff:
-        for f in files:
-            # (each whole text masked first: a secret's lines away from its key's masked too)
-            before, after = (mask_lines((text or "").splitlines()) for text in (f["before"], f["after"]))
-            body = list(difflib.unified_diff(before, after, lineterm="", n=2))[2:]
-            lines += [" "] + ["  " + line for line in changes.diff_lines("", f["path"], body)[1:]]
-    return lines
-
-
-# what to do on each kind of stop of the cassandra_drift_fix lookup (its "stop"); values: a grep per setting too
-FIX_WAY_OUT = {
-    "layout": "run it with -i naming one inventory dir (a hosts file and its group_vars and host_vars, or a dir"
-              " of them), or edit by hand where these find each setting, then run drift:",
-    "file": "change that file (its rights, its layout) or edit by hand where these find each setting, then run"
-            " drift_fix again:",
-    "values": "edit by hand where these find each setting, then run drift:",
-    "content": "run it with -i the whole dir (below), move that file out of the dir, or edit by hand where"
-               " these find each setting, then run drift:",
-    "read": "correct what Ansible says above, then run drift_fix again",
-    "error": "edit by hand where these find each setting, then run drift (the error above is drift_fix's own)",
-    "size": "give -i an inventory dir of the cluster's own (fewer files), or edit by hand where these find each"
-            " setting, then run drift:"}
-FIX_SHOWN = 10  # the reasons a refusal lists at most
-
-
-def _on_disk(root, path):
-    """A file's text as it is now (None: no file, or not read)."""
-    try:
-        with open(os.path.join(str(root), str(path)), "rb") as f:
-            return f.read().decode("utf-8")
-    except (IOError, OSError, UnicodeDecodeError):
-        return None
-
-
-def cassandra_drift_fix_changed(files, root, cluster=""):
-    """drift_fix's files (the lookup's), its dir -> the lines of its stop when a file's text is no longer the one
-    it read (by hand, another run: never written over), [] when none."""
-    changed = [f["path"] for f in files or [] if _on_disk(root, f["path"]) != f["before"]]
-    if not changed:
-        return []
-    return _heading("REFUSED  drift_fix", cluster, "nothing was written") + [
-        "  changed since this run read them:"] + ["    " + p for p in changed] + [
-        "  WAY OUT  run drift_fix again (it reads the files as they are now)"]
-
-
-def cassandra_drift_fix_failed(files, root, cluster=""):
-    """After a write that failed: the lines of its FAILED block, the files written (as the fix has them now) and
-    the others, its WAY OUT."""
-    done = [f["path"] for f in files or [] if _on_disk(root, f["path"]) == (None if f.get("gone") else f["after"])]
-    left = [f["path"] for f in files or [] if f["path"] not in done]
-    lines = ["FAILED  drift_fix  %s  a file could not be written" % cluster, "  written:" + ("" if done else " none")]
-    lines += ["    " + p for p in done] + ["  not written:"] + ["    " + p for p in left]
-    return lines + ["  (the write's own error is hidden: the files hold secrets)",
-                    "  WAY OUT  check the files not written, then run drift_fix again (it reads",
-                    "           the files as they are now)"]
-
-
-def cassandra_drift_fix_screen(result, items, nodes=None, cluster="", check=False, diff=False, inventory=None,
-                               default_inventory=None, hosts="", cwd=None, width=None):
-    """result: the cassandra_drift_fix lookup's (files, aligned, left, refused, stop, git); items: BETWEEN NODES'
-    (cassandra_drift_differ's); nodes: [{name, dc, rack}]; check: --check (nothing written); diff: the files' diffs
-    too (--diff; the report always); inventory..cwd: the commands' (cassandra_command's) -> the lines: DRIFT FIX
-    (or REFUSED, NOTHING TO DO), the settings aligned (the change format), the files, the settings left to a hand edit, NEXT."""
-    width = min(SCREEN_WIDTH, int(width or SCREEN_WIDTH))
-    commands = _commands(inventory, default_inventory, hosts, cwd)
-    by_name = dict((str(n["name"]), dict(n)) for n in nodes or [])
-    files, aligned, left = result.get("files") or [], result.get("aligned") or [], result.get("left") or []
-    if result.get("refused"):
-        lines = _heading("REFUSED  drift_fix", cluster, "nothing was written") + ["  what stops it:"]
-        lines += [part for why in result["refused"][:FIX_SHOWN] for part in fill_text(mask(why), width, "    ", "  ")]
-        if len(result["refused"]) > FIX_SHOWN:
-            lines.append("    (%d more)" % (len(result["refused"]) - FIX_SHOWN))
-        stop = result.get("stop") or "values"
-        lines += fill_text("WAY OUT  " + FIX_WAY_OUT[stop], width, "  ", "         ")
-        if stop == "content" and result.get("dir"):  # (the whole dir: its every inventory read, then checked)
-            lines += ["    " + out.command("drift_fix", inventory=_from_cwd(result["dir"], commands["cwd"]),
-                                           hosts=cluster, extra=["--check"])]
-        greps = [] if stop == "read" else [i for i in items if i["key"] in set(a["key"] for a in aligned)] or [
-            i for i in items if not fix.left_why(i)]
-        return lines + ["    " + _grep([i["key"]], commands) for i in greps[:BETWEEN_SHOWN]]
-    if not files:
-        lines = _heading("NOTHING TO DO  drift_fix", cluster, "no setting differs between nodes" if not items else
-                         "nothing to write" if not left else "no setting it aligns")
-    else:
-        lines = _heading("DRIFT FIX", cluster, "--check: nothing written" if check else
-                         "the inventory written, no node changed") + ["  made by:  %s" % cassandra_build.label(), ""]
-        lines += ["%s  %s on the value most nodes have" % (
-            "WOULD ALIGN" if check else "ALIGNED", out.plural(len(aligned), "setting")), " "]
-        lines += _fix_table(aligned, items, by_name, width) + [""]
-        lines += ["%s  %s of the inventory, never a node" % (
-            "WOULD WRITE" if check else "WRITTEN", out.plural(len(files), "file")), " "]
-        lines += _fix_files(files, diff, width)
-        if not diff:
-            lines += [" ", "  the edits line by line: --diff, and the report"]
-    if left:
-        lines += ["", "LEFT AS THEY ARE  %s, to edit by hand if at all" % out.plural(len(left), "setting")]
-        for name, why in left:
-            key = next((i["key"] for i in items if i["name"] == name), name)
-            lines += [" ", "  " + name] + fill_text(why, width, "    ", "  ") + ["    " + _grep([key], commands)]
-    if not files:
-        return lines
-    status = (result.get("git") or {}).get("lines") or []
-    if status and not check:  # (observed: git status before the write)
-        more = ["  (%d more)" % (len(status) - FIX_SHOWN)] if len(status) > FIX_SHOWN else []
-        lines += ["", "WARNING  not committed in git before the fix (??: untracked, not in git diff):"]
-        lines += ["  " + line for line in status[:FIX_SHOWN]] + more
-    lines += ["", "NEXT"]
-    if check:
-        lines += ["  write it (the same command without --check):", _command(commands, "drift_fix")]
-    elif (result.get("git") or {}).get("rc") == 0:
-        lines += ["  review the edits:", "    git diff"]
-    else:  # (observed: git status gave no status there, or no git)
-        rc = (result.get("git") or {}).get("rc")
-        lines += ["  review the edits: the report has them (no git status of the inventory dir%s)" % (
-            ": rc %s" % rc if rc is not None else "")]
-    return lines + ["  then, what apply_config would change on the nodes:",
-                    _command(commands, "apply_config", ["--check", "--diff"]), ""]
-
-
 class FilterModule(object):
     def filters(self):
         return {"cassandra_drift_values": cassandra_drift_values,
                 "cassandra_drift_sections": cassandra_drift_sections,
                 "cassandra_drift_sync": cassandra_drift_sync, "cassandra_drift_verdict": cassandra_drift_verdict,
-                "cassandra_drift_screen": cassandra_drift_screen, "cassandra_drift_differ": cassandra_drift_differ,
-                "cassandra_drift_fix_screen": cassandra_drift_fix_screen,
-                "cassandra_drift_fix_changed": cassandra_drift_fix_changed,
-                "cassandra_drift_fix_failed": cassandra_drift_fix_failed}
+                "cassandra_drift_screen": cassandra_drift_screen}
