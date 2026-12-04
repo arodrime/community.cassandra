@@ -106,7 +106,7 @@ def test_a_cql_login_refused_by_its_cause_no_driver_dump():
     missing = {"msg": "Error executing command.", "rc": 2, "err": ""}
     assert refusal(missing, task=cqlsh) == [
         "cqlsh failed on n1 (rc 2: the program, or the #! interpreter it names, is missing): the keyspaces' replication"
-        " not read; cassandra_cqlsh_command gives the full path of cqlsh there."]
+        " not read; cassandra_cqlsh_command: the full path of a cqlsh that starts there, then run this again."]
     # the same error of another task (a command not found): not cqlsh's
     assert refusal(missing, task={"action": "ansible.builtin.command", "name": "x"}) == ["n3: Error executing command."]
 

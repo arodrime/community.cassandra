@@ -157,7 +157,8 @@
                    ~ ' cassandra_cql_password (e.g. group_vars/' ~ lookup('community.cassandra.cassandra_hosts')
                    ~ '/secrets.yml, vaulted).'] if _err is search(_login_refused)
                   else ['cqlsh failed on ' ~ _staying[0] ~ ' (' ~ _why ~ "): the keyspaces' replication not read;"
-                        ~ (' cassandra_cqlsh_command gives the full path of cqlsh there.' if _missing | bool
+                        ~ (' cassandra_cqlsh_command: the full path of a cqlsh that starts there, then run this again.'
+                           if _missing | bool
                            else ' check that Cassandra runs there and takes CQL connections, then run this again.')])
                  if _err or _missing | bool
                  else _msg if _once | bool

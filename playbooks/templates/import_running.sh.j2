@@ -183,51 +183,7 @@ grep -qs 'Managed by Ansible (cassandra_install)' /usr/local/bin/cqlsh /etc/prof
 lib=$(python3 -c "import sysconfig; print(sysconfig.get_paths()['purelib'])" 2>/dev/null)
 [ -n "$lib" ] && [ "$(readlink "$lib/cqlshlib" 2>/dev/null)" = /usr/lib/python3.6/site-packages/cqlshlib ] \
   && echo "own_cqlsh=yes"
-# cqlsh starts (its version, no connection) as the playbooks run it: cassandra_cqlsh_command, split as the
-# cassandra_cqlsh module splits it (shlex: its program, then its arguments; cqlsh alone: /usr/local/bin first;
-# $VAR and ${VAR} expanded as os.path.expandvars does, with python3, else the platform-python of EL 8, when
-# the node has one), run as root; else what ran and why not (its last error line; not found; not executable;
-# no answer; no output): every case a TODO
-say() { printf 'cqlsh_error=%s\n' "$(printf %s "$*" | tr '\r\n' '  ')"; }
-cmd={{ cassandra_cqlsh_command | default('cqlsh', true) | quote }}
-set -- {{ cassandra_cqlsh_command | default('cqlsh', true) | community.cassandra.cassandra_cqlsh_words | map('quote') | join(' ') }}
-py=$(command -v python3) || { [ -x /usr/libexec/platform-python ] && py=/usr/libexec/platform-python; } || py=
-if [ $# -gt 0 ] && [ -n "$py" ] && case "$*" in *'$'*) true ;; *) false ;; esac; then
-  n=$#
-  for w in "$@"; do
-    set -- "$@" "$("$py" -I -c 'import os, sys; print(os.path.expandvars(sys.argv[1]))' "$w")"
-  done
-  shift $n
-fi
-if [ $# -eq 0 ]; then
-  case $cmd in
-    *[![:space:]]*) say "cassandra_cqlsh_command ($cmd): an unclosed quote" ;;
-    *) say "cassandra_cqlsh_command is blank" ;;
-  esac
-else
-  c=$1; shift
-  [ "$c" = cqlsh ] && [ $# -eq 0 ] && [ -x /usr/local/bin/cqlsh ] && c=/usr/local/bin/cqlsh
-  if [ "${c#*/}" != "$c" ] && [ ! -e "$c" ]; then
-    say "$c: no such file"
-  elif [ "${c#*/}" != "$c" ] && [ ! -x "$c" ]; then
-    say "$c: not executable"
-  elif ! command -v "$c" >/dev/null 2>&1; then
-    say "$c: not found in the PATH of root"
-  else
-    echo "cqlsh_ran=$(command -v "$c")"
-    # the file each one is, links followed (/bin is a link to usr/bin on EL: /bin/cqlsh is the one of the package)
-    echo "cqlsh_ran_real=$(readlink -f "$(command -v "$c")" 2>/dev/null)"
-    [ -e /usr/bin/cqlsh ] && echo "cqlsh_usr_bin_real=$(readlink -f /usr/bin/cqlsh 2>/dev/null)"
-    [ -e /usr/local/bin/cqlsh ] && echo "cqlsh_usr_local_real=$(readlink -f /usr/local/bin/cqlsh 2>/dev/null)"
-    v=$(timeout 30 "$c" "$@" --version 2>&1); rc=$?
-    last=$(echo "$v" | grep -v '^[[:space:]]*$' | tail -1 | cut -c1-200)
-    if [ $rc = 124 ]; then
-      say "$cmd --version: no answer in 30 s"
-    elif [ $rc != 0 ]; then
-      say "$cmd --version: ${last:-exits $rc with no output}"
-    fi
-  fi
-fi
+# (cqlsh starting is checked as the login user, not here: import_cqlsh_start.sh.j2)
 # what cassandra_install sets up for the cqlsh of the package (cqlsh_python.yml, cqlsh_links.yml), as the node has it:
 # python3, python3.11, its wrapper and profile.d file (its mark, another file, none; of the role: the Python
 # it names)

@@ -222,7 +222,7 @@ def test_the_cql_read_asks_the_node_itself_and_says_when_it_could_not():
     # cqlsh that could not start (run_command's own error: rc 2, no output, its msg): said with what it means
     missing = {"failed": True, "rc": 2, "msg": "[Errno 2] No such file or directory: b'/usr/local/bin/cqlsh'",
                "cmd": "/usr/local/bin/cqlsh 10.0.0.5 9042 --execute=SELECT 1", "stdout": "", "stderr": ""}
-    way_out = "  WAY OUT  set cassandra_cqlsh_command to the full path of cqlsh on the node"
+    way_out = "  WAY OUT  set cassandra_cqlsh_command to a cqlsh that starts on the node"
     assert said(missing)[2:] == [
         "  cqlsh    on 10.0.0.5:9042",
         "  error    [Errno 2] No such file or directory: b'/usr/local/bin/cqlsh'",

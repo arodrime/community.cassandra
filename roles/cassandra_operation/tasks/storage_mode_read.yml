@@ -205,7 +205,7 @@
              if cassandra_storage_mode_read.stdout_lines | select('match', '^logged=') | list
              else ['  logged   nothing since its start',
                    '  instead  its cassandra.yaml, unless the file changed since that start'])
-          + (['  WAY OUT  set cassandra_cqlsh_command to the full path of cqlsh on the node'] if _missing | bool else []))
+          + (['  WAY OUT  set cassandra_cqlsh_command to a cqlsh that starts on the node'] if _missing | bool else []))
          | community.cassandra.cassandra_fit }}
     _cql: "{{ cassandra_storage_mode_cql }}"
     # the command could not start (errno 2 of its exec: the program, or the #! interpreter it names, missing):

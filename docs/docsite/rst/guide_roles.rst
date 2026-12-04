@@ -1847,10 +1847,10 @@ after a ``--check --diff``; a host rebuilt under the same name must lose them an
 arguments as the ``cassandra_cqlsh`` module splits it, e.g. ``env CQLSH_PYTHON=/opt/py/bin/python /usr/bin/cqlsh``,
 ``$VAR`` and ``${VAR}`` in it expanded with the node's ``python3`` (else EL 8's ``/usr/libexec/platform-python``) as the
 module does, left as they are without one;
-run as root; ``cqlsh`` alone: ``/usr/local/bin`` first). Where it does not start (its last error line, not found, not
+run as the user Ansible logs in as, not root; ``cqlsh`` alone: ``/usr/local/bin`` first). Where it does not start (its last error line, not found, not
 executable, no answer in 30 seconds, no output), a TODO step gives two ways out: a cqlsh installed elsewhere on the nodes (a virtualenv), set
-``cassandra_cqlsh_command`` to its full path in ``group_vars`` (a file only root can write: the playbooks run it as
-the user Ansible logs in as; the next import writes it with ``cassandra_cqlsh_source: external``); none: import again without ``cqlsh`` in
+``cassandra_cqlsh_command`` to its full path in ``group_vars`` (a file only root can write: the playbooks run it on
+every node; the next import writes it with ``cassandra_cqlsh_source: external``); none: import again without ``cqlsh`` in
 ``import_keep_hand_edits`` if you named it there, then ``create_cluster --check --diff`` and ``create_cluster``. The
 self-check also works out what ``cassandra_install`` would do for the package's cqlsh (python3.11, its wrapper and
 ``profile.d`` file, the cqlshlib link on RedHat), tests the package's cqlsh with the Python the roles would give it,
@@ -2221,7 +2221,10 @@ With CQL authentication on (a ``PasswordAuthenticator``), the operations that re
 ``topology``, ``rolling_restart``...) log in with ``cassandra_cql_username`` and ``cassandra_cql_password``, which no
 node gives. They run ``cqlsh`` on a node as the user Ansible logs in as, not root (``become: false``), found in that
 user's ``PATH`` (``/usr/local/bin`` first); a cqlsh elsewhere (a virtualenv's) is given by
-its full path in ``cassandra_cqlsh_command`` (e.g. ``/opt/cassandra/venv/bin/cqlsh``). When your inventory (any ``group_vars`` or ``host_vars`` file, vaulted or not) or ``-e`` sets them, the
+its full path in ``cassandra_cqlsh_command`` (e.g. ``/opt/cassandra/venv/bin/cqlsh``). cqlsh then reads that user's
+``~/.cassandra/cqlshrc``, not root's: its TLS settings (``[connection] ssl``, ``[ssl] certfile`` and ``validate``, a
+certificate that user can read) and, when ``cassandra_cql_username`` is not set, its credentials
+(``cassandra_cqlsh_credentials`` writes them for the ``os_user`` it names: that user, for these runs). When your inventory (any ``group_vars`` or ``host_vars`` file, vaulted or not) or ``-e`` sets them, the
 import checks them with a real CQL login on one node (as the operations log in) and does not ask, nor write them (a
 refused login is a ``TODO``). A login an earlier import wrote is kept on a re-import (``-i <node>,`` too). Otherwise it asks for them on the terminal (the password not shown), checks each one
 (3 tries), and writes them with the cluster's variables, the password in ``secrets.yml`` (vaulted as above). Nothing

@@ -25,7 +25,15 @@ def _tasks(play):
         yield from t.get("block", []) + t.get("rescue", []) + t.get("always", [])
 
 
+CHECK = "Check that cqlsh starts as the playbooks run it"
+
+
+def _check_task():
+    return next(t for play in PLAYS for t in _tasks(play) if t.get("name") == CHECK)
+
+
 def _read_script():
+    """The read of the running Cassandra (as root): what cassandra_install set up for cqlsh."""
     for play in PLAYS:
         for t in _tasks(play):
             script = shell_script(t) if "ansible.builtin.shell" in t else None
@@ -34,14 +42,17 @@ def _read_script():
     raise AssertionError("the read script")
 
 
+def _start_script():
+    """The check that cqlsh starts (as the login user)."""
+    return shell_script(_check_task())
+
+
 def _cqlsh_snippet(tmp_path, command="cqlsh"):
     """The read's cqlsh lines, run as a test can: cassandra_cqlsh_command given (split by the filter the playbook
     uses), /usr/local/bin away."""
     from ansible_collections.community.cassandra.plugins.filter.cassandra_output import cassandra_cqlsh_words
-    script = _read_script()
-    start = script.index("# cqlsh starts")
-    end = script.index("# what cassandra_install sets up", start)
-    snippet = script[start:end].replace("/usr/local/bin/cqlsh", str(tmp_path / "none"))
+    script = _start_script()
+    snippet = script.replace("/usr/local/bin/cqlsh", str(tmp_path / "none"))
     snippet = re.sub(r"(?m)^cmd=\{\{.*\}\}$", lambda m: "cmd=%s" % shlex.quote(command), snippet)
     snippet = re.sub(r"(?m)^set -- \{\{.*\}\}$",
                      lambda m: "set -- " + " ".join(shlex.quote(w) for w in cassandra_cqlsh_words(command)), snippet)
@@ -50,7 +61,7 @@ def _cqlsh_snippet(tmp_path, command="cqlsh"):
 
 
 def _read(tmp_path, body, command="cqlsh"):
-    """The read on a node whose cqlsh in root's PATH is body (None: none)."""
+    """The read on a node whose cqlsh in the login user's PATH is body (None: none)."""
     (tmp_path / "bin").mkdir(exist_ok=True)
     cqlsh = tmp_path / "bin" / "cqlsh"
     if body is None:
@@ -91,7 +102,7 @@ def test_the_read_says_when_cqlsh_does_not_start(tmp_path):
 def test_every_other_failure_is_said(tmp_path):
     # no silent case, each saying what ran: none found, a full path missing or not executable, no
     # output, no answer, an unclosed quote, a blank value; a newline in the output never splits the line
-    assert _read(tmp_path, None) == "cqlsh_error=cqlsh: not found in the PATH of root\n"
+    assert _read(tmp_path, None) == "cqlsh_error=cqlsh: not found in the PATH of the login user\n"
     assert _read(tmp_path, None, command="/opt/venv/bin/cqlsh") == "cqlsh_error=/opt/venv/bin/cqlsh: no such file\n"
     (tmp_path / "plain").write_text("x")
     assert _read(tmp_path, None, command=str(tmp_path / "plain")) == "cqlsh_error=%s: not executable\n" % (
@@ -175,7 +186,7 @@ def test_the_todo_names_the_nodes_and_the_way(tmp_path):
     lib_errors = {"n1": lib, "n2": lib}
     assert todo(lib_errors, kept=["logback.xml", "cqlsh"])[0]["nodes"]["kept"] == ["n1", "n2"]
     # cqlsh's Python left to the role there: no host_vars to change
-    assert todo({"n1": "cqlsh: not found in the PATH of root"})[0]["run"][1].startswith(
+    assert todo({"n1": "cqlsh: not found in the PATH of the login user"})[0]["run"][1].startswith(
         "no other cqlsh: run {command:create}")
     # in the report: node lists in short, a row per error and per way out, the command as the next ones are run
     from ansible_collections.community.cassandra.plugins.filter.cassandra_import import cassandra_inventory_layout
@@ -239,3 +250,17 @@ def test_the_python_the_roles_wrapper_names_is_read(tmp_path):
     sums = dict(line.split("=", 1) for line in lines if "_sum=" in line)
     want = _cqlsh_pointers("/usr/bin/python3.11")
     assert sums == {"cqlsh_wrapper_sum": want["/usr/local/bin/cqlsh"], "cqlsh_profile_sum": want["/etc/profile.d/cqlsh.sh"]}
+
+
+def test_cqlsh_is_checked_as_the_playbooks_run_it():
+    # as the login user, not root (production, RHEL 8: cqlsh in the login user's PATH, not in root's under sudo): its
+    # own task in the play that reads the nodes, its lines read with the read's (one _kv)
+    task = _check_task()
+    assert task["become"] is False and task["vars"] == {"ansible_become": False}
+    assert task["register"] == "import_cluster_cqlsh_start"
+    assert "own_cqlsh=yes" not in _start_script() and "cqlsh_error" not in _read_script()  # (the rest stays as root)
+    play = next(p for p in PLAYS if task in list(_tasks(p)))
+    names = [t.get("name") for t in play["tasks"]]
+    assert names.index(CHECK) == names.index("Read the running Cassandra (conf dir, Cassandra and Java versions)") + 1
+    kv = next(t for t in play["tasks"] if "_kv" in (t.get("vars") or {}) and "import_cluster_cqlsh_error" in str(t))
+    assert "import_cluster_cqlsh_start.stdout_lines | default([])" in kv["vars"]["_kv"]

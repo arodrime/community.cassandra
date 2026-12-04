@@ -14,12 +14,13 @@ from ansible_collections.community.cassandra.tests.unit.helpers import templar_f
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..", "..")
 MODULE = "community.cassandra.cassandra_cqlsh"
+NAMES = (MODULE, "cassandra_cqlsh")  # (a short name, under collections:)
 
 
 def _tasks(node):
     """Each task (a dict) that calls cassandra_cqlsh in a loaded YAML file, blocks and plays included."""
     if isinstance(node, dict):
-        if MODULE in node:
+        if any(name in node for name in NAMES) or str(node.get("action", "")).split(" ")[0] in NAMES:
             yield node
         for value in node.values():
             yield from _tasks(value)
@@ -31,7 +32,7 @@ def _tasks(node):
 def _calls(node):
     """Each cassandra_cqlsh call (its arguments) in a loaded YAML file."""
     for task in _tasks(node):
-        yield task[MODULE]
+        yield task.get(MODULE, {})
 
 
 def test_every_cqlsh_call_takes_the_command():
@@ -62,12 +63,15 @@ def test_no_cqlsh_names_the_variable():
     assert "virtualenv" not in why
 
 
-def _why(err="", msg="", rc=1, command=None):
+def _why(err="", msg="", rc=1, command=None, cmd=None):
     """The why of the login's outcome for that result of cqlsh, rendered as Ansible does."""
     with open(os.path.join(ROOT, "roles", "cassandra_operation", "tasks", "cql_login_try.yml")) as f:
         outcome = next(t for t in yaml.safe_load(f) if t.get("name") == "Keep the outcome of the CQL login")
     variables = dict((k, trust_as_template(v)) for k, v in outcome["vars"].items())
-    variables.update(_cassandra_cql_try={"rc": rc, "err": err, "msg": msg}, _cassandra_cql_login_from="n1",
+    result = {"rc": rc, "err": err, "msg": msg}
+    if cmd is not None:
+        result["cmd"] = cmd  # (what the module ran: its program first)
+    variables.update(_cassandra_cql_try=result, _cassandra_cql_login_from="n1",
                      _cassandra_cql_login_host="10.0.0.1", _cassandra_cql_login_port=9142, _cassandra_cql_try_user="alice")
     if command is not None:
         variables["cassandra_cqlsh_command"] = command
@@ -85,6 +89,12 @@ def test_not_found_only_when_cqlsh_itself_is_missing():
     assert _why(rc=2, msg="[Errno 2] No such file or directory: b'cqlsh'") == no_path
     # ansible-core 2.19: its exec's errno 2 as rc 2 and "Error executing command.", no file named (production)
     assert _why(rc=2, msg="Error executing command.") == no_path
+    assert _why(rc=2, msg="Error executing command.", cmd="cqlsh 10.0.0.1 9142 --execute=x") == no_path
+    # run by a path (the module found /usr/local/bin/cqlsh, or the command's own path): that file exists or not, or
+    # the interpreter its #! line names is missing; not told apart, so not said "not found"
+    assert _why(rc=2, msg="Error executing command.", cmd="/usr/local/bin/cqlsh 10.0.0.1 9142 --execute=x") == (
+        "/usr/local/bin/cqlsh did not start on n1: it, or the #! interpreter it names, is missing"
+        " (cassandra_cqlsh_command: the full path of a cqlsh that starts there)")
     assert _why(rc=257, msg="Error executing command.") == "cqlsh failed on n1 (exit code 257)" + see_default
     assert _why(rc=2, err="SyntaxException: line 1:7 no viable") == "cqlsh failed on n1 (exit code 2)" + see_default
     assert _why(err="sudo: cqlsh: command not found") == no_path
@@ -148,10 +158,8 @@ def test_every_cqlsh_call_runs_as_the_login_user():
     # not root (production, RHEL 8, a login user with sudo: cqlsh not in root's PATH, rc 2 "Error executing command."):
     # the login user's PATH and ~/.cassandra, as cqlsh run by hand there. The keyword, and the variable, which an
     # inventory ansible_become=true would beat otherwise
-    files = glob.glob(os.path.join(ROOT, "playbooks", "*.yml")) + glob.glob(
-        os.path.join(ROOT, "roles", "*", "tasks", "*.yml"))
     found = []
-    for path in files:
+    for path in _all_task_files():
         with open(path) as f:
             for task in _tasks(yaml.safe_load(f)):
                 found.append(os.path.relpath(path, ROOT))
@@ -162,3 +170,15 @@ def test_every_cqlsh_call_runs_as_the_login_user():
         + ["playbooks/%s.yml" % n for n in ("decommission_node", "rolling_restart", "stop_rack", "add_datacenter",
                                             "remove_dead_node", "remove_datacenter")])
 
+
+
+def _all_task_files():
+    """Every YAML file of the playbooks and roles that can hold a task (molecule's and the tests' left out)."""
+    return [path for path in glob.glob(os.path.join(ROOT, "playbooks", "**", "*.yml"), recursive=True)
+            + glob.glob(os.path.join(ROOT, "roles", "**", "*.yml"), recursive=True)
+            if "molecule" not in path.split(os.sep)]
+
+
+def test_the_guard_sees_any_form_of_the_call():
+    for task in ({"x": 1, MODULE: {}}, {"cassandra_cqlsh": {}}, {"action": "cassandra_cqlsh execute=x"}):
+        assert list(_tasks([{"block": [task]}])) == [task]

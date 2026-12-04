@@ -64,18 +64,24 @@ _REFUSED = "AuthenticationFailed|Bad credentials|username and/or password are in
 _UNREACHED = "Unable to connect|Connection refused|timed out|NoHostAvailable"
 
 
-def _login_why(err, rc, node, host, port, user, command):
+def _login_why(err, rc, node, host, port, user, command, ran=""):
     """The why of a login not checked (cqlsh failed): from a fixed list, each from a matched error text, never from the
     exit code alone (127 is also a cqlsh script whose interpreter is missing); nothing of cqlsh's own text (it could
-    quote the login)."""
+    quote the login). ran: the program the module ran (the first word of its cmd), "" when not known."""
     if re.search(_UNREACHED, err):
         return "cqlsh could not reach %s port %s from %s" % (host, port, node)
-    # the program run: not found only when the error names it (cqlsh ran and missed another file: not this), or
-    # when its exec failed with errno 2 (rc 2, "Error executing command.": what ansible-core 2.19 says of it)
     cqlsh = (command.split() or ["cqlsh"])[0]
     name = re.escape(os.path.basename(cqlsh))
-    if (re.search("No such file or directory: b?'([^']*/)?" + name + "'|(^|[ /])" + name + ": (command )?not found", err)
-            or (str(rc) == "2" and "Error executing command." in err)):
+    # not found: the shell says so; else the exec failed with errno 2 (its text names the program; ansible-core 2.19:
+    # rc 2, "Error executing command."): run by a bare name, none in the PATH (the module found none to give a path);
+    # run by a path, that file or the #! interpreter it names is missing, not told apart
+    not_found = re.search("(^|[ /])" + name + ": (command )?not found", err)
+    errno2 = re.search("No such file or directory: b?'([^']*/)?" + name + "'", err) or (
+        str(rc) == "2" and "Error executing command." in err)
+    if errno2 and "/" in ran:
+        return ("%s did not start on %s: it, or the #! interpreter it names, is missing (cassandra_cqlsh_command: the"
+                " full path of a cqlsh that starts there)" % (ran, node))
+    if not_found or errno2:
         if cqlsh == "cqlsh":
             return "no cqlsh in the PATH of the login user on %s: cassandra_cqlsh_command gives the full path of one" % node
         return "%s not found on %s (cassandra_cqlsh_command): give the full path of a cqlsh there" % (cqlsh, node)
@@ -101,7 +107,8 @@ def cassandra_cql_login_outcome(result, node, host, port, user, command):
         return {"state": "ok", "why": ""}
     if re.search(_REFUSED, err):
         return {"state": "refused", "why": ""}
-    return {"state": "unchecked", "why": _login_why(err, result.get("rc", "?"), node, host, port, user, command)}
+    ran = (str(result.get("cmd") or "").split() or [""])[0]
+    return {"state": "unchecked", "why": _login_why(err, result.get("rc", "?"), node, host, port, user, command, ran)}
 
 
 class FilterModule(object):
