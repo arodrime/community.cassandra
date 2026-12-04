@@ -44,6 +44,9 @@ echo "$(basename "$0") $*" >> "$FAKE_LOG"
 """
 
 PREFLIGHT_REFUSAL = "Refuse a user or a group Cassandra cannot run with"
+# what the playbooks write as the users and groups (_cassandra_preflight_writes, as they set it)
+ADD_NODE = {"core": "all", "axonops": "new", "medusa": "new"}  # (add_datacenter, replace_node, topology)
+APPLY_CONFIG = {"core": "all", "axonops": "all", "medusa": "all"}  # (no apply_only; create_cluster too)
 PREFLIGHT_WARNING = "Warn about the users and groups the run does not refuse"
 
 
@@ -93,7 +96,7 @@ def _role_vars():
                                             "_cassandra_install_service_group"))
 
 
-def _preflight(tmp_path, hosts, warning=False, **variables):
+def _preflight(tmp_path, hosts, warning=False, check=False, **variables):
     """The preflight's read and refusal (warning: its WARNING too, as a debug of its lines)."""
     read = [{"name": "Read", "ansible.builtin.include_tasks": os.path.join(TASKS, "accounts_read.yml")}]
     tasks = read + [_preflight_refusal()]
@@ -101,7 +104,7 @@ def _preflight(tmp_path, hosts, warning=False, **variables):
         task = _preflight_task(PREFLIGHT_WARNING)
         tasks.append({"name": PREFLIGHT_WARNING, "ansible.builtin.debug": {"msg": "{{ _accounts_warned }}"}, "run_once": True,
                       "when": task["when"], "vars": {"_accounts_warned": task["vars"]["_accounts_warned"]}})
-    return _run(tmp_path, hosts, tasks, **dict(_role_vars(), **variables))
+    return _run(tmp_path, hosts, tasks, check=check, **dict(_role_vars(), **variables))
 
 
 def _accounts(tmp_path, hosts, check=False, **variables):
@@ -122,7 +125,8 @@ CASSANDRA = "passwd cassandra cassandra:x:999:999:Cassandra:/var/lib/cassandra:/
 def test_a_group_absent_that_nothing_creates_is_refused_on_every_node_at_once(tmp_path):
     # (the prod case: the group of the site absent on fresh nodes, cassandra_group_gid unset)
     hosts = dict(("node%d" % i, ([ROOT], False)) for i in (1, 2, 3))
-    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", _cassandra_preflight_installs=True)
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", _cassandra_preflight_installs=True,
+                              _cassandra_preflight_writes=ADD_NODE)
     assert rc != 0, out
     assert _msg(out) == [
         "REFUSED  users and groups  nothing was changed",
@@ -142,29 +146,73 @@ def test_the_package_user_and_group_absent_before_the_package_go_through(tmp_pat
     assert "skipping: [node1]" in out.split(PREFLIGHT_REFUSAL)[1].split("TASK")[0], out
 
 
+def _warned(out):
+    said = out.split(PREFLIGHT_WARNING)[1].split("TASK")[0]
+    return json.loads(said.split(" => ", 1)[1].split("\n\n")[0])["msg"] if " => " in said else []
+
+
 @pytest.mark.playbook
-def test_a_group_absent_is_only_a_warning_where_the_run_installs_nothing(tmp_path):
-    # (owner, 2026-12-04: rolling_restart, stop_rack, apply_config, drift...: a grouped WARNING, no refusal)
+def test_a_group_absent_is_refused_where_the_run_writes_as_it_even_with_the_package(tmp_path):
+    # (audit: a file's group that does not exist fails its write, --check too: apply_config confirmed, then failed on
+    # chgrp; refused before any change wherever the run writes the config, on every node)
+    hosts = dict(("node%d" % i, ([ROOT, CASSANDRA, "group cassandra cassandra:x:999:"], True)) for i in (1, 2, 3))
+    for writes in (APPLY_CONFIG, ADD_NODE, {"core": "all"}):  # (apply_config, add_node, upgrade)
+        for check in (False, True):
+            rc, out, log = _preflight(tmp_path, hosts, check=check, cassandra_config_group="dba",
+                                      _cassandra_preflight_writes=writes)
+            assert rc != 0, out
+            assert _msg(out) == [
+                "REFUSED  users and groups  nothing was changed",
+                "  group dba (cassandra_config_group) is not on node1..node3",
+                "  nothing in this run creates it",
+                "  the Cassandra package is installed there",
+                "  WAY OUT  create group dba on node1..node3, or set cassandra_config_group to a",
+                "    group the nodes have, then run again."], out
+    # the role on its own: the same stop, nothing written
+    rc, out, log = _accounts(tmp_path, {"node1": ([ROOT, CASSANDRA], True)}, cassandra_group="sitegrp")
+    assert rc != 0 and _msg(out)[0] == "group sitegrp (cassandra_group) is not on node1" and log == [], out
+
+
+@pytest.mark.playbook
+def test_an_axonops_group_absent_is_refused_where_its_role_runs(tmp_path):
+    # (audit: apply_config with AxonOps on: the role's user module failed "Group ... does not exist" mid-run)
+    entries = [ROOT, CASSANDRA, "group cassandra cassandra:x:999:"]
+    hosts = {"node1": (entries, True), "node2": (entries, True)}
+    for check in (False, True):
+        rc, out, log = _preflight(tmp_path, hosts, check=check, cassandra_axonops_enabled=True,
+                                  cassandra_axonops_cassandra_group="agents", _cassandra_preflight_writes=APPLY_CONFIG)
+        assert rc != 0, out
+        assert _msg(out)[1] == "  group agents (cassandra_axonops_cassandra_group) is not on node1, node2", out
+    # apply_only without axonops (its part ''), or a playbook that does not run the role: not even a WARNING
+    for writes in ({"core": "all", "axonops": "", "medusa": ""}, {}):
+        rc, out, log = _preflight(tmp_path, hosts, warning=True, cassandra_axonops_enabled=True,
+                                  cassandra_axonops_cassandra_group="agents", _cassandra_preflight_writes=writes)
+        assert rc == 0 and _warned(out) == [], out
+    # add_node: refused on the node it installs; the others (the package there): a WARNING
+    hosts["node3"] = ([ROOT], False)
+    rc, out, log = _preflight(tmp_path, hosts, warning=True, cassandra_axonops_enabled=True,
+                              cassandra_axonops_cassandra_group="agents", _cassandra_preflight_writes=ADD_NODE)
+    assert rc != 0 and _msg(out)[1] == "  group agents (cassandra_axonops_cassandra_group) is not on node3", out
+
+
+@pytest.mark.playbook
+def test_a_group_absent_is_only_a_warning_where_the_run_writes_nothing(tmp_path):
+    # (rolling_restart, stop_rack, decommission_node...: Cassandra's own only, its service runs as them)
     hosts = dict(("node%d" % i, ([ROOT, CASSANDRA], True)) for i in (1, 2, 3))
-    for installs in (False, True):  # (a playbook that installs, on nodes that have the package: the same)
-        rc, out, log = _preflight(tmp_path, hosts, warning=True, _cassandra_preflight_installs=installs)
-        assert rc == 0, out
-        said = out.split(PREFLIGHT_WARNING)[1].split("TASK")[0]
-        assert json.loads(said.split(" => ", 1)[1].split("\n\n")[0])["msg"] == [
-            "WARNING  group cassandra (cassandra_group) is not on node1..node3",
-            "         nothing in this run creates it",
-            "         the Cassandra package is installed there",
-            "         create group cassandra on node1..node3, or set cassandra_group to a",
-            "           group the nodes have"], said
-    # fresh nodes, a playbook that installs nothing (no flag): a WARNING too
+    rc, out, log = _preflight(tmp_path, hosts, warning=True, cassandra_axonops_enabled=True,
+                              cassandra_axonops_cassandra_group="agents")
+    assert rc == 0, out
+    assert _warned(out) == [
+        "WARNING  group cassandra (cassandra_group) is not on node1..node3",
+        "         nothing in this run creates it",
+        "         the Cassandra package is installed there",
+        "         create group cassandra on node1..node3, or set cassandra_group to a",
+        "           group the nodes have"], out
+    # fresh nodes: a WARNING too, no id offered (nothing creates it there)
     hosts = dict(("node%d" % i, ([ROOT], False)) for i in (1, 2, 3))
     rc, out, log = _preflight(tmp_path, hosts, warning=True, cassandra_group="sitegrp")
-    assert rc == 0 and "WARNING  group sitegrp (cassandra_group) is not on node1..node3" in out, out
-    # the role on a node that has the package (apply_config, upgrade): no stop; on one it installs: its stop
-    rc, out, log = _accounts(tmp_path, {"node1": ([ROOT, CASSANDRA], True)}, cassandra_group="sitegrp")
-    assert rc == 0 and log == [], out
-    rc, out, log = _accounts(tmp_path, {"node1": ([ROOT], False)}, cassandra_group="sitegrp")
-    assert rc != 0 and _msg(out)[0] == "group sitegrp (cassandra_group) is not on node1", out
+    assert rc == 0 and _warned(out)[0] == "WARNING  group sitegrp (cassandra_group) is not on node1..node3", out
+    assert not [x for x in _warned(out) if "cassandra_group_gid" in x], out
 
 
 @pytest.mark.playbook
@@ -173,7 +221,8 @@ def test_a_directory_group_counts_and_the_axonops_group_is_read(tmp_path):
     entries = [ROOT, CASSANDRA, "group sitegrp sitegrp:*:4000:axonops dir", "group cassandra cassandra:x:999:"]
     rc, out, log = _preflight(tmp_path, {"node1": (entries, False)}, cassandra_group="sitegrp",
                               cassandra_axonops_enabled=True, cassandra_axonops_cassandra_group="agents",
-                              _cassandra_preflight_installs=True)
+                              _cassandra_preflight_installs=True,
+                              _cassandra_preflight_writes=ADD_NODE)
     assert rc != 0, out
     assert _msg(out)[1:] == [
         "  group agents (cassandra_axonops_cassandra_group) is not on node1",
@@ -195,7 +244,7 @@ def test_a_directory_group_axonops_is_not_in_is_refused_with_axonops_on(tmp_path
     hosts = dict(("node%d" % i, (entries, i != 3)) for i in (1, 2, 3))  # (node3 a new node: the same)
     # apply_config: it runs the AxonOps role on every node
     rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
-                              _cassandra_preflight_axonops=True)
+                              _cassandra_preflight_writes=APPLY_CONFIG)
     assert rc != 0, out
     assert _msg(out) == [
         "REFUSED  users and groups  nothing was changed",
@@ -209,32 +258,34 @@ def test_a_directory_group_axonops_is_not_in_is_refused_with_axonops_on(tmp_path
         "    cassandra_axonops_cassandra_group to a group of /etc/group, then run again."], out
     # the playbooks that install (add_node...): on the nodes they install only (without the package yet)
     rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
-                              _cassandra_preflight_installs=True)
+                              _cassandra_preflight_installs=True,
+                              _cassandra_preflight_writes=ADD_NODE)
     assert rc != 0, out
     assert _msg(out)[1:3] == ["  group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on",
                               "    node3"], out
     rc, out, log = _preflight(tmp_path, dict((n, (entries, True)) for n in hosts), cassandra_group="sitegrp",
-                              cassandra_axonops_enabled=True, _cassandra_preflight_installs=True)
+                              cassandra_axonops_enabled=True, _cassandra_preflight_installs=True,
+                              _cassandra_preflight_writes=ADD_NODE)
     assert rc == 0, out
     # a playbook that does not run it (rolling_restart, stop_rack...), or AxonOps off: nothing refused
     rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True)
     assert rc == 0, out
-    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", _cassandra_preflight_axonops=True)
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", _cassandra_preflight_writes=APPLY_CONFIG)
     assert rc == 0, out
     # axonops in it (its groups, as id -G says them): nothing for usermod to do
     entries.append("id axonops 998,2000")
     rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
-                              _cassandra_preflight_axonops=True)
+                              _cassandra_preflight_writes=APPLY_CONFIG)
     assert rc == 0, out
     # axonops in its member list only, id -G without it (a local user under SSSD): what a process gets counts
     entries[2:] = ["group sitegrp sitegrp:*:2000:axonops dir", "id axonops 998"]
     rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
-                              _cassandra_preflight_axonops=True)
+                              _cassandra_preflight_writes=APPLY_CONFIG)
     assert rc != 0 and "  user axonops is not in group sitegrp there" in _msg(out), out
     # (axonops not there yet, a fresh node: its member list counts)
     del entries[3]
     rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
-                              _cassandra_preflight_axonops=True)
+                              _cassandra_preflight_writes=APPLY_CONFIG)
     assert rc == 0, out
 
 
@@ -243,7 +294,8 @@ def test_a_directory_user_not_in_the_axonops_group_is_refused_with_axonops_on(tm
     user = "passwd dbsvc dbsvc:*:2001:2000::/home/dbsvc:/bin/sh dir"
     entries = [ROOT, user, "group cassandra cassandra:x:999:"]
     rc, out, log = _preflight(tmp_path, {"node1": (entries, False)}, cassandra_user="dbsvc",
-                              cassandra_axonops_enabled=True, _cassandra_preflight_installs=True)
+                              cassandra_axonops_enabled=True, _cassandra_preflight_installs=True,
+                              _cassandra_preflight_writes=ADD_NODE)
     assert rc != 0, out
     assert _msg(out)[1:] == [
         "  user dbsvc (cassandra_axonops_cassandra_user) is not in /etc/passwd on node1",
@@ -256,7 +308,7 @@ def test_a_directory_user_not_in_the_axonops_group_is_refused_with_axonops_on(tm
     # the group axonops there (axon-agent installed): gpasswd
     entries.append("group axonops axonops:x:998:")
     rc, out, log = _preflight(tmp_path, {"node1": (entries, True)}, cassandra_user="dbsvc",
-                              cassandra_axonops_enabled=True, _cassandra_preflight_axonops=True)
+                              cassandra_axonops_enabled=True, _cassandra_preflight_writes=APPLY_CONFIG)
     assert rc != 0, out
     assert _msg(out)[-3:] == [
         "  WAY OUT  add dbsvc to group axonops on node1 (gpasswd -a dbsvc axonops), or",
@@ -265,7 +317,7 @@ def test_a_directory_user_not_in_the_axonops_group_is_refused_with_axonops_on(tm
     # dbsvc in it (gpasswd done: id -G says it): nothing for usermod to do
     entries.append("id dbsvc 2000,998")
     rc, out, log = _preflight(tmp_path, {"node1": (entries, True)}, cassandra_user="dbsvc",
-                              cassandra_axonops_enabled=True, _cassandra_preflight_axonops=True)
+                              cassandra_axonops_enabled=True, _cassandra_preflight_writes=APPLY_CONFIG)
     assert rc == 0, out
 
 
@@ -275,7 +327,8 @@ def test_an_id_other_than_the_one_there_is_refused_by_a_playbook_that_installs(t
     entries = [ROOT, CASSANDRA, "group sitegrp sitegrp:x:4001:"]
     hosts = {"node1": (entries, False), "node2": (entries, False)}
     rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_group_gid=4000,
-                              _cassandra_preflight_installs=True)
+                              _cassandra_preflight_installs=True,
+                              _cassandra_preflight_writes=ADD_NODE)
     assert rc != 0, out
     assert _msg(out)[1:] == [
         "  group sitegrp (cassandra_group) has gid 4001 on node1, node2",
@@ -477,7 +530,7 @@ def test_the_warning_vars_leave_note_yml_its_own():
     assert own and not own & given, own & given
 
 
-def test_the_playbooks_say_whether_they_install_or_run_the_axonops_role():
+def test_the_playbooks_say_whether_they_install_and_what_they_write_as_the_accounts():
     # (the tests above set the flags: each playbook keeps its own)
     def preflight_vars(name):
         with open(os.path.join(TOP, "playbooks", name + ".yml"), encoding="utf-8") as f:
@@ -486,7 +539,15 @@ def test_the_playbooks_say_whether_they_install_or_run_the_axonops_role():
         return play.get("vars") or {}
     for name in ("create_cluster", "add_node", "add_datacenter", "replace_node", "topology"):
         assert preflight_vars(name)["_cassandra_preflight_installs"] is True, name
-    axonops = preflight_vars("apply_config")["_cassandra_preflight_axonops"]
-    assert "_cassandra_apply_config_compare_only" in axonops and "'axonops' in" in axonops, axonops
-    for name in ("rolling_restart", "decommission_node", "upgrade", "cleanup"):
-        assert not set(preflight_vars(name)) & {"_cassandra_preflight_installs", "_cassandra_preflight_axonops"}, name
+    assert preflight_vars("create_cluster")["_cassandra_preflight_writes"] == APPLY_CONFIG
+    for name in ("add_node", "add_datacenter", "replace_node", "topology"):
+        assert preflight_vars(name)["_cassandra_preflight_writes"] == ADD_NODE, name
+    for name in ("upgrade", "update_java", "change_seeds"):
+        assert preflight_vars(name)["_cassandra_preflight_writes"] == {"core": "all"}, name
+    writes = preflight_vars("apply_config")["_cassandra_preflight_writes"]
+    assert writes["core"] == "all", writes
+    assert "_cassandra_apply_config_compare_only" in writes["axonops"] and "'axonops' in" in writes["axonops"], writes
+    assert "'medusa' in" in writes["medusa"] and "compare_only" not in writes["medusa"], writes
+    for name in ("rolling_restart", "rolling_reboot", "decommission_node", "cleanup", "stop_rack", "sync_clocks",
+                 "reset_node", "move_node", "remove_dead_node", "remove_datacenter"):
+        assert not set(preflight_vars(name)) & {"_cassandra_preflight_installs", "_cassandra_preflight_writes"}, name

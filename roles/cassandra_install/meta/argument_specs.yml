@@ -99,7 +99,7 @@ argument_specs:
             else a warning of the preflight; a uid another user has, or not a whole number from 0 to
             2147483647, refused.
           - Empty (the default), the user there, else the one the Cassandra package creates (C(cassandra)
-            only; another name absent is refused on a node the run installs).
+            only; another name absent is refused where the run writes files as it).
       cassandra_group_gid:
         type: raw
         default: ""
@@ -110,7 +110,7 @@ argument_specs:
             Cassandra package yet, else a warning of the preflight; a gid another group has, or not a whole
             number from 0 to 2147483647, refused.
           - Empty (the default), the group there, else the one the Cassandra package creates (C(cassandra)
-            only; another name absent is refused on a node the run installs). A group from a directory (LDAP, sssd)
+            only; another name absent is refused where the run writes files as it). A group from a directory (LDAP, sssd)
             counts as there.
       cassandra_version:
         type: str

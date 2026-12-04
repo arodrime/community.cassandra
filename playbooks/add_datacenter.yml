@@ -13,6 +13,9 @@
 - name: Preflight
   ansible.builtin.import_playbook: community.cassandra.preflight
   vars:
+    # it writes the config as its user and group on every node (the seeds), the AxonOps agent's and Medusa's on the
+    # nodes it installs: one absent refused there
+    _cassandra_preflight_writes: {core: all, axonops: new, medusa: new}
     # on a new node (no Cassandra package yet): a user or a group absent, an id asked that it has otherwise, refused
     _cassandra_preflight_installs: true
     _cassandra_notes_in_plan: true  # the checks' WARNING lines in the plan, before the question

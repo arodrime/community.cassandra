@@ -47,12 +47,12 @@ def test_another_name_absent_is_refused_whatever_the_package():
         # (the package there: no id offered, a group is created before the packages only)
         assert found["refused"] == [{"what": "group", "name": "dba", "var": "cassandra_group",
                                      "id_var": "" if package else "cassandra_group_gid", "kind": "absent",
-                                     "package": package}]
+                                     "package": package, "part": "core"}]
     # a name of another role's variable only: no id option to offer
     agents = [["cassandra_axonops_cassandra_group", "agents"]]
     found = cassandra_accounts_found(_read("group:agents\t"), _wanted(groups=agents))
     assert found["refused"] == [{"what": "group", "name": "agents", "var": "cassandra_axonops_cassandra_group",
-                                 "id_var": "", "kind": "absent", "package": False}]
+                                 "id_var": "", "kind": "absent", "package": False, "part": "axonops"}]
     assert cassandra_accounts_refusal(["n1"], {"n1": {"_cassandra_accounts": found}})[-1] == (
         "WAY OUT  create group agents on n1, or set cassandra_axonops_cassandra_group to a group the nodes have, then"
         " run again.")
@@ -156,8 +156,10 @@ def test_several_refusals_one_way_out_a_line():
 def test_the_package_ones_once_it_is_installed_say_so():
     found = cassandra_accounts_found(_read("passwd:cassandra\tcassandra:x:9:9::/:/x", "group:cassandra\t", package=True),
                                      _wanted())
-    # (a node that has the package: no run installs it, a WARNING)
-    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1")) == []
+    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1"))[1:3] == [
+        "nothing in this run creates it", "the Cassandra package is installed there"]
+    # (a run that writes nothing as it: a WARNING)
+    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1"), writes={}) == []
     assert cassandra_accounts_warnings(["n1"], _nodes(found, "n1"))[1:3] == [
         "         nothing in this run creates it", "         the Cassandra package is installed there"]
 
@@ -207,19 +209,15 @@ def test_an_empty_name_is_not_read():
 
 
 def test_an_id_asked_creates_only_before_the_package():
-    # (a node that has the package: no run creates it there, e.g. cleanup, rolling_restart; a WARNING, the id said
-    # unused, no id offered)
+    # (a node that has the package: no run creates it there; refused where the run writes as it, the id said unused,
+    # no id offered)
     found = cassandra_accounts_found(_read("group:dba\t", "gid:4000\t", "passwd:cassandra\tcassandra:x:9:9::/:/x",
                                            package=True), _wanted(group="dba", gid="4000"))
     assert found["create"] == []
-    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1")) == []
-    assert cassandra_accounts_warnings(["n1"], _nodes(found, "n1"), installs=True) == [
-        "WARNING  group dba (cassandra_group) is not on n1",
-        "         nothing in this run creates it",
-        "         the Cassandra package is installed there",
-        "         cassandra_group_gid creates it only on a node without the package",
-        "         create group dba on n1, or set cassandra_group to a group the nodes",
-        "           have"]
+    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1")) == [
+        "group dba (cassandra_group) is not on n1", "nothing in this run creates it",
+        "the Cassandra package is installed there", "cassandra_group_gid creates it only on a node without the package",
+        "WAY OUT  create group dba on n1, or set cassandra_group to a group the nodes have, then run again."]
 
 
 def test_the_largest_id_is_taken():
@@ -260,7 +258,8 @@ def test_a_directory_group_axonops_is_not_in_is_refused():
                   package=True)
     found = cassandra_accounts_found(lines, _agent(group="dba"))
     assert found["refused"] == [{"what": "group", "name": "dba", "var": "cassandra_axonops_cassandra_group",
-                                 "kind": "directory", "user": "axonops", "group": "dba", "agent_group": True}]
+                                 "kind": "directory", "user": "axonops", "group": "dba", "agent_group": True,
+                                 "part": "axonops"}]
     assert found["members"] == ["cassandra:axonops"]
     nodes = ["n1", "n2", "n3"]
     assert cassandra_accounts_refusal(nodes, _nodes(found, *nodes)) == [
@@ -317,7 +316,7 @@ def test_a_membership_usermod_cannot_make_is_refused_only_where_the_axonops_role
     # (rolling_restart, stop_rack, decommission_node...: they never touch memberships)
     lines = _read(*CASS + ("group:dba\tdba:*:2000:\tno", "member:axonops:dba\tno"), package=True)
     hostvars = _nodes(cassandra_accounts_found(lines, _agent(group="dba")), "n1")
-    assert cassandra_accounts_refusal(["n1"], hostvars, memberships=False) == []
+    assert cassandra_accounts_refusal(["n1"], hostvars, writes={"core": "all"}) == []
     assert cassandra_accounts_refusal(["n1"], hostvars)[0].startswith("group dba ")
     assert cassandra_accounts_warnings(["n1"], hostvars) == []
 
@@ -348,20 +347,20 @@ def test_an_id_that_differs_is_refused_only_where_the_run_installs():
     assert cassandra_accounts_warnings(["n1"], _nodes(invalid, "n1")) == []
 
 
-def test_a_user_or_group_absent_is_refused_only_on_the_nodes_the_run_installs():
-    # (owner, 2026-12-04: rolling_restart, stop_rack, apply_config, drift... a grouped WARNING at most)
-    def found(package):
+def test_a_user_or_group_absent_is_refused_where_the_run_writes_as_it():
+    # (audit 2026-12-04: a file's owner or group that does not exist fails its write, --check too)
+    def found(package, **kw):
         return cassandra_accounts_found(_read("group:dba\t", "passwd:cassandra\tcassandra:x:9:9::/:/x",
-                                              package=package), _wanted(group="dba"))
-    new, old = _nodes(found(False), "n1", "n2"), _nodes(found(True), "n3")
-    both = dict(new, **old)
+                                              package=package), _wanted(group="dba", **kw))
+    both = dict(_nodes(found(False), "n1", "n2"), **_nodes(found(True), "n3"))
     nodes = ["n1", "n2", "n3"]
-    # a playbook that installs: refused on the new nodes, a WARNING for the one that has the package
-    assert cassandra_accounts_refusal(nodes, both, installs=True)[0] == "group dba (cassandra_group) is not on n1, n2"
-    assert cassandra_accounts_warnings(nodes, both, installs=True)[0] == (
-        "WARNING  group dba (cassandra_group) is not on n3")
-    # the others: nothing refused, one WARNING a fact, each the nodes it is on
-    assert cassandra_accounts_refusal(nodes, both, installs=False) == []
+    # Cassandra's own (the config written as them): on every node, the package there or not
+    lines = cassandra_accounts_refusal(nodes, both, installs=False, writes={"core": "all"})
+    assert [x for x in lines if " is not on " in x] == ["group dba (cassandra_group) is not on n1, n2",
+                                                         "group dba (cassandra_group) is not on n3"]
+    assert cassandra_accounts_warnings(nodes, both, writes={"core": "all"}) == []
+    # a run that writes nothing as them (rolling_restart...): one WARNING a fact, each its nodes, no id offered
+    assert cassandra_accounts_refusal(nodes, both, writes={}) == []
     assert cassandra_accounts_warnings(nodes, both) == [
         "WARNING  group dba (cassandra_group) is not on n1, n2",
         "         nothing in this run creates it",
@@ -373,8 +372,21 @@ def test_a_user_or_group_absent_is_refused_only_on_the_nodes_the_run_installs():
         "         the Cassandra package is installed there",
         "         create group dba on n3, or set cassandra_group to a group the nodes",
         "           have"]
-
-
+    # an agent's ("new": the nodes the run installs): refused there, a WARNING on the others; a part the run does
+    # not touch: nothing said
+    agents = [["cassandra_medusa_config_group", "backup", "medusa"]]
+    def medusa(package):
+        wanted = _wanted(groups=agents)
+        wanted["medusa"] = True
+        return cassandra_accounts_found(_read("group:backup\t", "passwd:cassandra\tcassandra:x:9:9::/:/x",
+                                              "group:cassandra\tcassandra:x:9:", package=package), wanted)
+    hostvars = dict(_nodes(medusa(False), "n1"), **_nodes(medusa(True), "n2"))
+    writes = {"core": "all", "medusa": "new"}
+    assert cassandra_accounts_refusal(["n1", "n2"], hostvars, writes=writes)[0] == (
+        "group backup (cassandra_medusa_config_group) is not on n1")
+    assert cassandra_accounts_warnings(["n1", "n2"], hostvars, writes=writes)[0] == (
+        "WARNING  group backup (cassandra_medusa_config_group) is not on n2")
+    assert cassandra_accounts_warnings(["n1", "n2"], hostvars, writes={"core": "all"}) == []
 def test_the_warning_offers_the_id_there_only_when_every_node_has_it():
     def found(gid):
         return cassandra_accounts_found(_read("group:dba\tdba:x:%s:" % gid, "passwd:cassandra\tcassandra:x:9:9::/:/x",

@@ -308,16 +308,18 @@
         - _cassandra_preflight_node_views | default(false) | bool
         - _cassandra_preflight_running | bool
 
-    # before any change, --check too:
+    # before any change, --check too (the playbook says what it writes as them: _cassandra_preflight_writes, {part:
+    # "all" every node, "new" the nodes it installs}; core: Cassandra's own config, axonops, medusa: their agents'):
     # - an id asked that another user or group has, or that is no number;
+    # - a user or a group of a part the run writes as that is absent and that nothing in the run creates (the package
+    #   creates the user and the group cassandra only, cassandra_user_uid / cassandra_group_gid theirs): a file's
+    #   owner that does not exist fails its write, --check too; AxonOps on, a membership its usermod cannot make (a
+    #   user or a group of another source than /etc/passwd, /etc/group);
     # - on a node this run installs (_cassandra_preflight_installs: create_cluster, add_node, add_datacenter,
-    #   replace_node, topology; a node without the Cassandra package yet), a user or a group Cassandra runs with that
-    #   is absent and that nothing in the run creates (the package creates the user and the group cassandra only,
-    #   cassandra_user_uid / cassandra_group_gid theirs), or an id asked that differs from the one there (never
-    #   changed: the files on disk carry it); elsewhere both a WARNING (the task after the refusal);
-    # - AxonOps on and the run applying its role (those on the nodes they install; apply_config on every node unless
-    #   apply_only leaves axonops out: _cassandra_preflight_axonops), a membership its usermod cannot make (a user or
-    #   a group of another source than /etc/passwd, /etc/group)
+    #   replace_node, topology; a node without the Cassandra package yet), an id asked that differs from the one there
+    #   (never changed: the files on disk carry it);
+    # elsewhere a WARNING (the task after the refusal): an id that differs; a user or a group absent of Cassandra's
+    # own (the service runs as them), or of a part on the nodes the run does not install
     - name: Read the users and groups Cassandra runs with
       ansible.builtin.include_role:
         name: community.cassandra.cassandra_install
@@ -335,8 +337,7 @@
         _said: >-
           {{ ansible_play_hosts | community.cassandra.cassandra_accounts_refusal(
                hostvars, installs=_cassandra_preflight_installs | default(false) | bool,
-               memberships='all' if _cassandra_preflight_axonops | default(false) | bool
-                           else _cassandra_preflight_installs | default(false) | bool) }}
+               writes=_cassandra_preflight_writes | default({})) }}
 
     - name: Warn about the users and groups the run does not refuse
       ansible.builtin.include_role:
@@ -348,7 +349,8 @@
         # (not _kept: note.yml's own)
         _accounts_warned: >-
           {{ ansible_play_hosts | community.cassandra.cassandra_accounts_warnings(
-               hostvars, installs=_cassandra_preflight_installs | default(false) | bool) }}
+               hostvars, installs=_cassandra_preflight_installs | default(false) | bool,
+               writes=_cassandra_preflight_writes | default({})) }}
       when: _accounts_warned | length > 0
       run_once: true  # (its when reads every node: once, not on each node)
 

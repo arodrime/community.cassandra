@@ -1272,9 +1272,12 @@ They must exist on every node, or be created by the run: the Cassandra package c
 ``cassandra_user`` / ``cassandra_group`` with that id before the packages, on a node without them yet (e.g. a site's
 group, the same gid on every node). The preflight reads them with ``getent`` (a group from a directory, LDAP or
 sssd, counts) and refuses, before any change and under ``--check`` too, an id another user or group has, or one that
-is not a whole number from 0 to 2147483647, and, on the nodes ``create_cluster``, ``add_node``, ``add_datacenter``,
-``replace_node`` and ``topology`` install (without the Cassandra package yet), one absent that nothing in the run
-creates::
+is not a whole number from 0 to 2147483647, and one absent that nothing in the run creates wherever the run writes
+files as it (a file's owner or group that does not exist fails its write, ``--check`` too): Cassandra's own on every
+node in ``create_cluster``, ``add_node``, ``add_datacenter``, ``replace_node``, ``topology``, ``apply_config``,
+``drift`` (its compare), ``upgrade``, ``update_java`` and ``change_seeds``; the AxonOps agent's and Medusa's where
+their roles run (``create_cluster`` and ``apply_config`` on every node, unless ``apply_only`` leaves them out; the
+other playbooks that install on the nodes they install)::
 
     REFUSED  users and groups  nothing was changed
       group sitegrp (cassandra_group) is not on node1..node3
@@ -1287,7 +1290,8 @@ creates::
 An id asked that differs from the one there is never changed (files are owned by it): ``create_cluster``,
 ``add_node``, ``add_datacenter``, ``replace_node`` and ``topology`` refuse it on the nodes they install (without the
 Cassandra package yet); the other playbooks (``apply_config``, ``drift``...) and those nodes once installed say it in
-a WARNING and go on, as for a user or a group absent there::
+a WARNING and go on. The playbooks that write nothing as them (``rolling_restart``, ``stop_rack``, ``cleanup``...)
+say a user or a group of Cassandra's own absent (its service runs as them) in a WARNING the same way::
 
     WARNING  group sitegrp (cassandra_group) has gid 2000 on node1..node3
              cassandra_group_gid asks for 2001
@@ -1300,9 +1304,9 @@ With ``cassandra_axonops_enabled``, the AxonOps role adds the user ``axonops`` t
 ``usermod``, which changes local users and groups only. A membership there already (``id -G``: what a process of
 that user gets) is left as it is. One with a user or a group of another source than ``/etc/passwd`` and
 ``/etc/group`` (``getent`` finds it there only: a directory, LDAP or SSSD) is refused before any change by the
-playbooks that run the AxonOps role, as it would never hold: ``create_cluster``, ``add_node``, ``add_datacenter``,
-``replace_node`` and ``topology`` on the nodes they install, ``apply_config`` on every node (unless ``apply_only``
-leaves ``axonops`` out); the others are not refused for it. Copied into ``/etc/group``, a group no longer follows
+playbooks that run the AxonOps role, as it would never hold: ``create_cluster`` on every node, ``add_node``,
+``add_datacenter``, ``replace_node`` and ``topology`` on the nodes they install, ``apply_config`` on every node
+(unless ``apply_only`` leaves ``axonops`` out); the others are not refused for it. Copied into ``/etc/group``, a group no longer follows
 the directory's member changes there::
 
     REFUSED  users and groups  nothing was changed

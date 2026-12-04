@@ -1,14 +1,15 @@
 ---
 # cassandra_user and cassandra_group: with cassandra_user_uid / cassandra_group_gid, created with that id before Java
 # and the packages (else the Cassandra package creates the user and the group cassandra with ids of its own). An id
-# asked that another has or that is no number, and, on a node without the package (the role installs it), a user or a
-# group absent that nothing in the run creates or an id asked that differs from the one there: a stop before Java and
-# the packages (the playbooks' preflight refuses it before any change)
+# asked that another has or that is no number, a user or a group of Cassandra's own absent that nothing in the run
+# creates, and, on a node without the package (the role installs it), an id asked that differs from the one there: a
+# stop before Java and the packages (the playbooks' preflight refuses it before any change)
 - name: Read the users and groups Cassandra runs with
   ansible.builtin.import_tasks: accounts_read.yml
 
-# (a user or a group absent, an id asked that differs from the one there: refused only on a node without the
-# Cassandra package yet, the role installing it; elsewhere nothing is created, the preflight warns. An AxonOps
+# (a user or a group of Cassandra's own absent: refused, the config written as them fails without them; one of the
+# AxonOps agent or Medusa: their roles'; an id asked that differs from the one there: refused only on a node without
+# the Cassandra package yet, the role installing it, elsewhere nothing is created, the preflight warns. An AxonOps
 # membership: cassandra_axonops' stop)
 - name: Stop on a user or a group Cassandra cannot run with
   ansible.builtin.fail:
@@ -19,7 +20,8 @@
     _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
     _said: >-
       {{ [inventory_hostname] | community.cassandra.cassandra_accounts_refusal(
-           {inventory_hostname: {'_cassandra_accounts': _cassandra_accounts}}, unchanged=true, memberships=false) }}
+           {inventory_hostname: {'_cassandra_accounts': _cassandra_accounts}}, unchanged=true,
+           writes={'core': 'all'}) }}
 
 - name: Note the users and groups to create
   ansible.builtin.set_fact:
