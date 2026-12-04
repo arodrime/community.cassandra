@@ -1297,8 +1297,10 @@ With ``cassandra_axonops_enabled``, the AxonOps role adds the user ``axonops`` t
 ``usermod``, which changes local users and groups only. A membership there already (``id -G``: what a process of
 that user gets) is left as it is. One with a user or a group of another source than ``/etc/passwd`` and
 ``/etc/group`` (``getent`` finds it there only: a directory, LDAP or SSSD) is refused before any change by the
-playbooks that run the AxonOps role (``create_cluster``, ``add_node``, ``add_datacenter``, ``replace_node``,
-``topology``, ``apply_config``), as it would never hold; the others are not refused for it::
+playbooks that run the AxonOps role, as it would never hold: ``create_cluster``, ``add_node``, ``add_datacenter``,
+``replace_node`` and ``topology`` on the nodes they install, ``apply_config`` on every node (unless ``apply_only``
+leaves ``axonops`` out); the others are not refused for it. Copied into ``/etc/group``, a group no longer follows
+the directory's member changes there::
 
     REFUSED  users and groups  nothing was changed
       group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on

@@ -34,7 +34,8 @@ already (`id -G`: what a process of that user gets) is left as it is. One
 and `/etc/group`, e.g. LDAP or SSSD) stops the role, and the playbooks that
 run it refuse it in their preflight, before any change, with the way out
 (copy that group or user into `/etc/group` or `/etc/passwd`, or add the user
-to the local group `axonops` with `gpasswd`).
+to the local group `axonops` with `gpasswd`, created first with
+`groupadd -r axonops` when `axon-agent` is not installed yet).
 `axon-agent` is restarted when its package or `axon-agent.yml` changes.
 
 The playbooks of the collection apply the role when `cassandra_axonops_enabled`

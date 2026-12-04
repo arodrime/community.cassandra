@@ -175,21 +175,29 @@ def test_a_directory_group_axonops_is_not_in_is_refused_with_axonops_on(tmp_path
     # (usermod changes /etc/group only: the AxonOps role's join of axonops to it never holds)
     entries = [ROOT, CASSANDRA, "group sitegrp sitegrp:*:2000: dir"]
     hosts = dict(("node%d" % i, (entries, i != 3)) for i in (1, 2, 3))  # (node3 a new node: the same)
-    # apply_config, and the playbooks that install: they run the AxonOps role
-    for flag in ("_cassandra_preflight_axonops", "_cassandra_preflight_installs"):
-        rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
-                                  **{flag: True})
-        assert rc != 0, out
-        assert _msg(out) == [
-            "REFUSED  users and groups  nothing was changed",
-            "  group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on",
-            "    node1..node3",
-            "  getent finds it in another source than /etc/group",
-            "  user axonops is not in group sitegrp there",
-            "  the AxonOps role adds it with usermod: local users and groups only",
-            "  WAY OUT  copy group sitegrp into /etc/group on node1..node3 (getent group",
-            "    sitegrp >> /etc/group, then grpconv), or set",
-            "    cassandra_axonops_cassandra_group to a group of /etc/group, then run again."], out
+    # apply_config: it runs the AxonOps role on every node
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
+                              _cassandra_preflight_axonops=True)
+    assert rc != 0, out
+    assert _msg(out) == [
+        "REFUSED  users and groups  nothing was changed",
+        "  group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on",
+        "    node1..node3",
+        "  getent finds it in another source than /etc/group",
+        "  user axonops is not in group sitegrp there",
+        "  the AxonOps role adds it with usermod: local users and groups only",
+        "  WAY OUT  copy group sitegrp into /etc/group on node1..node3 (getent group",
+        "    sitegrp >> /etc/group, then grpconv), or set",
+        "    cassandra_axonops_cassandra_group to a group of /etc/group, then run again."], out
+    # the playbooks that install (add_node...): on the nodes they install only (without the package yet)
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
+                              _cassandra_preflight_installs=True)
+    assert rc != 0, out
+    assert _msg(out)[1:3] == ["  group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on",
+                              "    node3"], out
+    rc, out, log = _preflight(tmp_path, dict((n, (entries, True)) for n in hosts), cassandra_group="sitegrp",
+                              cassandra_axonops_enabled=True, _cassandra_preflight_installs=True)
+    assert rc == 0, out
     # a playbook that does not run it (rolling_restart, stop_rack...), or AxonOps off: nothing refused
     rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True)
     assert rc == 0, out
@@ -448,3 +456,18 @@ def test_the_warning_vars_leave_note_yml_its_own():
     own = set(k for t in note for k in t.get("vars") or {})
     given = set(_preflight_task(PREFLIGHT_WARNING)["vars"]) - {"_note", "_nl"}
     assert own and not own & given, own & given
+
+
+def test_the_playbooks_say_whether_they_install_or_run_the_axonops_role():
+    # (the tests above set the flags: each playbook keeps its own)
+    def preflight_vars(name):
+        with open(os.path.join(TOP, "playbooks", name + ".yml"), encoding="utf-8") as f:
+            play = yaml.safe_load(f)[0]
+        assert play["ansible.builtin.import_playbook"] == "community.cassandra.preflight", name
+        return play.get("vars") or {}
+    for name in ("create_cluster", "add_node", "add_datacenter", "replace_node", "topology"):
+        assert preflight_vars(name)["_cassandra_preflight_installs"] is True, name
+    axonops = preflight_vars("apply_config")["_cassandra_preflight_axonops"]
+    assert "_cassandra_apply_config_compare_only" in axonops and "'axonops' in" in axonops, axonops
+    for name in ("rolling_restart", "decommission_node", "upgrade", "cleanup"):
+        assert not set(preflight_vars(name)) & {"_cassandra_preflight_installs", "_cassandra_preflight_axonops"}, name
