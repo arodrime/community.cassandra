@@ -144,6 +144,7 @@
         cassandra_config_confirm: false
         _cassandra_config_no_question: true  # a preview, whatever -e cassandra_config_confirm says
         _cassandra_config_no_restart_warning: true  # nothing is written: said below
+        _cassandra_config_log_dirs_refuse: false  # (the seeds are applied: apply_config and drift say it)
         cassandra_config_reload_seeds: false
         cassandra_seeds: "{{ _new }}"  # the seeds just applied
 

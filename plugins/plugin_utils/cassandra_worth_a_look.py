@@ -7,7 +7,8 @@ heap too small, no authentication on a reachable address, a JVM option set twice
 their settings, read on them as import_cluster reads it (playbooks/templates/import_os_tuning.sh.j2, cassandra_os):
 transparent huge pages on, a large read-ahead on the data SSDs (set by tuned or not), a unit's Restart= other than
 the inventory's cassandra_service_restart, Medusa installed and not set up. Each with its id: a node keeps it on
-purpose with that id in cassandra_settings_kept_on_purpose.
+purpose with that id in cassandra_settings_kept_on_purpose. And a log dir of logback.xml the account Cassandra runs
+as cannot write in, found by apply_config's compare (no id: apply_config refuses it).
 
 The section, in the change format's style (plugin_utils/cassandra_changes.py), one fact per line, the nodes in the
 short form of the screens' node lists:
@@ -39,6 +40,8 @@ import textwrap
 from collections import namedtuple
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_nodes import RESTART_DOES
+from ansible_collections.community.cassandra.plugins.filter.cassandra_log_dirs import (log_dir_commands, log_dir_lost,
+                                                                                     log_dir_what)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_os import cassandra_os_import
 from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious import KEPT, kept_ids as _kept, suspicious
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
@@ -174,6 +177,34 @@ def os_findings(nodes):
     return [(row, text, members, list(why), list(todo)) for (row, text, why, todo), members in found.items()]
 
 
+def log_dir_findings(logs, values=None):
+    """logs: {node: the log dirs its account cannot write in (cassandra_log_dirs_unwritable's, noted by apply_config's
+    compare)}; values: {node: its inventory variables} (the account: cassandra_service_user, else cassandra_user) ->
+    [Finding], the same dir and account on several nodes once."""
+    defaults = role_file("cassandra_config")
+    found, order = {}, []
+    for name, entries in (logs or {}).items():
+        mine = (values or {}).get(name) or {}
+        user = str(mine.get("cassandra_service_user", mine.get("cassandra_user", defaults["cassandra_user"])))
+        group = str(mine.get("cassandra_service_group", mine.get("cassandra_group", defaults["cassandra_group"])))
+        for entry in entries or []:
+            key = (entry["variable"], entry["path"], bool(entry["exists"]), entry["tried"], user, group)
+            if key not in found:
+                order.append(key)
+            found.setdefault(key, []).append(name)
+    out = []
+    for key in order:
+        entry = {"variable": key[0], "path": key[1], "exists": key[2], "tried": key[3]}
+        user, group = key[4], key[5]
+        out.append(Finding(
+            log_dir_what(entry, user), found[key],
+            [log_dir_lost([entry])],
+            ["make it a dir of %s on these nodes:" % user] + log_dir_commands([entry], user, group)
+            + ["or set %s to a dir %s can write in" % (entry["variable"], user),
+               "apply_config refuses to run until then"], ""))
+    return out
+
+
 # --- the settings (cassandra_suspicious) -------------------------------------------------------------------------
 
 # a finding's fix made in the inventory, which apply_config writes to the nodes
@@ -204,10 +235,11 @@ def _facts(text):
     return [f for f in (t.strip() for t in found) if f]
 
 
-def findings(values, facts=None, nodes=None):
+def findings(values, facts=None, nodes=None, logs=None):
     """values: {node: its inventory variables}; facts: {node: {memtotal_mb}} (the heap checks read the RAM); nodes:
-    [{name, os: {lines}, unit: {restart}}] what was read on the nodes (none: not read) -> [Finding], the settings
-    first (in cassandra_suspicious' order), then what the nodes run."""
+    [{name, os: {lines}, unit: {restart}}] what was read on the nodes (none: not read); logs: {node: the log dirs its
+    account cannot write in} -> [Finding], the settings first (in cassandra_suspicious' order), then what the nodes
+    run, then the log dirs."""
     with_facts = dict((name, dict(mine, ansible_facts=dict((facts or {}).get(name) or {})))
                       for name, mine in (values or {}).items())
     found = []
@@ -223,7 +255,7 @@ def findings(values, facts=None, nodes=None):
         members = [m for m in members if row not in _kept(((values or {}).get(m) or {}))]
         if members:
             found.append(Finding(text, members, why, todo, row))
-    return found
+    return found + log_dir_findings(logs, values)
 
 
 LABEL = 9  # the room of a fact's label ("nodes:   ")

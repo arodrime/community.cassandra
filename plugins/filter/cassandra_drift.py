@@ -389,12 +389,13 @@ def _read(values, nodes, cluster, facts):
 
 
 def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=None, default_inventory=None, hosts="",
-                             cwd=None, width=None, reads=None):
+                             cwd=None, width=None, reads=None, logs=None):
     """values: cassandra_drift_values' (Ansible's values of each node); nodes: [{name, dc, rack}] in the inventory's
     order; cluster: the cluster's group; facts: {node: its facts} when the nodes were read (a default made of them
     resolved); inventory, default_inventory, hosts, cwd: the commands' (cassandra_command's; the inventory's dirs:
     the grep's); width: the lines' ("terminal": the screen's, SCREEN_WIDTH at most, the values cut; default the
-    report's); reads: {node: the lines drift's OS read printed on it} (None: the nodes not read) ->
+    report's); reads: {node: the lines drift's OS read printed on it} (None: the nodes not read); logs: {node: the
+    log dirs its account cannot write in, noted by apply_config's compare} ->
     {stock: [OFF STOCK's lines: the table setting, inventory, default, nodes], between: [BETWEEN NODES' lines],
     look: [WORTH A LOOK's lines], fixes: [FIXES' lines: the hand edits of each setting that differs], screen:
     {nodes, between, stock, align, health: the screen's blocks (cassandra_drift_screen; align: NEXT's way to one
@@ -414,7 +415,7 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     table = min(width, SCREEN_WIDTH)  # (the change format's tables: SCREEN_WIDTH at most, in the report too)
     between = _between_block(items, by_name, everyone, table, commands, cluster)
     found = look.findings(values, facts, None if reads is None else [
-        look.node_read(n, reads[n], (facts or {}).get(n)) for n in everyone if n in reads])
+        look.node_read(n, reads[n], (facts or {}).get(n)) for n in everyone if n in reads], logs)
     worth = _look_block(found, everyone, reads, who, cluster)  # (WORTH A LOOK)
     screen = {"nodes": len(everyone), "stock": _stock_screen(rows, kept, who, width, cluster),
               "between": _between_block(items, by_name, everyone, table, commands, cluster, BETWEEN_SHOWN),

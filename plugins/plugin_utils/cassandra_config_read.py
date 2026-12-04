@@ -12,7 +12,8 @@
 #   node:    the files and directories the role looks at, the live cassandra.yaml,
 #            the Cassandra package's version, whether its unit runs
 #   dirs:    the system keyspace in the candidate data dirs, the dirs tried as
-#            Cassandra's account, the data dirs' subdirs another account owns
+#            Cassandra's account, the data dirs' subdirs another account owns,
+#            the log dirs of logback.xml tried as that account
 #   users:   the files of OS users' ~/.cassandra the role writes (cqlsh's, nodetool's), against the ones rendered
 #            on the controller: those to write, and why (no content said: they hold passwords)
 #   compare: the new files (rendered on the controller) checked and diffed
@@ -213,6 +214,33 @@ def step_node(req):
 FOREIGN = 'find -H "$1" -mindepth 1 -maxdepth 2 -name lost+found -prune -o -type d ! -user "$2" -print 2>/dev/null | head -n 4'
 
 
+def account(user):
+    """The account (a name, or a uid given as a number) -> its passwd entry, None when the node has none."""
+    try:
+        return pwd.getpwuid(int(user)) if user.isdigit() else pwd.getpwnam(user)
+    except (KeyError, ValueError, OverflowError):
+        return None
+
+
+def log_dir(path, user):
+    """A dir logback writes in, the account Cassandra runs as -> {tried: the dir, or its nearest parent there when
+    it is missing (logback creates it, and the parents missing, as that account), exists, rc: 0 when that account
+    can write in the dir tried, else not 0; None: not tried (no such account, no runuser, not root)}."""
+    tried = path
+    while tried != "/" and not os.path.lexists(fs(tried)):  # (a broken link is there: logback cannot make it)
+        tried = os.path.dirname(tried)
+    b_tried = fs(tried)  # (bytes: any path, whatever the locale)
+    test = ["test", "-d", b_tried, "-a", "-w", b_tried, "-a", "-x", b_tried]
+    entry = account(user)
+    if entry is None:
+        rc = None
+    elif entry.pw_uid == os.geteuid():
+        rc = run(test)[0]
+    else:  # (as root: runuser; the mode bits miss the account's other groups and ACLs)
+        rc = run(["runuser", "-u", entry.pw_name, "--"] + test)[0] if os.geteuid() == 0 else None
+    return {"tried": tried, "exists": tried == path, "rc": rc}
+
+
 def step_dirs(req):
     user = str(req["user"])  # a uid given as a number too
     tries = []
@@ -223,6 +251,7 @@ def step_dirs(req):
         "system": [dict(stat_result(d + "/system", True), item=d) for d in req["system"]],
         "tries": tries,
         "foreign": [lines(run(["sh", "-c", FOREIGN, "sh", d, user])[1]) for d in req["foreign"]],
+        "logs": [log_dir(p, user) for p in req.get("logs", [])],
     }
 
 

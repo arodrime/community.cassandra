@@ -206,6 +206,19 @@ _cassandra_config_unit_log_dir: >-
         and cassandra_service_environment | default({}) is mapping
         and (cassandra_service_environment | default({})).CASSANDRA_LOG_DIR | default('') | string is match(_cassandra_config_plain_path)
      else '' }}
+# The dirs logback.xml has Cassandra write its files in, [variable, path] (the role's logback.xml only): checked as
+# the account Cassandra runs as (node_state.yml). ${cassandra.logdir}: the log dir of the role's unit (its
+# environment's CASSANDRA_LOG_DIR, else cassandra-env.sh's), not known for a unit the role leaves (not checked)
+_cassandra_config_log_dirs: >-
+  {{ (cassandra_log_audit_dir if cassandra_log_audit_file | bool else '')
+     | community.cassandra.cassandra_log_dirs(
+         cassandra_log_system_dir, cassandra_log_debug_dir, _cassandra_config_logback_log_dir,
+         'logback.xml' not in cassandra_config_keep_files + cassandra_config_template_overrides | list) }}
+# (the dir ${cassandra.logdir} is, '' when not known)
+_cassandra_config_logback_log_dir: >-
+  {{ ((cassandra_service_environment | default({})).CASSANDRA_LOG_DIR | default('', true) or cassandra_log_dir) | string
+     if cassandra_service_unit_manage | default(true) | bool and cassandra_service_start | default('unit') == 'unit'
+        and cassandra_service_environment | default({}) is mapping else '' }}
 # Variables of keys Cassandra has from a series or a patch release on: {variable: [its key, that series or release]}
 # (the role refuses them set for an earlier release, _cassandra_config_release: Cassandra would not start, or the
 # series' template has no line for them)

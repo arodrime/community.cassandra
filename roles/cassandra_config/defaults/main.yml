@@ -479,7 +479,9 @@ cassandra_log_audit_file: >-
 cassandra_log_audit_dir: "${cassandra.logdir}/audit"
 # The dir of system.log and of debug.log (each with its rolled files): the log
 # dir by default (${cassandra.logdir}, the dir Cassandra gives logback), or a
-# path of its own, e.g. /data/logs.
+# path of its own, e.g. /data/logs. The role checks the account Cassandra runs as
+# can write in these dirs, or create them (logback makes a missing one): it
+# refuses to write the config until then.
 cassandra_log_system_dir: "${cassandra.logdir}"
 cassandra_log_debug_dir: "${cassandra.logdir}"
 # Appenders <root> also writes to, by name: a stock one (SYSTEMLOG, DEBUGLOG,

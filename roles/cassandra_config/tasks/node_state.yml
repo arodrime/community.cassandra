@@ -57,7 +57,9 @@
 # Cassandra runs as in, tried as that account (its other groups and ACLs);
 # in the data dirs, a sample of the keyspace and table dirs another account
 # owns (their content is not changed: a recursive chown of TBs is the
-# operator's call), said in apply_config's recap
+# operator's call), said in apply_config's recap; the log dirs of
+# logback.xml (_cassandra_config_log_dirs) but those the role creates in
+# this run, tried as that account, or their nearest parent when missing
 - name: Look for a system keyspace, and into Cassandra's directories
   ansible.builtin.command:
     argv:
@@ -65,7 +67,8 @@
       - -c
       - "{{ lookup('ansible.builtin.file', role_path ~ '/../../plugins/plugin_utils/cassandra_config_read.py') }}"
     stdin: "{{ {'step': 'dirs', 'system': _system, 'tries': _tries | map(attribute='path') | list, 'foreign': _foreign,
-                'user': _cassandra_config_perm_settings.user | string} | to_json }}"
+                'user': _cassandra_config_perm_settings.user | string,
+                'logs': _cassandra_config_log_dirs | community.cassandra.cassandra_log_dirs_to_read(_made)} | to_json }}"
   environment:
     LC_ALL: C  # errors in English, as checked below
   register: cassandra_config_read_dirs
@@ -86,6 +89,7 @@
     _foreign: >-
       {{ cassandra_config_dir_stat.results | selectattr('item.0', 'equalto', 'data dir') | selectattr('stat.isdir', 'defined')
          | selectattr('stat.isdir') | map(attribute='item.1') | list }}
+    _made: "{{ cassandra_config_dirs.results | rejectattr('stat.exists') | map(attribute='item') | list }}"
 
 - name: Stop when the directories could not be looked into
   ansible.builtin.fail:
@@ -106,6 +110,9 @@
         {%- set out = [] -%}
         {%- for r in _stats -%}{%- set _ = out.append({'item': r, 'stdout_lines': _read.foreign[loop.index0]}) -%}{%- endfor -%}
         {{ out }}
+    # the log dirs the account cannot write in (plan.yml refuses them)
+    _cassandra_config_log_dirs_unwritable: >-
+      {{ _cassandra_config_log_dirs | community.cassandra.cassandra_log_dirs_unwritable(_made, _read.logs) }}
   vars:
     _read: "{{ cassandra_config_read_dirs.stdout | from_json }}"
     _tries: >-
@@ -115,6 +122,7 @@
     _stats: >-
       {{ cassandra_config_dir_stat.results | selectattr('item.0', 'equalto', 'data dir') | selectattr('stat.isdir', 'defined')
          | selectattr('stat.isdir') | list }}
+    _made: "{{ cassandra_config_dirs.results | rejectattr('stat.exists') | map(attribute='item') | list }}"
   no_log: true  # the paths may hold secrets
 
 # (read with the node when systemd runs it: the cassandra unit only)

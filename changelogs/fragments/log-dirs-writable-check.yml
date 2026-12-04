@@ -1,0 +1,3 @@
+---
+minor_changes:
+- "cassandra_config role - the dirs ``logback.xml`` writes in (``cassandra_log_audit_dir`` with ``cassandra_log_audit_file``, ``cassandra_log_system_dir``, ``cassandra_log_debug_dir``; ``${cassandra.logdir}`` as the log dir of the role's unit) are checked on each node as the account Cassandra runs as: one it cannot write in, or cannot create when missing (logback makes it, as that account), is refused before anything is written, ``--check`` and apply_config's compare too, with the commands that make it a dir of that account. Cassandra started all the same and the events of that file were lost. drift says it in WORTH A LOOK."

@@ -173,6 +173,13 @@
       {%-   set _ = out.update({h: hostvars[h].cassandra_drift_os.stdout_lines}) -%}
       {%- endfor -%}
       {{ out }}
+    # the log dirs of logback.xml Cassandra cannot write in, noted by the compare (apply_config refuses them)
+    _logs: >-
+      {%- set out = {} -%}
+      {%- for h in _nodes if hostvars[h]._cassandra_config_log_dirs_unwritable | default([]) -%}
+      {%-   set _ = out.update({h: hostvars[h]._cassandra_config_log_dirs_unwritable}) -%}
+      {%- endfor -%}
+      {{ out }}
     _command: "{{ 'apply_config' | community.cassandra.cassandra_command(extra=['--check', '--diff'], **_args) }}"
     _dash: "\u2014"
     # (the report's counts said by the filter, then the nodes')
@@ -185,10 +192,11 @@
         # laid out at the terminal's width on the screen, at the report's in its file
         _cassandra_drift_screen: >-
           {{ _cassandra_drift_values | community.cassandra.cassandra_drift_sections(
-               _info, _cluster, _facts, width='terminal', reads=_reads if _compared | bool else none, **_args) }}
+               _info, _cluster, _facts, width='terminal', reads=_reads if _compared | bool else none, logs=_logs,
+               **_args) }}
         _cassandra_drift_report: >-
           {{ _cassandra_drift_values | community.cassandra.cassandra_drift_sections(
-               _info, _cluster, _facts, reads=_reads if _compared | bool else none, **_args) }}
+               _info, _cluster, _facts, reads=_reads if _compared | bool else none, logs=_logs, **_args) }}
         _cassandra_drift_in_sync: >-
           {{ _sync | community.cassandra.cassandra_drift_sync(_stops, _command, refused=_refused) if _compared | bool
              else ['NOT CHECKED ' ~ _dash ~ ' the nodes (-e drift_nodes=false: the inventory alone, no node contacted)'] }}

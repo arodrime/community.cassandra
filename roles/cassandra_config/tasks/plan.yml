@@ -53,6 +53,24 @@
     - name: Tell whether the node is blank
       ansible.builtin.import_tasks: node_state.yml
 
+    # (logback creates a missing one as the account Cassandra runs as; when it cannot, the file's events are lost
+    # and Cassandra starts all the same). --check too, apply_config's compare too: refused before the run writes.
+    # _cassandra_config_log_dirs_refuse false: noted only (drift's compare: said in its WORTH A LOOK; change_seeds'
+    # look, its seeds applied; upgrade's node, stopped, its preflight phase refusing it)
+    - name: Refuse log dirs Cassandra cannot write in
+      ansible.builtin.fail:
+        msg: "{{ ('cassandra_config  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+      when:
+        - _cassandra_config_log_dirs_unwritable | length > 0
+        - _cassandra_config_log_dirs_refuse | default(true) | bool
+      vars:
+        cassandra_output: true  # a verdict: its msg as is (ops callback)
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+        _said: >-
+          {{ _cassandra_config_log_dirs_unwritable
+             | community.cassandra.cassandra_log_dirs_refused(inventory_hostname, _cassandra_config_perm_settings.user,
+                                                              _cassandra_config_perm_settings.user_group) }}
+
     - name: Compare the new files with the live ones
       ansible.builtin.import_tasks: compare.yml
 
