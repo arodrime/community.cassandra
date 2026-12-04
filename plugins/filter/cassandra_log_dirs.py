@@ -19,6 +19,7 @@ import posixpath
 import re
 import shlex
 
+from ansible_collections.community.cassandra.plugins.filter.cassandra_permissions import SYSTEM_DIRS
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 
 # the file of each variable's dir
@@ -116,7 +117,8 @@ def log_dir_what(entry, user):
     """A dir the account cannot write in, in a line: "cassandra_log_audit_dir /srv/audit: missing, cassandra cannot
     create it in /srv"."""
     if not entry.get("dir", True):
-        return "%s %s: %s is not a dir" % (entry["variable"], entry["path"], entry["tried"])
+        return "%s %s: %s" % (entry["variable"], entry["path"], "not a dir" if entry["tried"] == entry["path"]
+                              else "%s is not a dir" % entry["tried"])
     return "%s %s: %s" % (entry["variable"], entry["path"], "%s cannot write in it" % user if entry["exists"]
                           else "missing, %s cannot create it in %s" % (user, entry["tried"]))
 
@@ -126,7 +128,8 @@ def log_dir_lost(found):
     would be lost"."""
     files = _files(found)
     named = " and ".join([", ".join(files[:-1]), files[-1]] if len(files) > 1 else files)
-    return "Cassandra would not write %s there: %s events would be lost" % (named, "its" if len(files) == 1 else "their")
+    return "Cassandra would not write %s there: %s events would be lost" % (
+        named, "its" if len(files) == 1 else "their")
 
 
 def _command(words, paths, width=None):
@@ -138,11 +141,18 @@ def _command(words, paths, width=None):
     return [" ".join(words) + " \\"] + ["  %s \\" % p for p in paths[:-1]] + ["  " + paths[-1]]
 
 
+def _to_make(entry):
+    """A dir to make the account's by a command: not a path that is no dir, nor a dir of the system (/var/log...:
+    never given to Cassandra, as cassandra_config's own changes of owner)."""
+    return entry.get("dir", True) and posixpath.normpath(entry["path"]) not in SYSTEM_DIRS
+
+
 def log_dir_commands(found, user, group, width=None):
-    """The commands that make them dirs of the account (a path that is no dir: none): install -d for the missing ones
-    (their parents too, 0755 whatever root's umask), chown and chmod for the ones there; each word quoted as the shell
-    needs it; width: a command's line at most, else COMMAND_WIDTH (the stop's)."""
-    dirs = [entry for entry in found or [] if entry.get("dir", True)]
+    """The commands that make them dirs of the account (none for a path that is no dir, nor a dir of the system):
+    install -d for the missing ones (their parents too, 0755 whatever root's umask), chown and chmod for the ones
+    there; each word quoted as the shell needs it; width: a command's line at most, else COMMAND_WIDTH (the
+    stop's)."""
+    dirs = [entry for entry in found or [] if _to_make(entry)]
     missing = [shlex.quote(p) for p in _unique(entry["path"] for entry in dirs if not entry["exists"])]
     there = [shlex.quote(p) for p in _unique(entry["path"] for entry in dirs if entry["exists"])]
     user, group = shlex.quote(str(user)), shlex.quote(str(group))
@@ -153,8 +163,9 @@ def log_dir_commands(found, user, group, width=None):
 
 
 def log_dir_restart(found):
-    """The way out's last line: the files a running Cassandra opens again only when it starts."""
-    return "Either way, a running Cassandra writes %s there only after its next restart." % (
+    """The way out's last line: a running Cassandra whose logback.xml is not rewritten (logback rereads a changed one,
+    its scan) opens the files again only when it starts."""
+    return "A running Cassandra whose logback.xml stays as it is writes %s there only after its next restart." % (
         " and ".join(_files(found)))
 
 
@@ -175,8 +186,8 @@ def _refusal(groups):
     if not made:
         return facts + [log_dir_lost(found) + ".", "WAY OUT  " + set_them[0].upper() + set_them[1:],
                         log_dir_restart(found)]
-    no_dirs = _unique(entry["variable"] for entry in found if not entry.get("dir", True))
-    one = len(_unique(entry["path"] for entry in found if entry.get("dir", True))) == 1
+    no_dirs = _unique(entry["variable"] for entry in found if not _to_make(entry))
+    one = len(_unique(entry["path"] for entry in found if _to_make(entry))) == 1
     if len(made) == 1:
         steps = ["  1. Make %s a dir of %s on %s, then run again:" % ("it" if one else "each", account, made[0][0])]
         steps += ["     " + command for command in made[0][1]]

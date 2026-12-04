@@ -514,9 +514,9 @@
         cassandra_output: true  # a verdict: its msg as is (ops callback)
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
         _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
-        _said: >-
-          {{ ansible_play_hosts | community.cassandra.cassandra_source_missing_stop(hostvars)
-             + ansible_play_hosts | community.cassandra.cassandra_log_dirs_stop(hostvars) }}
+        _sources: "{{ ansible_play_hosts | community.cassandra.cassandra_source_missing_stop(hostvars) }}"
+        _logs: "{{ ansible_play_hosts | community.cassandra.cassandra_log_dirs_stop(hostvars) }}"
+        _said: "{{ _sources + (['Also:'] if _sources and _logs else []) + _logs }}"  # (each part its own way out)
 
     # A node running another Java than cassandra_java_version (the plan of update_java, shared): installed, made the
     # one Cassandra starts with, then the node's one restart, checked to run it (action_apply_config.yml)

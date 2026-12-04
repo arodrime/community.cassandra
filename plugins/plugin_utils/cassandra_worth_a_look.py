@@ -205,7 +205,8 @@ def log_dir_findings(logs, values=None):
         out.append(Finding(
             log_dir_what(entry, user), found[key], [log_dir_lost([entry])],
             (["make it a dir of %s on these nodes:" % user] + commands + ["or " + set_it] if commands else [set_it])
-            + ["a running Cassandra writes %s there only after its next restart" % FILES[entry["variable"]],
+            + ["a running Cassandra whose logback.xml stays as it is writes %s there only after its next restart"
+               % FILES[entry["variable"]],
                "apply_config refuses to run until then"], ""))
     return out
 
