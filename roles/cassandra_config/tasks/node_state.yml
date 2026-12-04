@@ -110,9 +110,11 @@
         {%- set out = [] -%}
         {%- for r in _stats -%}{%- set _ = out.append({'item': r, 'stdout_lines': _read.foreign[loop.index0]}) -%}{%- endfor -%}
         {{ out }}
-    # the log dirs the account cannot write in (plan.yml refuses them)
+    # the log dirs the account cannot write in (plan.yml refuses them, apply_config once for the cluster)
     _cassandra_config_log_dirs_unwritable: >-
-      {{ _cassandra_config_log_dirs | community.cassandra.cassandra_log_dirs_unwritable(_made, _read.logs) }}
+      {{ _cassandra_config_log_dirs
+         | community.cassandra.cassandra_log_dirs_unwritable(_made, _read.logs, _cassandra_config_perm_settings.user,
+                                                             _cassandra_config_perm_settings.user_group) }}
   vars:
     _read: "{{ cassandra_config_read_dirs.stdout | from_json }}"
     _tries: >-

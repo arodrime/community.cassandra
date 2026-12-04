@@ -147,7 +147,7 @@ def test_yaml_validation(tmp_path, text, error):
     answer = compare(tmp_path, {"cassandra.yaml": text})
     assert answer["yaml_error"] == error  # its line only, never the text (it may hold a password)
     # the run stops on it, before any file is written; on an error of the compare itself too
-    check = task("Check the new cassandra.yaml is valid YAML")
+    check = task("Stop when the new files are not valid or could not be compared")
     for read, stops, said in ((answer, error is not None, error), ({"error": "OSError: x"}, True, "OSError: x")):
         variables = task_vars(check, cassandra_config_compare={"stdout": json.dumps(read)})
         assert render("{{ %s }}" % check["when"], **variables) is stops
@@ -558,11 +558,17 @@ def test_last_line_without_newline_not_joined(tmp_path):
                                              ({"rc": 1, "error": "ValueError: x"}, True)])
 def test_identity_compare_that_failed_stops_the_run(identity, stops):
     # none on a node not initialized (a new node): nothing to stop on
-    t = task("Stop when the settings a joined node must keep could not be compared")
-    variables = {"cassandra_config_compare": {"stdout": json.dumps({"identity": identity})}, "inventory_hostname": "node1"}
+    t = task("Stop when the new files are not valid or could not be compared")
+    variables = task_vars(t, cassandra_config_compare={"stdout": json.dumps({"identity": identity, "yaml_error": None})})
     assert render("{{ %s }}" % t["when"], **variables) is stops
     if stops:
-        assert render(t["ansible.builtin.fail"]["msg"], **variables).endswith("could not be compared: ValueError: x")
+        assert render(t["ansible.builtin.fail"]["msg"], **variables).endswith("ValueError: x")
+
+
+def test_identity_compare_that_failed_says_what(tmp_path):
+    # the node's answer says what could not be compared, the stop says it as it is
+    answer = compare(tmp_path, {}, identity={"snitches": []})["identity"]
+    assert answer["rc"] == 1 and answer["error"].startswith("the settings a joined node must keep could not be compared: ")
 
 
 @pytest.mark.parametrize("read, state, fallback", [(None, "unread", True), ("running", "running", False), ("", "", False)])

@@ -81,7 +81,7 @@ def test_apply_config_s_compare_notes_a_missing_release_refused_before_any_chang
     assert noted == [{"file": "Cassandra 4.1.12", "answer": "dnf did not list it: Error: No matching Packages to list.",
                       "fix": "set cassandra_package_version to a release it lists (dnf --showduplicates list cassandra"
                              " there), or add that release to the repository"}]
-    refuse = find(plan["tasks"], "Refuse what a source does not give")
+    refuse = find(plan["tasks"], "Refuse what a source does not give, and log dirs Cassandra cannot write in")
     nodes = ["n1", "n2", "n3"]
     hostvars = dict((n, {"_cassandra_source_missing": noted}) for n in nodes)
     hostvars["localhost"] = {"_cassandra_cluster_shown": "zorglub"}

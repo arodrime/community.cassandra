@@ -582,7 +582,8 @@ def step_compare(req):
         try:
             answer["identity"] = {"rc": 0, "changes": identity(req["identity"])}
         except Exception:  # pylint: disable=broad-except
-            answer["identity"] = {"rc": 1, "error": traceback.format_exc().strip().rsplit("\n", 1)[-1]}
+            answer["identity"] = {"rc": 1, "error": "the settings a joined node must keep could not be compared: %s"
+                                  % traceback.format_exc().strip().rsplit("\n", 1)[-1]}
     return answer
 
 

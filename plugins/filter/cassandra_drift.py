@@ -541,14 +541,17 @@ def cassandra_drift_sync(nodes, stops=None, command="", screen=False, refused=No
 def cassandra_drift_log_dirs_stop(logs, values=None):
     """{node: the log dirs its account cannot write in, noted by apply_config's compare}, {node: its inventory
     variables} -> the lines of apply_config's refusal of them (drift's IN SYNC: refused), a dir and its nodes a line,
-    the way out last ([] none); how to make each a dir: WORTH A LOOK's."""
+    the way out last ([] none); how to fix each: WORTH A LOOK's."""
     found = look.log_dir_findings(logs, values)
     if not found:
         return []
+    kinds = set(bool(entry.get("dir", True)) for entries in (logs or {}).values() for entry in entries or [])
+    it = "it" if len(found) == 1 else "each"
+    way = ("make %s a dir the account Cassandra runs as can write in" % it if kinds == {True}
+           else "set %s to a dir the account Cassandra runs as can write in" % it if kinds == {False}
+           else "fix each")
     return (["%s (%s)" % (f.what, out.nodes(f.nodes)) for f in found]
-            + ["WAY OUT  make %s a dir the account Cassandra runs as can write in (WORTH A LOOK says how),"
-               " then run again."
-               % ("it" if len(found) == 1 else "each")])
+            + ["WAY OUT  %s (WORTH A LOOK says how), then run again." % way])
 
 
 def _state(off, unseen, stops, count=0):

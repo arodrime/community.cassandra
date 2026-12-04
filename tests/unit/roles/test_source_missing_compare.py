@@ -165,6 +165,6 @@ def test_apply_config_starts_the_record_empty_and_compares_the_config_with_it():
     # it on every node of the play)
     assert parts["ansible.builtin.set_fact"]["_cassandra_source_missing"] == []
     assert names.index("Note the parts of the run") < names.index("Compare the config") \
-        < names.index("Refuse what a source does not give")
+        < names.index("Refuse what a source does not give, and log dirs Cassandra cannot write in")
     # the exporter's jar: noted by the config's compare, as the install's compare notes the rest
     assert find["tasks"][names.index("Compare the config")]["vars"]["_cassandra_compare"] is True

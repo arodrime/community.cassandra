@@ -43,20 +43,18 @@
   check_mode: false  # reads only
   no_log: true  # the new files and the live ones that differ hold passwords; the diffs are shown masked (confirm.yml)
 
-- name: Check the new cassandra.yaml is valid YAML
+# what the compare answered wrong, each said (none: null or missing): its own error, the new cassandra.yaml not valid
+# YAML (its line only, never the text: it may hold a password), the settings a joined node must keep not compared
+# (no identity on a node not initialized)
+- name: Stop when the new files are not valid or could not be compared
   ansible.builtin.fail:
-    msg: "{{ _compare.error | default(_compare.yaml_error) }}"
+    msg: "{{ _errors | join('; ') }}"
   vars:
     _compare: "{{ cassandra_config_compare.stdout | from_json }}"
-  when: _compare.error is defined or _compare.yaml_error is not none
-
-# (none on a node not initialized: compared in one expression, a var of a null value reads as '' before 2.19)
-- name: Stop when the settings a joined node must keep could not be compared
-  ansible.builtin.fail:
-    msg: >-
-      {{ inventory_hostname }}: the settings a joined node must keep could not be compared:
-      {{ (cassandra_config_compare.stdout | from_json).identity.error }}
-  when: ((cassandra_config_compare.stdout | from_json).identity or {}).rc | default(0) != 0
+    _errors: >-
+      {{ [_compare.error | default(''), _compare.yaml_error | default(''),
+          (_compare.identity | default({}, true)).error | default('')] | select | list }}
+  when: _errors | length > 0
 
 # as the tasks that read them one by one registered them
 - name: Note the comparison

@@ -84,8 +84,8 @@ def test_the_answers_mapped_back_to_the_variables():
     dirs = [["cassandra_log_audit_dir", "/srv/audit"], ["cassandra_log_system_dir", "/srv/logs"],
             ["cassandra_log_debug_dir", "/srv/logs"]]
     answers = [{"tried": "/srv", "exists": False, "rc": 1}, {"tried": "/srv/logs", "exists": True, "rc": 0}]
-    assert cassandra_log_dirs_unwritable(dirs, [], answers) == [
-        {"variable": "cassandra_log_audit_dir", "path": "/srv/audit", "tried": "/srv", "exists": False, "dir": True}]
+    assert cassandra_log_dirs_unwritable(dirs, [], answers, "cass2", "dba") == [
+        dict({"variable": "cassandra_log_audit_dir", "path": "/srv/audit", "tried": "/srv", "exists": False, "dir": True}, user="cass2", group="dba")]
     answers[1]["rc"] = 1
     assert [e["variable"] for e in cassandra_log_dirs_unwritable(dirs, [], answers)] == [
         "cassandra_log_audit_dir", "cassandra_log_system_dir", "cassandra_log_debug_dir"]
@@ -93,8 +93,9 @@ def test_the_answers_mapped_back_to_the_variables():
     assert cassandra_log_dirs_unwritable(dirs, [], [dict(a, rc=None) for a in answers]) == []
     # the task's
     fact = NOTE["ansible.builtin.set_fact"]["_cassandra_config_log_dirs_unwritable"]
-    assert render_with(fact, {"_cassandra_config_log_dirs": dirs, "_made": ["/srv/logs"], "_read": {"logs": answers[:1]}}) == [
-        {"variable": "cassandra_log_audit_dir", "path": "/srv/audit", "tried": "/srv", "exists": False, "dir": True}]
+    assert render_with(fact, {"_cassandra_config_log_dirs": dirs, "_made": ["/srv/logs"], "_read": {"logs": answers[:1]},
+                              "_cassandra_config_perm_settings": {"user": "cassandra", "user_group": "cassandra"}}) == [
+        dict({"variable": "cassandra_log_audit_dir", "path": "/srv/audit", "tried": "/srv", "exists": False, "dir": True}, user="cassandra", group="cassandra")]
 
 
 def read_logs(paths, user, env=None):
@@ -161,7 +162,9 @@ def test_the_stop_says_why_and_the_way_out():
         "    1. Make it a dir of cassandra on node1, then run again:",
         "       (umask 022 && install -d -o cassandra -g cassandra -m 0750 /srv/audit)",
         "    2. Or set cassandra_log_audit_dir to a dir cassandra can write in, then run",
-        "       again."]
+        "       again.",
+        "  Either way, a running Cassandra writes audit.log there only after its next",
+        "    restart."]
     lines = refusal(UNWRITABLE)
     assert lines[1:6] == ["  cassandra_log_audit_dir: /srv/audit is missing",
                           "  cassandra cannot create it: it cannot write in /srv",
@@ -191,8 +194,8 @@ def test_refused_unless_the_caller_only_notes_it():
 def test_who_only_notes_it():
     with open(os.path.join(TOP, "playbooks", "apply_config.yml"), encoding="utf-8") as f:
         compare = find_task(yaml.safe_load(f), "Compare the config")
-    assert compare["vars"]["_cassandra_config_log_dirs_refuse"] == (
-        "{{ not _cassandra_apply_config_compare_only | default(false) | bool }}")
+    # apply_config's compare: refused once for the cluster after it (drift's compare: said by drift)
+    assert compare["vars"]["_cassandra_config_log_dirs_refuse"] is False
     with open(os.path.join(TOP, "playbooks", "change_seeds.yml"), encoding="utf-8") as f:
         seeds = find_task(yaml.safe_load(f), "Look for other config differences")
     assert seeds["vars"]["_cassandra_config_log_dirs_refuse"] is False
@@ -223,6 +226,7 @@ def test_drift_says_it_worth_a_look():
     assert found[0].todo == ["make it a dir of cassandra on these nodes:",
                              "(umask 022 && install -d -o cassandra -g cassandra -m 0750 \\", "  /srv/audit)",
                              "or set cassandra_log_audit_dir to a dir cassandra can write in",
+                             "a running Cassandra writes audit.log there only after its next restart",
                              "apply_config refuses to run until then"]
     found = look.findings({"n1": {}}, logs={"n1": UNWRITABLE[1:]})
     assert found[0].what == "cassandra_log_system_dir /data/logs: cassandra cannot write in it"
@@ -253,8 +257,14 @@ def test_drift_says_a_path_that_is_no_dir():
     found = look.findings({"n1": {}}, logs={"n1": [entry]})
     assert found[0].what == "cassandra_log_debug_dir /srv/x/debug: /srv/x is not a dir"
     assert found[0].todo == ["set cassandra_log_debug_dir to a dir cassandra can write in",
+                             "a running Cassandra writes debug.log there only after its next restart",
                              "apply_config refuses to run until then"]
-    assert cassandra_drift_log_dirs_stop({"n1": [entry]}, {})[0] == "cassandra_log_debug_dir /srv/x/debug: /srv/x is not a dir (n1)"
+    assert cassandra_drift_log_dirs_stop({"n1": [entry]}, {}) == [
+        "cassandra_log_debug_dir /srv/x/debug: /srv/x is not a dir (n1)",
+        "WAY OUT  set it to a dir the account Cassandra runs as can write in (WORTH A LOOK says how), then run again."]
+    # one not a dir, one to make: each fixed as WORTH A LOOK says
+    assert cassandra_drift_log_dirs_stop({"n1": [entry, UNWRITABLE[0]]}, {})[-1] == (
+        "WAY OUT  fix each (WORTH A LOOK says how), then run again.")
 
 
 def test_drift_passes_the_compare_s_notes():
@@ -291,7 +301,9 @@ def test_a_path_that_is_no_dir():
         "  cassandra_log_audit_dir: /srv/audit is not a dir",
         "  Cassandra would not write audit.log there: its events would be lost.",
         "  WAY OUT  Set cassandra_log_audit_dir to a dir cassandra can write in, then",
-        "    run again."]
+        "    run again.",
+        "  Either way, a running Cassandra writes audit.log there only after its next",
+        "    restart."]
 
 
 def test_drift_says_apply_config_would_stop():
@@ -310,6 +322,76 @@ def test_a_cassandra_env_the_role_does_not_write_leaves_the_log_dir_unknown():
     for kept in ({"cassandra_config_keep_files": ["cassandra-env.sh"]},
                  {"cassandra_config_template_overrides": {"cassandra-env.sh": "/x/env.j2"}}):
         assert log_dirs(cassandra_log_audit_dir="/srv/audit", **kept) == [["cassandra_log_audit_dir", "/srv/audit"]]
+
+
+def test_a_path_that_is_no_dir_with_one_to_make():
+    # the way out's first choice fixes both: the dir to make, and the variable whose path is no dir
+    no_dir = {"variable": "cassandra_log_debug_dir", "path": "/srv/x/d", "tried": "/srv/x", "exists": False,
+              "dir": False}
+    lines = refusal([no_dir, UNWRITABLE[0]])
+    assert lines[1:4] == ["  cassandra_log_debug_dir: /srv/x is not a dir",
+                          "  cassandra_log_audit_dir: /srv/audit is missing",
+                          "  cassandra cannot create it: it cannot write in /srv"]
+    at = lines.index("    1. Make it a dir of cassandra on node1, then run again:")
+    assert lines[at + 1:at + 3] == ["       (umask 022 && install -d -o cassandra -g cassandra -m 0750 /srv/audit)",
+                                    "       and set cassandra_log_debug_dir to a dir cassandra can write in"]
+
+
+def stop(hostvars):
+    """apply_config's refusal, as its task renders it (the sources' refusal none here)."""
+    with open(os.path.join(TOP, "playbooks", "apply_config.yml"), encoding="utf-8") as f:
+        refuse = find_task(yaml.safe_load(f), "Refuse what a source does not give, and log dirs Cassandra cannot write in")
+    variables = {"ansible_play_hosts": list(hostvars), "hostvars": hostvars, "_nl": "\n",
+                 "_cluster": "prod", "_cassandra_apply_config_compare_only": False}
+    variables["_said"] = render_with(refuse["vars"]["_said"], variables)
+    assert all(render_with("{{ %s }}" % w, variables) is True for w in refuse["when"])
+    assert refuse["run_once"] is True
+    return render_with(refuse["ansible.builtin.fail"]["msg"], variables).split("\n")
+
+
+def noted(*found, **account):
+    return {"_cassandra_config_log_dirs_unwritable": [dict(e, user=account.get("user", "cassandra"),
+                                                           group=account.get("group", "cassandra")) for e in found]}
+
+
+def test_apply_config_refuses_once_for_the_cluster():
+    # the same dir on node1..node3: one stop, the nodes said once a fact, one way out
+    lines = stop({"node1": noted(UNWRITABLE[0]), "node2": noted(UNWRITABLE[0]), "node3": noted(UNWRITABLE[0]),
+                  "node4": {}})
+    assert lines == [
+        "REFUSED  apply_config  prod  nothing was changed",
+        "  cassandra_log_audit_dir: /srv/audit is missing on node1..node3",
+        "  cassandra cannot create it: it cannot write in /srv",
+        "  Cassandra would not write audit.log there: its events would be lost.",
+        "  WAY OUT  Choose one:",
+        "    1. Make it a dir of cassandra on node1..node3, then run again:",
+        "       (umask 022 && install -d -o cassandra -g cassandra -m 0750 /srv/audit)",
+        "    2. Or set cassandra_log_audit_dir to a dir cassandra can write in, then run",
+        "       again.",
+        "  Either way, a running Cassandra writes audit.log there only after its next",
+        "    restart."]
+    # nodes that differ: grouped by what they have, each group's commands under its nodes
+    lines = stop({"node1": noted(UNWRITABLE[0]), "node2": noted(UNWRITABLE[0]), "node3": noted(UNWRITABLE[1])})
+    assert lines[1:5] == ["  cassandra_log_audit_dir: /srv/audit is missing on node1, node2",
+                          "  cassandra cannot create it: it cannot write in /srv",
+                          "  cassandra_log_system_dir: cassandra cannot write in /data/logs on node3",
+                          "  Cassandra would not write audit.log and system.log there: their events would"]
+    at = lines.index("    1. Make each a dir of cassandra on its nodes, then run again:")
+    assert lines[at + 1:at + 6] == ["       on node1, node2:",
+                                    "         (umask 022 && install -d -o cassandra -g cassandra -m 0750 /srv/audit)",
+                                    "       on node3:",
+                                    "         chown cassandra:cassandra /data/logs",
+                                    "         chmod u+rwx /data/logs"]
+    assert all(len(line) <= 79 for line in lines)
+    # a command that fits the role's stop but not under its nodes: cut there
+    long = dict(UNWRITABLE[0], path="/srv/audit-x")
+    lines = stop({"node1": noted(long), "node2": noted(UNWRITABLE[1])})
+    assert "         (umask 022 && install -d -o cassandra -g cassandra -m 0750 \\" in lines
+    assert all(len(line) <= 79 for line in lines)
+    # nothing noted: no stop
+    with open(os.path.join(TOP, "playbooks", "apply_config.yml"), encoding="utf-8") as f:
+        refuse = find_task(yaml.safe_load(f), "Refuse what a source does not give, and log dirs Cassandra cannot write in")
+    assert render_with(refuse["vars"]["_said"], {"ansible_play_hosts": ["node1"], "hostvars": {"node1": {}}}) == []
 
 
 def test_no_dirs_no_lines():

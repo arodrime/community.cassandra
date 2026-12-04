@@ -41,7 +41,7 @@ from collections import namedtuple
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_nodes import RESTART_DOES
 from ansible_collections.community.cassandra.plugins.filter.cassandra_log_dirs import (
-    log_dir_commands, log_dir_lost, log_dir_what)
+    FILES, log_dir_commands, log_dir_lost, log_dir_what)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_os import cassandra_os_import
 from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious import KEPT, kept_ids as _kept, suspicious
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
@@ -179,15 +179,17 @@ def os_findings(nodes):
 
 def log_dir_findings(logs, values=None):
     """logs: {node: the log dirs its account cannot write in (cassandra_log_dirs_unwritable's, noted by apply_config's
-    compare)}; values: {node: its inventory variables} (the account: cassandra_service_user, else cassandra_user) ->
-    [Finding], the same dir and account on several nodes once."""
+    compare, with that account)}; values: {node: its inventory variables} (the account when a note has none:
+    cassandra_service_user, else cassandra_user) -> [Finding], the same dir and account on several nodes once."""
     defaults = role_file("cassandra_config")
     found, order = {}, []
     for name, entries in (logs or {}).items():
         mine = (values or {}).get(name) or {}
-        user = str(mine.get("cassandra_service_user", mine.get("cassandra_user", defaults["cassandra_user"])))
-        group = str(mine.get("cassandra_service_group", mine.get("cassandra_group", defaults["cassandra_group"])))
         for entry in entries or []:
+            user = str(entry.get("user") or mine.get("cassandra_service_user",
+                                                     mine.get("cassandra_user", defaults["cassandra_user"])))
+            group = str(entry.get("group") or mine.get("cassandra_service_group",
+                                                       mine.get("cassandra_group", defaults["cassandra_group"])))
             key = (entry["variable"], entry["path"], bool(entry["exists"]), entry["tried"], user, group,
                    bool(entry.get("dir", True)))
             if key not in found:
@@ -203,7 +205,8 @@ def log_dir_findings(logs, values=None):
         out.append(Finding(
             log_dir_what(entry, user), found[key], [log_dir_lost([entry])],
             (["make it a dir of %s on these nodes:" % user] + commands + ["or " + set_it] if commands else [set_it])
-            + ["apply_config refuses to run until then"], ""))
+            + ["a running Cassandra writes %s there only after its next restart" % FILES[entry["variable"]],
+               "apply_config refuses to run until then"], ""))
     return out
 
 

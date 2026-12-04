@@ -7,7 +7,9 @@ or cannot write in one that is there, it says so at most in Cassandra's output: 
 cassandra_log_dirs: the role's variables -> [[variable, path]] of the dirs to check.
 cassandra_log_dirs_to_read: those, the dirs the role creates in this run -> the paths to read on the node.
 cassandra_log_dirs_unwritable: those, the node's answers -> the dirs that account cannot write in.
-cassandra_log_dirs_refused: those, the node, the account -> the lines that say it, the way out last.
+cassandra_log_dirs_refused: those, the node, the account -> the lines of the role's stop, the way out last.
+cassandra_log_dirs_stop: the nodes, their hostvars -> the lines of apply_config's stop, once for the cluster: the
+    nodes grouped by what they have.
 """
 
 from __future__ import absolute_import, division, print_function
@@ -16,6 +18,8 @@ __metaclass__ = type
 import posixpath
 import re
 import shlex
+
+from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 
 # the file of each variable's dir
 FILES = {"cassandra_log_audit_dir": "audit.log", "cassandra_log_system_dir": "system.log",
@@ -63,10 +67,11 @@ def cassandra_log_dirs_to_read(dirs, made=None):
     return out
 
 
-def cassandra_log_dirs_unwritable(dirs, made, answers):
+def cassandra_log_dirs_unwritable(dirs, made, answers, user="cassandra", group="cassandra"):
     """dirs, made: as cassandra_log_dirs_to_read; answers: the node's, one for each of its paths ({tried: the path or,
     missing, its nearest parent there; exists; rc: 0 when the account can write in it, None: not tried}) ->
-    [{variable, path, tried, exists, dir}] of the ones the account cannot write in, or create."""
+    [{variable, path, tried, exists, dir, user, group}] of the ones the account (user, its group) cannot write in,
+    or create."""
     paths = cassandra_log_dirs_to_read(dirs, made)
     out = []
     for variable, path in dirs or []:
@@ -74,7 +79,8 @@ def cassandra_log_dirs_unwritable(dirs, made, answers):
             answer = answers[paths.index(path)]
             if answer.get("rc") not in (0, None):
                 out.append({"variable": variable, "path": path, "tried": answer.get("tried", path),
-                            "exists": bool(answer.get("exists")), "dir": bool(answer.get("dir", True))})
+                            "exists": bool(answer.get("exists")), "dir": bool(answer.get("dir", True)),
+                            "user": str(user), "group": str(group)})
     return out
 
 
@@ -86,17 +92,18 @@ def _unique(items):
     return out
 
 
-def log_dir_facts(found, user):
+def log_dir_facts(found, user, where=""):
     """The dirs the account cannot write in -> [line]: a fact each (the variable and its path, what the account
-    cannot do there)."""
+    cannot do there); where: the nodes, said after the first fact of each ("" : the stop's head names the node)."""
     lines = []
+    at = " on %s" % where if where else ""
     for entry in found or []:
         if not entry.get("dir", True):
-            lines.append("%s: %s is not a dir" % (entry["variable"], entry["tried"]))
+            lines.append("%s: %s is not a dir%s" % (entry["variable"], entry["tried"], at))
         elif entry["exists"]:
-            lines.append("%s: %s cannot write in %s" % (entry["variable"], user, entry["path"]))
+            lines.append("%s: %s cannot write in %s%s" % (entry["variable"], user, entry["path"], at))
         else:
-            lines += ["%s: %s is missing" % (entry["variable"], entry["path"]),
+            lines += ["%s: %s is missing%s" % (entry["variable"], entry["path"], at),
                       "%s cannot create it: it cannot write in %s" % (user, entry["tried"])]
     return lines
 
@@ -145,24 +152,72 @@ def log_dir_commands(found, user, group, width=None):
                if there else []))
 
 
+def log_dir_restart(found):
+    """The way out's last line: the files a running Cassandra opens again only when it starts."""
+    return "Either way, a running Cassandra writes %s there only after its next restart." % (
+        " and ".join(_files(found)))
+
+
+def _refusal(groups):
+    """groups: [(found, nodes, where, user, group)]: the dirs a set of nodes has (nodes: said in the way out; where:
+    after each fact, "" when the stop's head names the node) -> the stop's lines: the facts, what is lost, the way
+    out (make each a dir of its account, a path that is no dir set to another; or set the variables), the restart."""
+    found = [entry for group in groups for entry in group[0]]
+    variables = _unique(entry["variable"] for entry in found)
+    users = _unique(group[3] for group in groups)
+    account = users[0] if len(users) == 1 else "its account"
+    facts = [line for f, dummy, where, user, dummy2 in groups for line in log_dir_facts(f, user, where)]
+    set_them = "set %s to %s %s can write in, then run again." % (
+        " and ".join(variables), "a dir" if len(variables) == 1 else "dirs", account)
+    width = COMMAND_WIDTH if len(groups) == 1 else COMMAND_WIDTH - 2  # (several: under their nodes, 2 more)
+    made = [(nodes, log_dir_commands(f, user, group, width)) for f, nodes, dummy, user, group in groups]
+    made = [(nodes, commands) for nodes, commands in made if commands]
+    if not made:
+        return facts + [log_dir_lost(found) + ".", "WAY OUT  " + set_them[0].upper() + set_them[1:],
+                        log_dir_restart(found)]
+    no_dirs = _unique(entry["variable"] for entry in found if not entry.get("dir", True))
+    one = len(_unique(entry["path"] for entry in found if entry.get("dir", True))) == 1
+    if len(made) == 1:
+        steps = ["  1. Make %s a dir of %s on %s, then run again:" % ("it" if one else "each", account, made[0][0])]
+        steps += ["     " + command for command in made[0][1]]
+    else:
+        steps = ["  1. Make each a dir of %s on its nodes, then run again:" % account]
+        for nodes, commands in made:
+            steps += ["     on %s:" % nodes] + ["       " + command for command in commands]
+    if no_dirs:
+        steps.append("     and set %s to %s %s can write in" % (
+            " and ".join(no_dirs), "a dir" if len(no_dirs) == 1 else "dirs", account))
+    return (facts + [log_dir_lost(found) + ".", "WAY OUT  Choose one:"] + steps
+            + ["  2. Or " + set_them, log_dir_restart(found)])
+
+
 def cassandra_log_dirs_refused(found, node, user, group):
     """The dirs the account cannot write in (cassandra_log_dirs_unwritable's), the node, the account and its group ->
-    the lines of the stop (cassandra_refused), one fact each, then the way out. [] when there are none."""
-    if not found:
-        return []
-    variables = _unique(entry["variable"] for entry in found)
-    commands = log_dir_commands(found, user, group)
-    one = len(_unique(entry["path"] for entry in found)) == 1
-    set_them = "set %s to %s %s can write in, then run again." % (
-        " and ".join(variables), "a dir" if len(variables) == 1 else "dirs", user)
-    if not commands:
-        return log_dir_facts(found, user) + [log_dir_lost(found) + ".", "WAY OUT  " + set_them[0].upper() + set_them[1:]]
-    return (log_dir_facts(found, user)
-            + [log_dir_lost(found) + ".",
-               "WAY OUT  Choose one:",
-               "  1. Make %s a dir of %s on %s, then run again:" % ("it" if one else "each", user, node)]
-            + ["     " + command for command in commands]
-            + ["  2. Or " + set_them])
+    the lines of the role's stop (cassandra_refused, its head naming the node), one fact each, then the way out.
+    [] when there are none."""
+    return _refusal([(found, node, "", user, group)]) if found else []
+
+
+def cassandra_log_dirs_stop(nodes, hostvars):
+    """The nodes, their hostvars (_cassandra_config_log_dirs_unwritable, noted by apply_config's compare) -> the
+    lines of apply_config's stop, once for the cluster: the nodes that have the same dirs, and account, grouped
+    (node1..node3), each fact said with its nodes, one way out. [] when there are none."""
+    groups, order = {}, []
+    for node in nodes or []:
+        found = (hostvars.get(node) or {}).get("_cassandra_config_log_dirs_unwritable") or []
+        if found:
+            key = repr([sorted(entry.items()) for entry in found])
+            if key not in groups:
+                order.append(key)
+                groups[key] = (found, [])
+            groups[key][1].append(str(node))
+    said = []
+    for key in order:
+        found, members = groups[key]
+        account = found[0]
+        said.append((found, out.nodes(members), out.nodes(members), account.get("user", "cassandra"),
+                     account.get("group", "cassandra")))
+    return _refusal(said) if said else []
 
 
 class FilterModule(object):
@@ -170,6 +225,7 @@ class FilterModule(object):
         return {
             "cassandra_log_dirs": cassandra_log_dirs,
             "cassandra_log_dirs_refused": cassandra_log_dirs_refused,
+            "cassandra_log_dirs_stop": cassandra_log_dirs_stop,
             "cassandra_log_dirs_to_read": cassandra_log_dirs_to_read,
             "cassandra_log_dirs_unwritable": cassandra_log_dirs_unwritable,
         }

@@ -344,8 +344,8 @@
         # the changes once: in the plan of a real run (before its question), in the recap under --check
         _cassandra_config_quiet: true
         _cassandra_change_report_quiet: true
-        # (drift's compare: a log dir Cassandra cannot write in noted, said by drift's WORTH A LOOK, not refused)
-        _cassandra_config_log_dirs_refuse: "{{ not _cassandra_apply_config_compare_only | default(false) | bool }}"
+        # (a log dir Cassandra cannot write in: noted, refused below once for the cluster; drift says it)
+        _cassandra_config_log_dirs_refuse: false
         # (every node of the play runs the plan: its checks once per set of values; apply_full, apply_verify: per node,
         # as before)
         _cassandra_config_checks_once: "{{ not (_cassandra_apply_full | bool or _cassandra_apply_verify | bool) }}"
@@ -501,8 +501,9 @@
         - _cassandra_compared_role != 'cassandra_install' or not cassandra_apply_config_unfinished | default('')
 
     # what a source does not give (the compares above note it: a package file, dsbulk, the exporter's jar, a Java
-    # tarball, a release of the repository): refused before any change, --check too; drift's compare says it in IN SYNC
-    - name: Refuse what a source does not give
+    # tarball, a release of the repository), and the log dirs Cassandra cannot write in (cassandra_config's plan notes
+    # them): refused before any change, --check too, in one stop; drift's compare says them in IN SYNC
+    - name: Refuse what a source does not give, and log dirs Cassandra cannot write in
       ansible.builtin.fail:
         msg: "{{ ('apply_config  ' ~ _cluster) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
       run_once: true
@@ -513,7 +514,9 @@
         cassandra_output: true  # a verdict: its msg as is (ops callback)
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
         _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
-        _said: "{{ ansible_play_hosts | community.cassandra.cassandra_source_missing_stop(hostvars) }}"
+        _said: >-
+          {{ ansible_play_hosts | community.cassandra.cassandra_source_missing_stop(hostvars)
+             + ansible_play_hosts | community.cassandra.cassandra_log_dirs_stop(hostvars) }}
 
     # A node running another Java than cassandra_java_version (the plan of update_java, shared): installed, made the
     # one Cassandra starts with, then the node's one restart, checked to run it (action_apply_config.yml)

@@ -119,7 +119,7 @@ MISSING = [{"file": TOOLS, "url": "https://repo.example.com/cassandra/" + TOOLS,
 def test_apply_config_refuses_it_before_any_change_drift_says_it():
     find = find_play(_load("apply_config.yml"), "Find what each node needs")
     names = [t.get("name") for t in find["tasks"]]
-    refuse = _task(find, "Refuse what a source does not give")
+    refuse = _task(find, "Refuse what a source does not give, and log dirs Cassandra cannot write in")
     # after the compare of the packages, before anything is written (the first write: the JMX password file)
     assert names.index("Compare the repository, the packages and the firewall") < names.index(refuse["name"]) \
         < names.index("Show the plan and confirm the run")
