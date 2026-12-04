@@ -338,11 +338,12 @@
         tasks_from: note.yml
       vars:
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
-        _note: "{{ _kept | join(_nl) }}"
-        _kept: >-
+        _note: "{{ _ids_kept | join(_nl) }}"
+        # (not _kept: note.yml's own)
+        _ids_kept: >-
           {{ ansible_play_hosts | community.cassandra.cassandra_accounts_ids_kept(
                hostvars, ids_refused=_cassandra_preflight_installs | default(false) | bool) }}
-      when: _kept | length > 0
+      when: _ids_kept | length > 0
       run_once: true  # (its when reads every node: once, not on each node)
 
     # before any operation (apply_config writes the config before it restarts);

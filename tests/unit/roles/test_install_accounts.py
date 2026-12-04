@@ -99,8 +99,8 @@ def _preflight(tmp_path, hosts, warning=False, **variables):
     tasks = read + [_preflight_refusal()]
     if warning:
         task = _preflight_task(PREFLIGHT_WARNING)
-        tasks.append({"name": PREFLIGHT_WARNING, "ansible.builtin.debug": {"msg": "{{ _kept }}"}, "run_once": True,
-                      "when": task["when"], "vars": {"_kept": task["vars"]["_kept"]}})
+        tasks.append({"name": PREFLIGHT_WARNING, "ansible.builtin.debug": {"msg": "{{ _ids_kept }}"}, "run_once": True,
+                      "when": task["when"], "vars": {"_ids_kept": task["vars"]["_ids_kept"]}})
     return _run(tmp_path, hosts, tasks, **dict(_role_vars(), **variables))
 
 
@@ -413,3 +413,11 @@ def test_the_axonops_role_leaves_a_membership_there_and_stops_on_a_directory_gro
         "  usermod cannot add user axonops to it: it changes /etc/group only",
         "WAY OUT  add user axonops to group sitegrp in the directory, or make sitegrp a",
         "  group of /etc/group on node1, then run again."], out
+
+
+def test_the_warning_vars_leave_note_yml_its_own():
+    # (e2e: a _kept of the include overrode note.yml's _kept, the notes of a plan printed at once, a list as a bool)
+    note = load_tasks(os.path.join(TOP, "roles", "cassandra_operation", "tasks", "note.yml"))
+    own = set(k for t in note for k in t.get("vars") or {})
+    given = set(_preflight_task(PREFLIGHT_WARNING)["vars"]) - {"_note", "_nl"}
+    assert own and not own & given, own & given
