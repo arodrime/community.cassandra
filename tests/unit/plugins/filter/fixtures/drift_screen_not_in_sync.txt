@@ -66,8 +66,8 @@ WORTH A LOOK  uat  2 findings
 OFF STOCK  uat  135 inventory settings not at the default (in the report)
 
 NEXT
-  one value per setting: apply_config first, then drift again
-  (NEXT then names import_cluster, which reads the nodes' values)
+  one value per setting: once drift says IN SYNC
+  (the import reads the nodes: edits not applied yet would be lost)
   the cluster's health, live:
     ansible-playbook -i inventories/prod.yml community.cassandra.health_check
 

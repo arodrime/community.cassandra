@@ -62,8 +62,8 @@ OFF STOCK  uat  135 inventory settings not at the default (in the report)
 NEXT
   one value per setting, in the inventory:
   1. import again: most nodes' value in group_vars, the others in host_vars
-     (what it would write; then the same without --check --diff)
-    ansible-playbook -i inventories/prod.yml community.cassandra.import_cluster -e import_force=true --check --diff
+     (its report says a tie and a setting it kept per node)
+    ansible-playbook -i inventories/prod.yml community.cassandra.import_cluster -e cassandra_hosts=uat -e import_force=true --check --diff
   2. remove by hand the host_vars lines of the nodes to align
      (keep a node's own: sized for its machine, its data dir, a version)
   3. what apply_config would change on the nodes:

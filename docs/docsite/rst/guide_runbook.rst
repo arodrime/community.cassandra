@@ -128,8 +128,8 @@ drift changes nothing. It compares the nodes with the inventory, then the nodes 
      19 inventory settings not at the default (in the report)
 
    NEXT
-     one value per setting: apply_config first, then drift again
-     (NEXT then names import_cluster, which reads the nodes' values)
+     one value per setting: once drift says IN SYNC
+     (the import reads the nodes: edits not applied yet would be lost)
      the cluster's health, live:
        ansible-playbook community.cassandra.health_check
 
@@ -143,9 +143,8 @@ drift changes nothing. It compares the nodes with the inventory, then the nodes 
 - WORTH A LOOK: what works but deserves a look, on the settings and on what the nodes run (THP, the data disks'
   read-ahead, the unit's restart policy, Medusa). Each finding says why and what to do; one kept on purpose goes in
   ``cassandra_settings_kept_on_purpose`` by its id. The import does not say these: it says what it imported.
-- NEXT, when a setting differs: the way to one value per setting. It names the import (step 4) once the nodes are
-  IN SYNC: the import reads the nodes, it would put their values back over edits not applied yet. Right after the
-  import, the inventory already holds what step 4 needs.
+- NEXT, when a setting differs: the way to one value per setting, the import named once drift says IN SYNC. Right
+  after the import, the inventory already holds what step 4 needs.
 
 **Not every difference is a mistake.** A heap sized for a bigger machine, a node being upgraded: leave them as they
 are: keep their ``host_vars`` lines (step 4).

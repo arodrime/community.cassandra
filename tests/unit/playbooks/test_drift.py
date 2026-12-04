@@ -103,7 +103,7 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
                  "  kept by hand (cassandra_config_keep_files): logback.xml on db1 (1 node)"]:
         assert line in shown, (line, output)
     # (settings differ, the nodes not read: the import, which reads the nodes, not named yet)
-    assert "  one value per setting: drift again without -e drift_nodes=false" in shown, output
+    assert "  one value per setting: once drift says IN SYNC" in shown, output
     assert "community.cassandra.import_cluster" not in output, output
     # (the change format: the settings split the nodes their own ways: a row per value, its group of nodes)
     at = next(i for i, line in enumerate(shown) if line.split() == "variable / line in the file inventory nodes".split())

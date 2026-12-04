@@ -1398,6 +1398,7 @@ others in ``host_vars`` (a tie or a value per node: its report says where it put
    $ ansible-playbook -i inventory community.cassandra.import_cluster -e import_force=true --check --diff
    $ ansible-playbook -i inventory community.cassandra.import_cluster -e import_force=true
    $ git diff
+   # remove by hand the host_vars lines of the nodes to align
    $ ansible-playbook -i inventory community.cassandra.apply_config --check --diff
 
 The runbook, :ref:`ansible_collections.community.cassandra.docsite.guide_runbook`, gives the whole workflow, with

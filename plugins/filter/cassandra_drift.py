@@ -354,12 +354,14 @@ def _commands(inventory, default_inventory, hosts, cwd):
     """What the screens' commands need: the -i (none when it is ansible.cfg's), the cluster's group, the dir they
     are run from, the paths the grep reads, the re-import's -e import_dir (one inventory file: its dir, when the
     import would write elsewhere without it)."""
-    sources = inventory or ([default_inventory] if default_inventory else [])
+    # (ansible.cfg's inventory: a list, as lookup('config', 'DEFAULT_HOST_LIST') gives it, or one path)
+    configured = list(default_inventory) if isinstance(default_inventory, (list, tuple)) else \
+        [default_inventory] if default_inventory else []
+    sources = inventory or configured
     paths = _grep_paths(sources, cwd)
     import_dir = None
     if len(sources) == 1 and os.path.isfile(os.path.join(cwd or "", os.path.expanduser(str(sources[0])))):
         where = os.path.dirname(str(sources[0])) or "."
-        configured = [default_inventory] if default_inventory else None
         if not out.is_import_dir_default(where, sources, cwd, configured):
             import_dir = out.extra_var("import_dir", _from_cwd(where, cwd))
     if default_inventory and out.same_sources(inventory, default_inventory):
@@ -416,7 +418,7 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     worth = _look_block(found, everyone, reads, who, cluster)  # (WORTH A LOOK)
     screen = {"nodes": len(everyone), "stock": _stock_screen(rows, kept, who, width, cluster),
               "between": _between_block(items, by_name, everyone, table, commands, cluster, BETWEEN_SHOWN),
-              "align": _align(items, commands),
+              "align": _align(items, commands, cluster),
               "health": ["  the cluster's health, live:", _command(commands, "health_check")]}
     # (a blank line inside a section: a space, as on the screen; an empty one is a rule there)
     return {"stock": [line.rstrip() or " " for line in stock], "between": [line.rstrip() or " " for line in between],
@@ -594,29 +596,27 @@ def _command(commands, name, extra=None):
                                 cwd=commands["cwd"])
 
 
-def _align(items, commands):
+def _align(items, commands, cluster=""):
     """NEXT's way to one value per setting when a setting differs: a re-import (it reads the nodes: the most nodes'
     value in group_vars, the others in host_vars), the host_vars lines removed by hand, apply_config's --check
     --diff."""
     if not items:
         return []
+    named = dict(commands, hosts=cluster or commands["hosts"])  # (the cluster named: the import reads no other host)
     return ["  one value per setting, in the inventory:",
             "  1. import again: most nodes' value in group_vars, the others in host_vars",
-            "     (what it would write; then the same without --check --diff)",
-            _command(commands, "import_cluster", [e for e in (commands["import_dir"], "-e import_force=true", "--check",
-                                                              "--diff") if e]),
+            "     (its report says a tie and a setting it kept per node)",
+            _command(named, "import_cluster", [e for e in (commands["import_dir"], "-e import_force=true", "--check",
+                                                           "--diff") if e]),
             "  2. remove by hand the host_vars lines of the nodes to align",
             "     (keep a node's own: sized for its machine, its data dir, a version)",
             "  3. what apply_config would change on the nodes:",
             _command(commands, "apply_config", ["--check", "--diff"])]
 
 
-# NEXT when a setting differs but the nodes may not run the inventory: the import reads the nodes, it would put
-# their values back over the inventory's edits not applied yet
-ALIGN_LATER = {"not in sync": ["  one value per setting: apply_config first, then drift again",
-                               "  (NEXT then names import_cluster, which reads the nodes' values)"],
-               "not checked": ["  one value per setting: drift again without -e drift_nodes=false",
-                               "  (NEXT names import_cluster once the nodes run the inventory)"]}
+# NEXT when a setting differs but the nodes may not run the inventory (not in sync, not compared, not read)
+ALIGN_LATER = ["  one value per setting: once drift says IN SYNC",
+               "  (the import reads the nodes: edits not applied yet would be lost)"]
 
 
 def _yaml_text(text):
@@ -721,12 +721,13 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
     """sections: cassandra_drift_sections' at the screen's width; nodes, stops, command, refused: cassandra_drift_sync's;
     compared: false when no node was read (-e drift_nodes=false); details: BETWEEN NODES with what changing costs and
     OFF STOCK's table (the report's sections), else OFF STOCK in a line -> the screen's lines: DRIFT, the cluster, its
-    nodes and the verdict; IN SYNC (or NOT IN SYNC); BETWEEN NODES; WORTH A LOOK; OFF STOCK."""
+    nodes and the verdict; IN SYNC (or NOT IN SYNC); BETWEEN NODES; WORTH A LOOK; OFF STOCK; NEXT (the re-import
+    only when the nodes were compared and are all IN SYNC, else ALIGN_LATER)."""
     screen = sections["screen"]
     compared = boolean(compared, strict=False)
     # (the state in a word or two: the block under it says how many nodes differ, how many were not compared)
-    state = _state(*_sync_rows(nodes, stops)[1:], stops=stops or refused, count=len(nodes or [])) if compared \
-        else "not checked"
+    off, unseen = _sync_rows(nodes, stops)[1:]
+    state = _state(off, unseen, stops=stops or refused, count=len(nodes or [])) if compared else "not checked"
     lines = ["DRIFT  %s  %s  %s" % (cluster, out.plural(screen["nodes"], "node"), state),
              "  made by:  %s" % cassandra_build.label(), ""]
     if compared:
@@ -738,9 +739,8 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
     shown = [sections["between"], sections["stock"]] if boolean(details, strict=False) else [screen["between"],
                                                                                              screen["stock"]]
     # (the way to one value per setting only when the nodes run the inventory: the import reads the nodes)
-    synced = compared and not stops and not refused and not any(_sync_rows(nodes, stops)[1:])
-    later = ALIGN_LATER["not in sync" if compared else "not checked"]
-    align = screen["align"] if synced or not screen["align"] else later
+    synced = compared and not (stops or refused or off or unseen)
+    align = screen["align"] if synced or not screen["align"] else ALIGN_LATER
     return lines + [""] + shown[0] + [""] + sections["look"] + [""] + shown[1] + [""] + ["NEXT"] + align + \
         screen["health"] + [""]
 
