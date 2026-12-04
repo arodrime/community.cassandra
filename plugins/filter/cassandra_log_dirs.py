@@ -122,26 +122,27 @@ def log_dir_lost(found):
     return "Cassandra would not write %s there: %s events would be lost" % (named, "its" if len(files) == 1 else "their")
 
 
-def _command(words, paths):
+def _command(words, paths, width=None):
     """A command, its paths last, on one line when it fits the stop's width, else a path a line, each line but the
     last ending with " \\" (it pastes as one command)."""
     line = " ".join(words + paths)
-    if len(line) <= COMMAND_WIDTH:
+    if len(line) <= (width or COMMAND_WIDTH):
         return [line]
     return [" ".join(words) + " \\"] + ["  %s \\" % p for p in paths[:-1]] + ["  " + paths[-1]]
 
 
-def log_dir_commands(found, user, group):
+def log_dir_commands(found, user, group, width=None):
     """The commands that make them dirs of the account (a path that is no dir: none): install -d for the missing ones
     (their parents too, 0755 whatever root's umask), chown and chmod for the ones there; each word quoted as the shell
-    needs it."""
+    needs it; width: a command's line at most, else COMMAND_WIDTH (the stop's)."""
     dirs = [entry for entry in found or [] if entry.get("dir", True)]
     missing = [shlex.quote(p) for p in _unique(entry["path"] for entry in dirs if not entry["exists"])]
     there = [shlex.quote(p) for p in _unique(entry["path"] for entry in dirs if entry["exists"])]
     user, group = shlex.quote(str(user)), shlex.quote(str(group))
     install = ["(umask", "022", "&&", "install", "-d", "-o", user, "-g", group, "-m", "0750"]
-    return ((_command(install, missing[:-1] + [missing[-1] + ")"]) if missing else [])
-            + (_command(["chown", "%s:%s" % (user, group)], there) + _command(["chmod", "u+rwx"], there) if there else []))
+    return ((_command(install, missing[:-1] + [missing[-1] + ")"], width) if missing else [])
+            + (_command(["chown", "%s:%s" % (user, group)], there, width) + _command(["chmod", "u+rwx"], there, width)
+               if there else []))
 
 
 def cassandra_log_dirs_refused(found, node, user, group):

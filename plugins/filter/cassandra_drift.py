@@ -546,7 +546,8 @@ def cassandra_drift_log_dirs_stop(logs, values=None):
     if not found:
         return []
     return (["%s (%s)" % (f.what, out.nodes(f.nodes)) for f in found]
-            + ["WAY OUT  make %s a dir Cassandra can write in (WORTH A LOOK says how), then run again."
+            + ["WAY OUT  make %s a dir the account Cassandra runs as can write in (WORTH A LOOK says how),"
+               " then run again."
                % ("it" if len(found) == 1 else "each")])
 
 

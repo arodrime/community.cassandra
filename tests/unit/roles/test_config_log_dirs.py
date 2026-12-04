@@ -207,6 +207,10 @@ def test_who_only_notes_it():
     window = find_task(load_tasks(os.path.join(TOP, "roles", "cassandra_operation", "tasks", "apply_config_window.yml")),
                        "Write the config again")
     assert window["vars"]["_cassandra_config_log_dirs_refuse"] is False
+    # update_java: the node's Java switched already when its config is written
+    java = find_task(load_tasks(os.path.join(TOP, "roles", "cassandra_operation", "tasks", "action_update_java.yml")),
+                     "Write the config")
+    assert java["vars"]["_cassandra_config_log_dirs_refuse"] is False
 
 
 def test_drift_says_it_worth_a_look():
@@ -217,7 +221,7 @@ def test_drift_says_it_worth_a_look():
         ("cassandra_log_audit_dir /srv/audit: missing, cass2 cannot create it in /srv", ["n3"], "")]
     assert found[0].why == ["Cassandra would not write audit.log there: its events would be lost"]
     assert found[0].todo == ["make it a dir of cassandra on these nodes:",
-                             "(umask 022 && install -d -o cassandra -g cassandra -m 0750 /srv/audit)",
+                             "(umask 022 && install -d -o cassandra -g cassandra -m 0750 \\", "  /srv/audit)",
                              "or set cassandra_log_audit_dir to a dir cassandra can write in",
                              "apply_config refuses to run until then"]
     found = look.findings({"n1": {}}, logs={"n1": UNWRITABLE[1:]})
@@ -227,6 +231,30 @@ def test_drift_says_it_worth_a_look():
     assert "             chown cassandra:cassandra /data/logs" in lines
     assert all(len(line) <= 79 for line in lines)
     assert look.findings({"n1": {}}, logs={}) == [] and look.findings({"n1": {}}) == []
+
+
+def test_drift_s_commands_paste_as_they_are():
+    # a command of 67 to 72 characters: within the stop's line, not within a "to do:" one: laid out for it, never
+    # wrapped there
+    for path in ("/srv/x/debug", "/srv/cassandra/a-much-longer-name-of-the-audit-dir"):
+        found = look.findings({"n1": {}}, logs={"n1": [dict(UNWRITABLE[0], path=path)]})
+        lines = look.lines(found, lambda nodes: ", ".join(nodes))
+        todo = [line[13:] for line in lines[[i for i, line in enumerate(lines) if line.startswith("    to do:")][0]:]]
+        commands = todo[1:todo.index("or set cassandra_log_audit_dir to a dir cassandra can write in")]
+        assert all(len(line) <= 79 for line in lines if path not in line)
+        assert all(c.endswith(" \\") for c in commands[:-1]) and commands[-1].endswith(path + ")")
+        assert " ".join(c.rstrip(" \\").strip() for c in commands) == (
+            "(umask 022 && install -d -o cassandra -g cassandra -m 0750 %s)" % path)
+
+
+def test_drift_says_a_path_that_is_no_dir():
+    entry = {"variable": "cassandra_log_debug_dir", "path": "/srv/x/debug", "tried": "/srv/x", "exists": False,
+             "dir": False}
+    found = look.findings({"n1": {}}, logs={"n1": [entry]})
+    assert found[0].what == "cassandra_log_debug_dir /srv/x/debug: /srv/x is not a dir"
+    assert found[0].todo == ["set cassandra_log_debug_dir to a dir cassandra can write in",
+                             "apply_config refuses to run until then"]
+    assert cassandra_drift_log_dirs_stop({"n1": [entry]}, {})[0] == "cassandra_log_debug_dir /srv/x/debug: /srv/x is not a dir (n1)"
 
 
 def test_drift_passes_the_compare_s_notes():
@@ -270,7 +298,8 @@ def test_drift_says_apply_config_would_stop():
     # not IN SYNC while apply_config refuses: its refusal said there, how to fix it in WORTH A LOOK
     refused = cassandra_drift_log_dirs_stop({"n1": UNWRITABLE[:1], "n2": UNWRITABLE[:1]}, {"n1": {}, "n2": {}})
     assert refused == ["cassandra_log_audit_dir /srv/audit: missing, cassandra cannot create it in /srv (n1, n2)",
-                       "WAY OUT  make it a dir Cassandra can write in (WORTH A LOOK says how), then run again."]
+                       "WAY OUT  make it a dir the account Cassandra runs as can write in (WORTH A LOOK says how),"
+                       " then run again."]
     lines = cassandra_drift_sync([{"name": "n1", "compared": True}, {"name": "n2", "compared": True}], refused=refused,
                                  screen=True)
     assert lines[0] != "IN SYNC" and "  apply_config would stop before any change:" in lines

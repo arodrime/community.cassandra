@@ -188,20 +188,22 @@ def log_dir_findings(logs, values=None):
         user = str(mine.get("cassandra_service_user", mine.get("cassandra_user", defaults["cassandra_user"])))
         group = str(mine.get("cassandra_service_group", mine.get("cassandra_group", defaults["cassandra_group"])))
         for entry in entries or []:
-            key = (entry["variable"], entry["path"], bool(entry["exists"]), entry["tried"], user, group)
+            key = (entry["variable"], entry["path"], bool(entry["exists"]), entry["tried"], user, group,
+                   bool(entry.get("dir", True)))
             if key not in found:
                 order.append(key)
             found.setdefault(key, []).append(name)
     out = []
     for key in order:
-        entry = {"variable": key[0], "path": key[1], "exists": key[2], "tried": key[3]}
+        entry = {"variable": key[0], "path": key[1], "exists": key[2], "tried": key[3], "dir": key[6]}
         user, group = key[4], key[5]
+        # (the commands within the room of a "to do:" line, which they are never wrapped in: lines())
+        commands = log_dir_commands([entry], user, group, width=TODO_ROOM)
+        set_it = "set %s to a dir %s can write in" % (entry["variable"], user)
         out.append(Finding(
-            log_dir_what(entry, user), found[key],
-            [log_dir_lost([entry])],
-            ["make it a dir of %s on these nodes:" % user] + log_dir_commands([entry], user, group)
-            + ["or set %s to a dir %s can write in" % (entry["variable"], user),
-               "apply_config refuses to run until then"], ""))
+            log_dir_what(entry, user), found[key], [log_dir_lost([entry])],
+            (["make it a dir of %s on these nodes:" % user] + commands + ["or " + set_it] if commands else [set_it])
+            + ["apply_config refuses to run until then"], ""))
     return out
 
 
@@ -259,6 +261,7 @@ def findings(values, facts=None, nodes=None, logs=None):
 
 
 LABEL = 9  # the room of a fact's label ("nodes:   ")
+TODO_ROOM = 79 - 4 - LABEL  # a "to do:" line's room on the screen, under its indent and label
 
 
 def _wrap(text, width, first, then):
@@ -279,7 +282,9 @@ def lines(found, who, width=79, indent="  "):
         for label, texts in rows:
             for i, text in enumerate(texts):
                 lead = indent + "  " + (label if i == 0 else "").ljust(LABEL)
-                result += _wrap(text, width, lead, " " * len(lead))
+                # (a command laid out already, each line but the last ending " \\": as it is, it pastes)
+                result += [lead + text] if text.endswith(" \\") or text.startswith(("(umask ", "chown ", "chmod ", "  ")) \
+                    else _wrap(text, width, lead, " " * len(lead))
     if any(f.id for f in found):
         result += [" "] + _wrap("to keep a finding as it is: add its id to %s" % KEPT, width, indent, indent + "  ")
     return result
