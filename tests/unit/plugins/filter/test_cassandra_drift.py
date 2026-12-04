@@ -829,6 +829,10 @@ def test_the_re_import_writes_where_drift_read_the_inventory(tmp_path):
     align = sections(values, inventory=["inv/prod.yml"], default_inventory=[str(tmp_path / "cfg")],
                      cwd=str(tmp_path))["screen"]["align"]
     assert " -e import_dir=inv " in align[3], align
+    # (no -i: ansible.cfg's inventory, a list naming one file: its dir)
+    align = sections(values, inventory=None, default_inventory=[str(tmp_path / "inv" / "prod.yml")],
+                     cwd=str(tmp_path))["screen"]["align"]
+    assert " -e import_dir=inv " in align[3], align
     (tmp_path / "inventories").mkdir()
     (tmp_path / "inventories" / "prod.yml").write_text("all: {}\n")
     align = sections(values, inventory=["inventories/prod.yml"], cwd=str(tmp_path))["screen"]["align"]

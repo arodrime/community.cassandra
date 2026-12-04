@@ -180,9 +180,15 @@ commands and your paths; commit it.
 -------------------------------
 
 The import wrote the value most nodes have in ``group_vars/demo_cluster/`` and each other value in the
-``host_vars/<node>/`` of its nodes (a tie or a value per node: the import's report says where it put it). To give a
-node the cluster's value, remove the setting's line from its ``host_vars``. Leave the lines of what is a node's own
-(a heap sized for its machine, a data dir, a version being upgraded).
+``host_vars/<node>/`` of its nodes. To give a node the cluster's value, remove the setting's line from its
+``host_vars``. Leave the lines of what is a node's own (a heap sized for its machine, a data dir, a version being
+upgraded).
+
+A node on a default made of other variables (here ``cassandra_log_pattern`` and
+``cassandra_log_jmx_configurator`` on ``dr-n2``) gets no line the import could remove: the import keeps every
+value in ``host_vars`` (its report: ``IN HOST_VARS ONLY``). To align, move the value to
+``group_vars/demo_cluster/`` and remove it from each ``host_vars``; or remove the ``host_vars`` lines alone, and
+every node takes the default. A tie: the report's ``A TIE`` says which value it chose.
 
 The inventory edited and applied since the import (drift says IN SYNC): import again first, it places the values
 the same way (``--check --diff`` shows what it would write). It reads the nodes: an edit not applied yet is lost::
