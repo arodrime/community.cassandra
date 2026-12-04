@@ -49,8 +49,8 @@ def test_another_name_absent_is_refused_whatever_the_package():
                                      "id_var": "" if package else "cassandra_group_gid", "kind": "absent",
                                      "package": package}]
     # a name of another role's variable only: no id option to offer
-    found = cassandra_accounts_found(_read("group:agents\t"), _wanted(groups=[["cassandra_axonops_cassandra_group",
-                                                                                "agents"]]))
+    agents = [["cassandra_axonops_cassandra_group", "agents"]]
+    found = cassandra_accounts_found(_read("group:agents\t"), _wanted(groups=agents))
     assert found["refused"] == [{"what": "group", "name": "agents", "var": "cassandra_axonops_cassandra_group",
                                  "id_var": "", "kind": "absent", "package": False}]
     assert cassandra_accounts_refusal(["n1"], {"n1": {"_cassandra_accounts": found}})[-1] == (
@@ -106,8 +106,8 @@ def test_an_id_asked_present_another_is_refused():
 def test_an_id_asked_another_has_is_refused():
     found = cassandra_accounts_found(_read("group:dba\t", "gid:4000\tothers:x:4000:", "passwd:cassandra\t",
                                            "uid:4001\tbob:x:4001:4001::/:/x"), _wanted(group="dba", uid="4001", gid="4000"))
-    assert [(r["name"], r["kind"], r["found"]) for r in found["refused"]] == [("dba", "taken", "others"),
-                                                                             ("cassandra", "taken", "bob")]
+    assert [(r["name"], r["kind"], r["found"]) for r in found["refused"]] == [
+        ("dba", "taken", "others"), ("cassandra", "taken", "bob")]
     assert found["create"] == []
 
 
@@ -297,8 +297,8 @@ def test_the_agents_own_user_and_group_from_another_source_are_refused():
     lines = _read(*CASS + ("passwd:axonops\taxonops:*:3000:3000::/:/x\tno", "group:axonops\taxonops:*:3000:\tno",
                            "member:cassandra:axonops\tno", "member:axonops:cassandra\tno"), package=True)
     found = cassandra_accounts_found(lines, _agent())
-    assert [(r["what"], r["name"], r["var"]) for r in found["refused"]] == [("group", "axonops", ""),
-                                                                           ("user", "axonops", "")]
+    assert [(r["what"], r["name"], r["var"]) for r in found["refused"]] == [
+        ("group", "axonops", ""), ("user", "axonops", "")]
     lines = cassandra_accounts_refusal(["n1"], _nodes(found, "n1"))
     assert lines[0] == "group axonops (the AxonOps agent's) is not in /etc/group on n1"
     assert lines[4] == "user axonops (the AxonOps agent's) is not in /etc/passwd on n1"

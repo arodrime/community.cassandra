@@ -290,13 +290,13 @@ def cassandra_accounts_ids_kept(nodes, hostvars, ids_refused=False):
     for key, r in order:
         id_name = _KINDS[r["what"]][1]
         have = sorted(set(i for i in ids.get(r["what"], []) if i))
+        fix = ('set %s to "%s" (the %s it has), or to "" (no %s asked)' % (r["id_var"], have[0], id_name, id_name)
+               if len(have) == 1 else 'set %s to "" (no %s asked)' % (r["id_var"], id_name))
         lines += ["WARNING  %s %s (%s) has %s %s on %s" % (r["what"], r["name"], r["var"], id_name, r["found"],
                                                            out.nodes(found[key])),
                   IND + "%s asks for %s" % (r["id_var"], r["want"]),
                   IND + "an existing %s is never changed: each node keeps the one it has" % id_name,
-                  IND + ('set %s to "%s" (the %s it has), or to "" (no %s asked)' % (r["id_var"], have[0], id_name,
-                                                                                     id_name)
-                          if len(have) == 1 else 'set %s to "" (no %s asked)' % (r["id_var"], id_name))]
+                  IND + fix]
     return out.fit(lines, 79)
 
 

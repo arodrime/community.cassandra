@@ -14,8 +14,8 @@ import pytest
 import yaml
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_accounts import cassandra_accounts_lookups
-from ansible_collections.community.cassandra.tests.unit.helpers import (LOCAL, fake_command, path_with, render_as_given,
-                                                                       run_playbook, trusted)
+from ansible_collections.community.cassandra.tests.unit.helpers import (
+    LOCAL, fake_command, path_with, render_as_given, run_playbook, trusted)
 from ansible_collections.community.cassandra.tests.unit.task_files import load_tasks
 
 TOP = os.path.join(os.path.dirname(__file__), "..", "..", "..")
@@ -381,7 +381,7 @@ def test_the_accounts_read_are_the_ones_the_roles_use():
         role_vars = _role_vars()
         variables = dict(role_vars, cassandra_user_uid="", cassandra_group_gid="", **variables)
         accounts = render_as_given("{{ _cassandra_install_accounts }}", trusted(variables))
-        return [k for k in cassandra_accounts_lookups(accounts)]
+        return list(cassandra_accounts_lookups(accounts))
     assert read(cassandra_user="dbsvc", cassandra_axonops_enabled=True) == [
         "passwd:dbsvc", "passwd:root", "group:cassandra", "passwd:axonops", "group:axonops", "member:dbsvc:axonops",
         "member:axonops:cassandra"]
