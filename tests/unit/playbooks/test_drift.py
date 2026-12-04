@@ -102,8 +102,9 @@ def test_inventory_alone_renders_and_writes_its_report(tmp_path):
                  "  the settings only: the nodes were not read (-e drift_nodes=false)",
                  "  kept by hand (cassandra_config_keep_files): logback.xml on db1 (1 node)"]:
         assert line in shown, (line, output)
-    # (settings differ: NEXT gives the way to one value, the import again then the host_vars lines by hand)
-    assert any(line.endswith("community.cassandra.import_cluster -e import_force=true") for line in shown), output
+    # (settings differ, the nodes not read: the import, which reads the nodes, not named yet)
+    assert "  one value per setting: drift again without -e drift_nodes=false" in shown, output
+    assert "community.cassandra.import_cluster" not in output, output
     # (the change format: the settings split the nodes their own ways: a row per value, its group of nodes)
     at = next(i for i, line in enumerate(shown) if line.split() == "variable / line in the file inventory nodes".split())
     assert [line.split() for line in shown[at + 2:at + 5]] == [["cassandra_heap_size", "8G", "group", "1"],
@@ -342,17 +343,15 @@ def test_fixes_names_the_files_to_edit_and_writes_none(tmp_path):
 
 
 def test_no_file_names_the_removed_inventory_fix_playbook():
-    # (rc6: the playbook is removed, the import places the values: only the changelog may still name it)
+    # (rc6: the playbook is removed, the import places the values: only its removal's changelog fragment names it)
     removed = "drift" + "_fix"
+    paths = [os.path.join(TOP, "README.md")]
+    for part in ("changelogs/fragments", "docs", "meta", "playbooks", "plugins", "roles", "tests/unit"):
+        paths += [os.path.join(top, name) for top, dirs, files in os.walk(os.path.join(TOP, part)) for name in files
+                  if "__pycache__" not in top]
     found = []
-    for top, dirs, files in os.walk(TOP):
-        dirs[:] = [d for d in dirs if d not in (".git", "changelogs", "output", "__pycache__", ".pytest_cache")]
-        for name in files:
-            path = os.path.join(top, name)
-            try:
-                with open(path, encoding="utf-8") as f:
-                    if removed in f.read():
-                        found.append(os.path.relpath(path, TOP))
-            except UnicodeDecodeError:
-                continue
-    assert found == [], found
+    for path in paths:
+        with open(path, "rb") as f:
+            if removed.encode() in f.read():
+                found.append(os.path.relpath(path, TOP))
+    assert found == ["changelogs/fragments/drift-fix-removed.yml"], found

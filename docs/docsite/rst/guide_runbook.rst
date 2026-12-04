@@ -128,12 +128,8 @@ drift changes nothing. It compares the nodes with the inventory, then the nodes 
      19 inventory settings not at the default (in the report)
 
    NEXT
-     one value per setting, in the inventory:
-     1. import again: most nodes' value in group_vars, the others in host_vars
-       ansible-playbook community.cassandra.import_cluster -e import_force=true
-     2. remove by hand the host_vars lines of the nodes to align
-     3. what apply_config would change on the nodes:
-       ansible-playbook community.cassandra.apply_config --check --diff
+     one value per setting: apply_config first, then drift again
+     (NEXT then names import_cluster, which reads the nodes' values)
      the cluster's health, live:
        ansible-playbook community.cassandra.health_check
 
@@ -147,7 +143,9 @@ drift changes nothing. It compares the nodes with the inventory, then the nodes 
 - WORTH A LOOK: what works but deserves a look, on the settings and on what the nodes run (THP, the data disks'
   read-ahead, the unit's restart policy, Medusa). Each finding says why and what to do; one kept on purpose goes in
   ``cassandra_settings_kept_on_purpose`` by its id. The import does not say these: it says what it imported.
-- NEXT, when a setting differs: the way to one value per setting (step 4).
+- NEXT, when a setting differs: the way to one value per setting. It names the import (step 4) once the nodes are
+  IN SYNC: the import reads the nodes, it would put their values back over edits not applied yet. Right after the
+  import, the inventory already holds what step 4 needs.
 
 **Not every difference is a mistake.** A heap sized for a bigger machine, a node being upgraded: leave them as they
 are: keep their ``host_vars`` lines (step 4).
@@ -183,12 +181,12 @@ commands and your paths; commit it.
 -------------------------------
 
 The import wrote the value most nodes have in ``group_vars/demo_cluster/`` and each other value in the
-``host_vars/<node>/`` of its nodes. To give a node the cluster's value, remove the setting's line from its
-``host_vars``. Leave the lines of what is a node's own (a heap sized for its machine, a data dir, a version being
-upgraded).
+``host_vars/<node>/`` of its nodes (a tie or a value per node: the import's report says where it put it). To give a
+node the cluster's value, remove the setting's line from its ``host_vars``. Leave the lines of what is a node's own
+(a heap sized for its machine, a data dir, a version being upgraded).
 
-The inventory edited by hand since the import: import again first, it places the values the same way
-(``--check --diff`` shows what it would write)::
+The inventory edited and applied since the import (drift says IN SYNC): import again first, it places the values
+the same way (``--check --diff`` shows what it would write). It reads the nodes: an edit not applied yet is lost::
 
    $ ansible-playbook community.cassandra.import_cluster -e import_force=true --check --diff
    $ ansible-playbook community.cassandra.import_cluster -e import_force=true
@@ -204,7 +202,7 @@ The inventory edited by hand since the import: import again first, it places the
    $ git add -A inventories && git commit -m "one value per setting"
 
 ``apply_config --check --diff`` says what the nodes would get, node by node, and changes nothing. Not happy with an
-edit: ``git checkout -- inventories``, then edit again.
+edit: ``git checkout -- inventories``.
 
 
 6. Apply to the nodes

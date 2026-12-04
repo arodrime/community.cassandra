@@ -35,7 +35,8 @@ TASKS_MAX = 2099  # +34: apply_config gate (cassandra_config plan, checks once, 
 # +4 (rc3b): apply_config writes the files' diffs next to its report
 # +2 (rc3 UI): a staged file changed, its own stop (staged.yml, 2); cassandra_config's question, the shared one
 # (+1, its assert after it gone: -1)
-# +11 (rc4): a playbook removed in rc6 (-11); -11: the JVM read once in the compare, independent set_facts merged
+# +11 (rc4): the inventory fix playbook; -11: the JVM read once in the compare, independent set_facts merged
+# -11 (rc6): that playbook removed (import_cluster places the values)
 # +10: the users and groups Cassandra runs with (accounts_read.yml read and worked out, accounts.yml's stop, notes and
 # creates, the preflight's read and refusal)
 # +3: the preflight's WARNING of an id a node keeps; cassandra_axonops reads the memberships, stops on a directory's

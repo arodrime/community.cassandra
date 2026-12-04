@@ -1342,10 +1342,9 @@ nodes differ from the inventory, each node with what differs), BETWEEN NODES (in
 the variable and the line of the file it writes, a column per group of nodes when the nodes split into a few groups,
 else a row per value; each group of nodes once, by DC/rack; ten settings at most), the ``grep -Rnw`` that finds where
 the inventory's files set each one and the ``apply_config --check --diff`` to run after an edit, WORTH A LOOK (below),
-OFF STOCK in a line
-(how many settings), and NEXT (when a setting differs: the way to one value, below; ``health_check``). Every line is in ``reports/<cluster group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (where
-``apply_config``'s reports are; ``cassandra_run_report_dir`` gives another dir); ``-e
-drift_details=true`` shows BETWEEN NODES and OFF STOCK whole on the screen too. They come in these sections:
+OFF STOCK in a line (how many settings), and NEXT (when a setting differs: the way to one value, below;
+``health_check``). Every line is in ``reports/<cluster group>/drift-<YYYY-MM-DD-HHMMSS>.txt`` (where
+``apply_config``'s reports are; ``cassandra_run_report_dir`` gives another dir); ``-e drift_details=true`` shows BETWEEN NODES and OFF STOCK whole on the screen too. They come in these sections:
 
 - **IN SYNC**: whether the nodes still match the inventory, from ``apply_config``'s own compare (the one a real run
   does before its plan, read only: no question, no stop, nothing written): ``in sync``, or each node with what differs
@@ -1391,10 +1390,12 @@ Secrets are never shown (``****``). drift reads the values Ansible gives each no
 ``grep`` reads the ``-i`` sources and the ``group_vars`` and ``host_vars`` next to a source file (not seen: ``-e``,
 vars plugins, inventory plugins or scripts, vaulted files; a host list given to ``-i`` has no file).
 
-**One value per setting**: ``import_cluster`` run again puts the value most nodes have in the cluster's
-``group_vars`` and the others in ``host_vars``. Remove by hand the ``host_vars`` lines of the nodes to align, then
-see what ``apply_config`` would change on the nodes::
+**One value per setting**, once drift says IN SYNC (the import reads the nodes: an inventory edit not applied yet
+would be lost): ``import_cluster`` run again puts the value most nodes have in the cluster's ``group_vars`` and the
+others in ``host_vars`` (a tie or a value per node: its report says where it put it). Remove by hand the
+``host_vars`` lines of the nodes to align, then see what ``apply_config`` would change on the nodes::
 
+   $ ansible-playbook -i inventory community.cassandra.import_cluster -e import_force=true --check --diff
    $ ansible-playbook -i inventory community.cassandra.import_cluster -e import_force=true
    $ git diff
    $ ansible-playbook -i inventory community.cassandra.apply_config --check --diff

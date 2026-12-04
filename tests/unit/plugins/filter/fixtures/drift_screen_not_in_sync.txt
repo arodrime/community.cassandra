@@ -66,12 +66,8 @@ WORTH A LOOK  uat  2 findings
 OFF STOCK  uat  135 inventory settings not at the default (in the report)
 
 NEXT
-  one value per setting, in the inventory:
-  1. import again: most nodes' value in group_vars, the others in host_vars
-    ansible-playbook -i inventories/prod.yml community.cassandra.import_cluster -e import_force=true
-  2. remove by hand the host_vars lines of the nodes to align
-  3. what apply_config would change on the nodes:
-    ansible-playbook -i inventories/prod.yml community.cassandra.apply_config --check --diff
+  one value per setting: apply_config first, then drift again
+  (NEXT then names import_cluster, which reads the nodes' values)
   the cluster's health, live:
     ansible-playbook -i inventories/prod.yml community.cassandra.health_check
 

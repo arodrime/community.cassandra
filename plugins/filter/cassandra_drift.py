@@ -352,11 +352,20 @@ def _grep_paths(sources, cwd):
 
 def _commands(inventory, default_inventory, hosts, cwd):
     """What the screens' commands need: the -i (none when it is ansible.cfg's), the cluster's group, the dir they
-    are run from, the paths the grep reads."""
-    paths = _grep_paths(inventory or ([default_inventory] if default_inventory else []), cwd)
+    are run from, the paths the grep reads, the re-import's -e import_dir (one inventory file: its dir, when the
+    import would write elsewhere without it)."""
+    sources = inventory or ([default_inventory] if default_inventory else [])
+    paths = _grep_paths(sources, cwd)
+    import_dir = None
+    if len(sources) == 1 and os.path.isfile(os.path.join(cwd or "", os.path.expanduser(str(sources[0])))):
+        where = os.path.dirname(str(sources[0])) or "."
+        configured = [default_inventory] if default_inventory else None
+        if not out.is_import_dir_default(where, sources, cwd, configured):
+            import_dir = out.extra_var("import_dir", _from_cwd(where, cwd))
     if default_inventory and out.same_sources(inventory, default_inventory):
         inventory = None
-    return {"inventory": inventory or None, "hosts": hosts or None, "cwd": cwd, "paths": paths}
+    return {"inventory": inventory or None, "hosts": hosts or None, "cwd": cwd, "paths": paths,
+            "import_dir": import_dir}
 
 
 def _read(values, nodes, cluster, facts):
@@ -385,10 +394,10 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     the grep's); width: the lines' ("terminal": the screen's, SCREEN_WIDTH at most, the values cut; default the
     report's); reads: {node: the lines drift's OS read printed on it} (None: the nodes not read) ->
     {stock: [OFF STOCK's lines: the table setting, inventory, default, nodes], between: [BETWEEN NODES' lines],
-    look: [WORTH A LOOK's lines], fixes: [FIXES' lines: the hand edits of each setting that differs], differ:
-    [BETWEEN NODES' settings, cassandra_drift_differ's], screen: {nodes, between, stock, next: the screen's blocks
-    (cassandra_drift_screen)}, counts: {stock, between, kept, look}, said: the counts in words (the report's
-    verdict, the nodes' apart)}. Secrets shown ****. No file is named: where a value is set is Ansible's precedence,
+    look: [WORTH A LOOK's lines], fixes: [FIXES' lines: the hand edits of each setting that differs], screen:
+    {nodes, between, stock, align, health: the screen's blocks (cassandra_drift_screen; align: NEXT's way to one
+    value)}, counts: {stock, between, kept, look}, said: the counts in words (the report's verdict, the nodes'
+    apart)}. Secrets shown ****. No file is named: where a value is set is Ansible's precedence,
     the grep finds the files."""
     width = min(SCREEN_WIDTH, terminal_width()) if width == "terminal" else int(width) if width else REPORT_WIDTH
     values, by_name, everyone, rows, dummy, other, per_node, items = _read(values, nodes, cluster, facts)
@@ -407,10 +416,11 @@ def cassandra_drift_sections(values, nodes, cluster="", facts=None, inventory=No
     worth = _look_block(found, everyone, reads, who, cluster)  # (WORTH A LOOK)
     screen = {"nodes": len(everyone), "stock": _stock_screen(rows, kept, who, width, cluster),
               "between": _between_block(items, by_name, everyone, table, commands, cluster, BETWEEN_SHOWN),
-              "next": _next(items, commands)}
+              "align": _align(items, commands),
+              "health": ["  the cluster's health, live:", _command(commands, "health_check")]}
     # (a blank line inside a section: a space, as on the screen; an empty one is a rule there)
     return {"stock": [line.rstrip() or " " for line in stock], "between": [line.rstrip() or " " for line in between],
-            "look": worth, "fixes": _fix_guide(items, commands, width), "screen": screen, "differ": items,
+            "look": worth, "fixes": _fix_guide(items, commands, width), "screen": screen,
             "counts": {"stock": len(rows), "between": len(items), "kept": len(kept), "look": len(found)},
             "said": _counts_said(len(rows), len(items), len(kept), len(found))}
 
@@ -584,19 +594,29 @@ def _command(commands, name, extra=None):
                                 cwd=commands["cwd"])
 
 
-def _next(items, commands):
-    """NEXT: when a setting differs, the way to one value per setting (a re-import, which puts the most nodes'
-    value in group_vars and the others in host_vars; the host_vars lines removed by hand; apply_config's
-    --check --diff); the cluster's health: health_check's."""
-    lines = ["NEXT"]
-    if items:
-        lines += ["  one value per setting, in the inventory:",
-                  "  1. import again: most nodes' value in group_vars, the others in host_vars",
-                  _command(commands, "import_cluster", ["-e import_force=true"]),
-                  "  2. remove by hand the host_vars lines of the nodes to align",
-                  "  3. what apply_config would change on the nodes:",
-                  _command(commands, "apply_config", ["--check", "--diff"])]
-    return lines + ["  the cluster's health, live:", _command(commands, "health_check")]
+def _align(items, commands):
+    """NEXT's way to one value per setting when a setting differs: a re-import (it reads the nodes: the most nodes'
+    value in group_vars, the others in host_vars), the host_vars lines removed by hand, apply_config's --check
+    --diff."""
+    if not items:
+        return []
+    return ["  one value per setting, in the inventory:",
+            "  1. import again: most nodes' value in group_vars, the others in host_vars",
+            "     (what it would write; then the same without --check --diff)",
+            _command(commands, "import_cluster", [e for e in (commands["import_dir"], "-e import_force=true", "--check",
+                                                              "--diff") if e]),
+            "  2. remove by hand the host_vars lines of the nodes to align",
+            "     (keep a node's own: sized for its machine, its data dir, a version)",
+            "  3. what apply_config would change on the nodes:",
+            _command(commands, "apply_config", ["--check", "--diff"])]
+
+
+# NEXT when a setting differs but the nodes may not run the inventory: the import reads the nodes, it would put
+# their values back over the inventory's edits not applied yet
+ALIGN_LATER = {"not in sync": ["  one value per setting: apply_config first, then drift again",
+                               "  (NEXT then names import_cluster, which reads the nodes' values)"],
+               "not checked": ["  one value per setting: drift again without -e drift_nodes=false",
+                               "  (NEXT names import_cluster once the nodes run the inventory)"]}
 
 
 def _yaml_text(text):
@@ -717,7 +737,12 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
     # above the report's name)
     shown = [sections["between"], sections["stock"]] if boolean(details, strict=False) else [screen["between"],
                                                                                              screen["stock"]]
-    return lines + [""] + shown[0] + [""] + sections["look"] + [""] + shown[1] + [""] + screen["next"] + [""]
+    # (the way to one value per setting only when the nodes run the inventory: the import reads the nodes)
+    synced = compared and not stops and not refused and not any(_sync_rows(nodes, stops)[1:])
+    later = ALIGN_LATER["not in sync" if compared else "not checked"]
+    align = screen["align"] if synced or not screen["align"] else later
+    return lines + [""] + shown[0] + [""] + sections["look"] + [""] + shown[1] + [""] + ["NEXT"] + align + \
+        screen["health"] + [""]
 
 
 class FilterModule(object):

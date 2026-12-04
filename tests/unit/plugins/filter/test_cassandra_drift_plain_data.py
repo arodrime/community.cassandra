@@ -8,7 +8,7 @@ __metaclass__ = type
 import random
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (
-    cassandra_drift_screen, cassandra_drift_sections, cassandra_drift_sync)
+    _read, cassandra_drift_screen, cassandra_drift_sections, cassandra_drift_sync)
 from ansible_collections.community.cassandra.tests.unit.plugins.filter.test_cassandra_drift import (
     SCREEN_NODES, owner_like)
 
@@ -55,9 +55,10 @@ def test_a_sub_key_on_one_node_only():
     # (the marker's first way: most nodes' dict lacks a key one node sets: the value most nodes have is none)
     values = dict((n, {"cassandra_linux_sysctl": {"vm.swappiness": 1}}) for n in NAMES[:3])
     values[NAMES[2]]["cassandra_linux_sysctl"]["vm.zorglub"] = 2
-    result = checked(values)
-    assert [i["name"] for i in result["differ"]] == ["cassandra_linux_sysctl.vm.zorglub"]
-    assert result["differ"][0]["values"][0][1] == NAMES[:2]
+    checked(values)
+    items = _read(values, nodes_of(values), "prod", None)[-1]  # (BETWEEN NODES' settings)
+    assert [i["name"] for i in items] == ["cassandra_linux_sysctl.vm.zorglub"]
+    assert items[0]["values"][0][1] == NAMES[:2]
 
 
 def test_a_setting_whose_default_is_not_known_set_on_some_nodes_only():
@@ -65,8 +66,9 @@ def test_a_setting_whose_default_is_not_known_set_on_some_nodes_only():
     # distribution; set on one node (most nodes without a value) or on all but one (a changing node without one))
     for nodes in (NAMES[:1], NAMES[:2]):
         values = dict((n, {"cassandra_java_package": "zorglub-jre"} if n in nodes else {}) for n in NAMES[:3])
-        result = checked(values, facts_of(values))
-        assert [i["name"] for i in result["differ"]] == ["cassandra_java_package"]
+        checked(values, facts_of(values))
+        items = _read(values, nodes_of(values), "prod", facts_of(values))[-1]
+        assert [i["name"] for i in items] == ["cassandra_java_package"]
 
 
 def test_the_large_cluster_of_the_screens():

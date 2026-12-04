@@ -134,7 +134,7 @@ def test_no_inventory_write_shows_ansible_s_diff():
                 if args and INVENTORY_DEST.search(str(args.get("dest") or args.get("path") or "")):
                     found.append(t["name"])
                     assert t.get("diff") is False or t.get("no_log") is True, "%s: %s" % (name, t["name"])
-    assert {"Write the hosts file", "Write group_vars and host_vars", "Write the values in the cluster's files",
+    assert {"Write the hosts file", "Write group_vars and host_vars",
             "Keep a backup of the files it removes that do not say they are its"} <= set(found)
 
 

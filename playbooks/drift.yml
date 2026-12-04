@@ -7,8 +7,8 @@
 # BETWEEN NODES: the settings not the same on every node, and where each is
 # set; WORTH A LOOK: what works but deserves a look (a heap too small, THP on);
 # OFF STOCK: how many settings are off the collection's default (their table:
-# -e drift_details=true); NEXT: import_cluster again then host_vars lines
-# removed by hand when a setting differs, health_check. The report,
+# -e drift_details=true); NEXT: a setting differs on nodes IN SYNC: import
+# again, then host_vars lines removed by hand; health_check. The report,
 # reports/<cluster>/drift-*.txt, has them all, and FIXES: the values to give
 # every node one value of a setting.
 # -e drift_nodes=false: the inventory alone, no node contacted.

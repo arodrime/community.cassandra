@@ -50,7 +50,6 @@ def every(**values):
 # --- OFF STOCK -----------------------------------------------------------------------------------------------------
 
 
-
 def stock(result):
     """OFF STOCK's table: [(setting, current, default, nodes)]."""
     return change_table(result["stock"])
@@ -64,6 +63,10 @@ def test_a_setting_off_its_default_its_value_and_the_default():
     # (a heading longer than the screen: its words on the next line)
     assert result["between"][:2] == ["BETWEEN NODES  prod",
                                      "  none: the inventory gives every node the same value of every setting"]
+    # (no setting differs: NEXT the cluster's health alone)
+    assert result["screen"]["align"] == []
+    assert result["screen"]["health"] == [
+        "  the cluster's health, live:", "    ansible-playbook -i inventories/prod.yml community.cassandra.health_check"]
     one = sections(dict(every(), db2={"cassandra_concurrent_reads": 64}))
     assert stock(one) == [("cassandra_concurrent_reads", "64", "32", "db2")]
 
@@ -155,9 +158,12 @@ def test_a_node_on_the_default_differs_from_the_others():
     assert cells(result["between"], "cassandra_data_dir") == ["cassandra_data_dir", "/var/lib/cassandra/data (default)",
                                                               "/data/x"]
     # a setting differs: NEXT gives the way to one value (import again, the host_vars lines removed by hand)
-    assert result["screen"]["next"][1:3] == ["  one value per setting, in the inventory:",
-                                             "  1. import again: most nodes' value in group_vars, the others in"
-                                             " host_vars"]
+    assert result["screen"]["align"][:4] == [
+        "  one value per setting, in the inventory:",
+        "  1. import again: most nodes' value in group_vars, the others in host_vars",
+        "     (what it would write; then the same without --check --diff)",
+        "    ansible-playbook -i inventories/prod.yml community.cassandra.import_cluster -e import_force=true --check"
+        " --diff"]
 
 
 def test_dict_settings_by_key():
@@ -454,6 +460,24 @@ def test_the_screen_of_a_large_cluster_not_in_sync(monkeypatch):
     assert lines[3:5] == ["NOT IN SYNC  3 nodes differ from the inventory, 1 node not compared",
                           "  db01, db02  cassandra.yaml; then restart"]
     assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line))
+    # (adversarial audit A1: the import reads the nodes, it would put their values back over the inventory's edits
+    # not applied yet: no import named until the nodes are in sync)
+    at = lines.index("NEXT")
+    assert lines[at + 1:at + 3] == cassandra_drift.ALIGN_LATER["not in sync"], lines[at:]
+    assert not any("community.cassandra.import_cluster" in line for line in lines), lines[at:]
+
+
+def test_the_import_named_only_when_the_nodes_were_read_and_in_sync(monkeypatch):
+    monkeypatch.setattr(cassandra_drift, "terminal_width", lambda: 120)
+    shown = cassandra_drift_sections(owner_like(), SCREEN_NODES, "uat", width="terminal", **CMD)
+    sync = [{"name": n["name"]} for n in SCREEN_NODES]
+    unread = cassandra_drift_screen(shown, sync, [], COMMAND, "uat", compared=False)
+    assert cassandra_drift.ALIGN_LATER["not checked"][0] in unread
+    assert not any("community.cassandra.import_cluster" in line for line in unread)
+    stopped = cassandra_drift_screen(shown, sync, ["a procedure first"], COMMAND, "uat")
+    assert not any("community.cassandra.import_cluster" in line for line in stopped)
+    synced = cassandra_drift_screen(shown, sync, [], COMMAND, "uat")
+    assert any(line.endswith("import_cluster -e import_force=true --check --diff") for line in synced)
 
 
 def test_between_nodes_on_the_screen_a_row_per_value_beyond_a_few_groups():
@@ -785,3 +809,18 @@ def test_headings_and_check_commands_in_79_columns_for_a_long_cluster_name():
         assert lines[1].startswith("  ") and lines[1].strip(), lines[:3]
         assert all(len(line) <= SCREEN_WIDTH for line in lines if not COMMAND_LINE.search(line)), lines
     assert result["between"][-1].endswith("community.cassandra.apply_config --check --diff")  # (whole: a command)
+
+
+def test_the_re_import_writes_where_drift_read_the_inventory(tmp_path):
+    # (adversarial audit B2: -i <dir>/prod.yml: the import, -e import_dir left out, writes to inventories/)
+    (tmp_path / "inv").mkdir()
+    (tmp_path / "inv" / "prod.yml").write_text("all: {}\n")
+    values = every(cassandra_concurrent_reads=64)
+    values["db3"]["cassandra_concurrent_reads"] = 128
+    align = sections(values, inventory=["inv/prod.yml"], cwd=str(tmp_path))["screen"]["align"]
+    assert align[3] == "    ansible-playbook -i inv/prod.yml community.cassandra.import_cluster -e import_dir=inv" \
+        " -e import_force=true --check --diff", align
+    (tmp_path / "inventories").mkdir()
+    (tmp_path / "inventories" / "prod.yml").write_text("all: {}\n")
+    align = sections(values, inventory=["inventories/prod.yml"], cwd=str(tmp_path))["screen"]["align"]
+    assert align[3].endswith("import_cluster -e import_force=true --check --diff"), align
