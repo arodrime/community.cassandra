@@ -1294,18 +1294,21 @@ a WARNING and go on::
 
 With ``cassandra_axonops_enabled``, the AxonOps role adds the user ``axonops`` to
 ``cassandra_axonops_cassandra_group`` and ``cassandra_axonops_cassandra_user`` to the group ``axonops`` with
-``usermod``, which changes ``/etc/passwd`` and ``/etc/group`` only. A membership there already is left as it is; one
-whose user or group comes from a directory (``getent`` finds it, ``/etc/passwd`` or ``/etc/group`` does not) is
-refused before any change, as it would never hold::
+``usermod``, which changes local users and groups only. A membership there already (``id -G``: what a process of
+that user gets) is left as it is. One with a user or a group of another source than ``/etc/passwd`` and
+``/etc/group`` (``getent`` finds it there only: a directory, LDAP or SSSD) is refused before any change by the
+playbooks that run the AxonOps role (``create_cluster``, ``add_node``, ``add_datacenter``, ``replace_node``,
+``topology``, ``apply_config``), as it would never hold; the others are not refused for it::
 
     REFUSED  users and groups  nothing was changed
       group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on
         node1..node3
-      getent finds it: it comes from a directory (LDAP, SSSD)
-      user axonops is not in it
-      usermod cannot add user axonops to it: it changes /etc/group only
-      WAY OUT  add user axonops to group sitegrp in the directory, or make sitegrp
-        a group of /etc/group on node1..node3, then run again.
+      getent finds it in another source than /etc/group
+      user axonops is not in group sitegrp there
+      the AxonOps role adds it with usermod: local users and groups only
+      WAY OUT  copy group sitegrp into /etc/group on node1..node3 (getent group
+        sitegrp >> /etc/group, then grpconv), or set
+        cassandra_axonops_cassandra_group to a group of /etc/group, then run again.
 
 A data, commitlog, saved_caches or hints directory this account could not read, write and search (e.g. owned by
 root) gets this owner and group, its mode ``u+rwx`` (the other bits kept): the directory itself only, not what it

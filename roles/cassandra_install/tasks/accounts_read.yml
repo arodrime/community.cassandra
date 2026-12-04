@@ -14,8 +14,8 @@
   vars:
     # each key (passwd:<name>, group:<name>, uid:<id>, gid:<id>) and its getent entry ("" none), a tab between, then
     # for a name whether /etc/passwd or /etc/group has it (no: a directory's, which usermod cannot change);
-    # member:<user>:<group> yes when the user is in the group (its groups, or the group's members: the user may not
-    # exist yet), no, or none (no such group)
+    # member:<user>:<group> yes when the user is in the group (its groups as id -G says them, what a process of it
+    # gets; the group's members only while the user does not exist yet), no, or none (no such group)
     _script: |
       pkg=no
       if [ "$(dpkg-query -W -f='${db:Status-Status}' cassandra 2>/dev/null)" = installed ] \
@@ -33,8 +33,9 @@
             gid=$(printf '%s' "$entry" | cut -d: -f3)
             in=none
             [ -n "$entry" ] && in=no
-            if printf '%s\n' "$entry" | cut -d: -f4 | tr ',' '\n' | grep -qxF -- "$user" \
-               || { [ -n "$gid" ] && id -G -- "$user" 2>/dev/null | tr ' ' '\n' | grep -qxF -- "$gid"; }; then
+            if groups=$(id -G -- "$user" 2>/dev/null); then
+              [ -n "$gid" ] && printf '%s\n' $groups | grep -qxF -- "$gid" && in=yes
+            elif printf '%s\n' "$entry" | cut -d: -f4 | tr ',' '\n' | grep -qxF -- "$user"; then
               in=yes
             fi
             printf '%s\t%s\n' "$key" "$in"

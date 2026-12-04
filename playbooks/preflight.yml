@@ -312,8 +312,9 @@
     # and that nothing in the run creates (the package creates the user and the group cassandra only,
     # cassandra_user_uid / cassandra_group_gid theirs), an id asked that another has, or that differs from the one
     # there on a node this run installs (_cassandra_preflight_installs: create_cluster, add_node, add_datacenter,
-    # replace_node, topology; never changed: the files on disk carry it; elsewhere a WARNING), or, AxonOps on, a
-    # directory's user or group its role cannot add to (usermod changes /etc/passwd and /etc/group only)
+    # replace_node, topology; never changed: the files on disk carry it; elsewhere a WARNING), or, AxonOps on and the
+    # run applying its role (those, and apply_config: _cassandra_preflight_axonops), a membership its usermod cannot
+    # make (a user or a group of another source than /etc/passwd, /etc/group)
     - name: Read the users and groups Cassandra runs with
       ansible.builtin.include_role:
         name: community.cassandra.cassandra_install
@@ -330,7 +331,9 @@
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
         _said: >-
           {{ ansible_play_hosts | community.cassandra.cassandra_accounts_refusal(
-               hostvars, ids_refused=_cassandra_preflight_installs | default(false) | bool) }}
+               hostvars, ids_refused=_cassandra_preflight_installs | default(false) | bool,
+               memberships=_cassandra_preflight_installs | default(false) | bool
+                           or _cassandra_preflight_axonops | default(false) | bool) }}
 
     - name: Warn about the ids asked that the nodes keep otherwise
       ansible.builtin.include_role:

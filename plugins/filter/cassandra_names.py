@@ -74,6 +74,7 @@ NOT_VARIABLES = frozenset((
     "cassandra_apply_config_happens", "cassandra_config_diffs", "cassandra_config_role_diffs",
     "cassandra_package_files_missing", "cassandra_source_missing_stop",
     "cassandra_download_missing", "cassandra_accounts_lookups", "cassandra_accounts_found", "cassandra_accounts_refusal",
+    "cassandra_accounts_ids_kept",
     "cassandra_import_newer_files", "cassandra_inventory_restyled", "cassandra_inventory_yaml",
     "cassandra_config_jmx_user_refusals",
     "cassandra_axonops_problems", "cassandra_axonops_unavailable",

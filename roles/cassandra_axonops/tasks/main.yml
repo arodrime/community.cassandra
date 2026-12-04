@@ -234,9 +234,12 @@
         _lines: >-
           {{ [inventory_hostname] | community.cassandra.cassandra_accounts_refusal(
                {inventory_hostname: {'_cassandra_accounts': {'refused': _directory}}}) }}
+        # (the facts indented, the WAY OUT and its lines as they are)
+        _way_out: "{{ _lines.index(_lines | select('match', 'WAY OUT') | first) if _lines else 0 }}"
         _said: >-
-          {{ (['STOPPED  cassandra_axonops  ' ~ inventory_hostname] + _lines[:-1] | map('regex_replace', '^', '  ') | list
-              + _lines[-1:]) if _lines else [] }}
+          {{ (['STOPPED  cassandra_axonops  ' ~ inventory_hostname]
+              + _lines[:_way_out | int] | map('regex_replace', '^', '  ') | list + _lines[_way_out | int:])
+             if _lines else [] }}
 
     - name: The groups
       ansible.builtin.user:

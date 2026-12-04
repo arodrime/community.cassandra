@@ -8,7 +8,7 @@
   ansible.builtin.import_tasks: accounts_read.yml
 
 # (an id asked that differs from the one there: refused only on a node without the Cassandra package yet, the role
-# installing it; elsewhere nothing is created, the preflight warns)
+# installing it; elsewhere nothing is created, the preflight warns. An AxonOps membership: cassandra_axonops' stop)
 - name: Stop on a user or a group Cassandra cannot run with
   ansible.builtin.fail:
     msg: "{{ _said | community.cassandra.cassandra_fit | join(_nl) }}"
@@ -18,7 +18,7 @@
     _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
     _said: >-
       {{ [inventory_hostname] | community.cassandra.cassandra_accounts_refusal(
-           {inventory_hostname: {'_cassandra_accounts': _cassandra_accounts}}, unchanged=true) }}
+           {inventory_hostname: {'_cassandra_accounts': _cassandra_accounts}}, unchanged=true, memberships=false) }}
 
 - name: Note the users and groups to create
   ansible.builtin.set_fact:

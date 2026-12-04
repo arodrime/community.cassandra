@@ -17,6 +17,8 @@
   ansible.builtin.import_playbook: community.cassandra.preflight
   vars:
     _cassandra_notes_in_plan: true  # the checks' WARNING lines in the plan, before the question
+    # it applies cassandra_axonops: a membership usermod cannot make refused (drift's compare: no stop)
+    _cassandra_preflight_axonops: "{{ not _cassandra_apply_config_compare_only | default(false) | bool }}"
     _cassandra_preflight_seeds_down_ok: true  # a seed of this run not running: written, maybe started
     _cassandra_preflight_release_update: true  # releases of one series, the inventory's among them: its own update
     _cassandra_preflight_step: true  # its phase line a step of the run (ops callback: tasks counted, time said)

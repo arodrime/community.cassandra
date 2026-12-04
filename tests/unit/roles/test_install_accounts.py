@@ -175,25 +175,40 @@ def test_a_directory_group_axonops_is_not_in_is_refused_with_axonops_on(tmp_path
     # (usermod changes /etc/group only: the AxonOps role's join of axonops to it never holds)
     entries = [ROOT, CASSANDRA, "group sitegrp sitegrp:*:2000: dir"]
     hosts = dict(("node%d" % i, (entries, i != 3)) for i in (1, 2, 3))  # (node3 a new node: the same)
+    # apply_config, and the playbooks that install: they run the AxonOps role
+    for flag in ("_cassandra_preflight_axonops", "_cassandra_preflight_installs"):
+        rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
+                                  **{flag: True})
+        assert rc != 0, out
+        assert _msg(out) == [
+            "REFUSED  users and groups  nothing was changed",
+            "  group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on",
+            "    node1..node3",
+            "  getent finds it in another source than /etc/group",
+            "  user axonops is not in group sitegrp there",
+            "  the AxonOps role adds it with usermod: local users and groups only",
+            "  WAY OUT  copy group sitegrp into /etc/group on node1..node3 (getent group",
+            "    sitegrp >> /etc/group, then grpconv), or set",
+            "    cassandra_axonops_cassandra_group to a group of /etc/group, then run again."], out
+    # a playbook that does not run it (rolling_restart, stop_rack...), or AxonOps off: nothing refused
     rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True)
-    assert rc != 0, out
-    assert _msg(out) == [
-        "REFUSED  users and groups  nothing was changed",
-        "  group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on",
-        "    node1..node3",
-        "  getent finds it: it comes from a directory (LDAP, SSSD)",
-        "  user axonops is not in it",
-        "  usermod cannot add user axonops to it: it changes /etc/group only",
-        "  WAY OUT  add user axonops to group sitegrp in the directory, or make sitegrp",
-        "    a group of /etc/group on node1..node3, then run again."], out
-    for line in _msg(out):
-        assert len(line) <= 79, line
-    # AxonOps off: nothing to add to it
-    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp")
+    assert rc == 0, out
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", _cassandra_preflight_axonops=True)
     assert rc == 0, out
     # axonops in it (its groups, as id -G says them): nothing for usermod to do
     entries.append("id axonops 998,2000")
-    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True)
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
+                              _cassandra_preflight_axonops=True)
+    assert rc == 0, out
+    # axonops in its member list only, id -G without it (a local user under SSSD): what a process gets counts
+    entries[2:] = ["group sitegrp sitegrp:*:2000:axonops dir", "id axonops 998"]
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
+                              _cassandra_preflight_axonops=True)
+    assert rc != 0 and "  user axonops is not in group sitegrp there" in _msg(out), out
+    # (axonops not there yet, a fresh node: its member list counts)
+    del entries[3]
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True,
+                              _cassandra_preflight_axonops=True)
     assert rc == 0, out
 
 
@@ -202,28 +217,29 @@ def test_a_directory_user_not_in_the_axonops_group_is_refused_with_axonops_on(tm
     user = "passwd dbsvc dbsvc:*:2001:2000::/home/dbsvc:/bin/sh dir"
     entries = [ROOT, user, "group cassandra cassandra:x:999:"]
     rc, out, log = _preflight(tmp_path, {"node1": (entries, False)}, cassandra_user="dbsvc",
-                              cassandra_axonops_enabled=True)
+                              cassandra_axonops_enabled=True, _cassandra_preflight_installs=True)
     assert rc != 0, out
     assert _msg(out)[1:] == [
         "  user dbsvc (cassandra_axonops_cassandra_user) is not in /etc/passwd on node1",
-        "  getent finds it: it comes from a directory (LDAP, SSSD)",
-        "  it is not in group axonops",
-        "  usermod cannot add it to group axonops: it changes users of /etc/passwd only",
-        "  WAY OUT  make dbsvc a user of /etc/passwd on node1, or create group axonops",
-        "    there with dbsvc in it (groupadd -r axonops, then gpasswd -a dbsvc",
-        "    axonops), then run again."], out
-    # the group axonops there (axon-agent installed): gpasswd offered first
+        "  getent finds it in another source than /etc/passwd",
+        "  user dbsvc is not in group axonops there",
+        "  the AxonOps role adds it with usermod: local users and groups only",
+        "  WAY OUT  create group axonops on node1 with dbsvc in it (groupadd -r axonops,",
+        "    then gpasswd -a dbsvc axonops), or set cassandra_axonops_cassandra_user to",
+        "    a user of /etc/passwd, then run again."], out
+    # the group axonops there (axon-agent installed): gpasswd
     entries.append("group axonops axonops:x:998:")
     rc, out, log = _preflight(tmp_path, {"node1": (entries, True)}, cassandra_user="dbsvc",
-                              cassandra_axonops_enabled=True)
+                              cassandra_axonops_enabled=True, _cassandra_preflight_axonops=True)
     assert rc != 0, out
-    assert _msg(out)[-2:] == [
+    assert _msg(out)[-3:] == [
         "  WAY OUT  add dbsvc to group axonops on node1 (gpasswd -a dbsvc axonops), or",
-        "    make dbsvc a user of /etc/passwd on node1, then run again."], out
-    # dbsvc in it (its members): nothing for usermod to do
-    entries[-1] = "group axonops axonops:x:998:dbsvc"
+        "    set cassandra_axonops_cassandra_user to a user of /etc/passwd, then run",
+        "    again."], out
+    # dbsvc in it (gpasswd done: id -G says it): nothing for usermod to do
+    entries.append("id dbsvc 2000,998")
     rc, out, log = _preflight(tmp_path, {"node1": (entries, True)}, cassandra_user="dbsvc",
-                              cassandra_axonops_enabled=True)
+                              cassandra_axonops_enabled=True, _cassandra_preflight_axonops=True)
     assert rc == 0, out
 
 
@@ -358,11 +374,12 @@ def test_the_accounts_read_are_the_ones_the_roles_use():
         accounts = render_as_given("{{ _cassandra_install_accounts }}", trusted(variables))
         return [k for k in cassandra_accounts_lookups(accounts)]
     assert read(cassandra_user="dbsvc", cassandra_axonops_enabled=True) == [
-        "passwd:dbsvc", "passwd:root", "group:cassandra", "member:dbsvc:axonops", "member:axonops:cassandra"]
+        "passwd:dbsvc", "passwd:root", "group:cassandra", "passwd:axonops", "group:axonops", "member:dbsvc:axonops",
+        "member:axonops:cassandra"]
     assert read(cassandra_axonops_enabled=True, cassandra_axonops_cassandra_user="agent",
                 cassandra_axonops_cassandra_group="agents") == [
-        "passwd:cassandra", "passwd:root", "passwd:agent", "group:cassandra", "group:agents", "member:agent:axonops",
-        "member:axonops:agents"]
+        "passwd:cassandra", "passwd:root", "passwd:agent", "group:cassandra", "group:agents", "passwd:axonops",
+        "group:axonops", "member:agent:axonops", "member:axonops:agents"]
     assert read(cassandra_group="dba", cassandra_medusa_enabled=True, cassandra_medusa_config_group="backup") == [
         "passwd:cassandra", "passwd:root", "group:dba", "group:backup"]
     # off: not read; the service and config ones default to cassandra_user / cassandra_group
@@ -408,11 +425,21 @@ def test_the_axonops_role_leaves_a_membership_there_and_stops_on_a_directory_gro
         "STOPPED  cassandra_axonops  node1",
         "  group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on",
         "    node1",
-        "  getent finds it: it comes from a directory (LDAP, SSSD)",
-        "  user axonops is not in it",
-        "  usermod cannot add user axonops to it: it changes /etc/group only",
-        "WAY OUT  add user axonops to group sitegrp in the directory, or make sitegrp a",
-        "  group of /etc/group on node1, then run again."], out
+        "  getent finds it in another source than /etc/group",
+        "  user axonops is not in group sitegrp there",
+        "  the AxonOps role adds it with usermod: local users and groups only",
+        "WAY OUT  copy group sitegrp into /etc/group on node1 (getent group sitegrp >>",
+        "  /etc/group, then grpconv), or set cassandra_axonops_cassandra_group to a",
+        "  group of /etc/group, then run again."], out
+    # its user from the directory too: two ways out, the facts alone indented
+    entries[1] = CASSANDRA + " dir"
+    entries[2] = "group axonops axonops:x:998:"
+    entries.append("id cassandra 999")
+    rc, out, log = _run(tmp_path, {"node1": (entries, True)}, _axonops_groups(), **dict(_role_vars(), **variables))
+    lines = _msg(out)
+    at = lines.index("WAY OUT  each of these, then run again:")
+    assert all(x.startswith("  ") for x in lines[1:at]) and lines[at + 1].startswith("  add cassandra to group"), out
+    assert "  user cassandra (cassandra_axonops_cassandra_user) is not in /etc/passwd on" in lines[1:at], out
 
 
 def test_the_warning_vars_leave_note_yml_its_own():

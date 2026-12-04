@@ -240,22 +240,33 @@ def _agent(user="cassandra", group="cassandra"):
     return wanted
 
 
-def test_axonops_on_its_memberships_are_read():
-    assert cassandra_accounts_lookups(_agent(group="dba"))[-2:] == ["member:cassandra:axonops", "member:axonops:dba"]
-    assert not [k for k in cassandra_accounts_lookups(_wanted()) if k.startswith("member:")]
+def test_axonops_on_its_memberships_and_its_own_user_and_group_are_read():
+    assert cassandra_accounts_lookups(_agent(group="dba"))[-4:] == [
+        "passwd:axonops", "group:axonops", "member:cassandra:axonops", "member:axonops:dba"]
+    assert not [k for k in cassandra_accounts_lookups(_wanted()) if "axonops" in k]
+
+
+CASS = ("passwd:cassandra\tcassandra:x:9:9::/:/x\tyes", "group:cassandra\tcassandra:x:9:\tyes")
 
 
 def test_a_directory_group_axonops_is_not_in_is_refused():
-    lines = _read("passwd:cassandra\tcassandra:x:9:9::/:/x\tyes", "group:cassandra\tcassandra:x:9:\tyes",
-                  "group:dba\tdba:*:2000:\tno", "member:cassandra:axonops\tyes", "member:axonops:dba\tno", package=True)
+    lines = _read(*CASS + ("group:dba\tdba:*:2000:\tno", "member:cassandra:axonops\tyes", "member:axonops:dba\tno"),
+                  package=True)
     found = cassandra_accounts_found(lines, _agent(group="dba"))
     assert found["refused"] == [{"what": "group", "name": "dba", "var": "cassandra_axonops_cassandra_group",
-                                 "kind": "directory", "agent_group": True}]
+                                 "kind": "directory", "user": "axonops", "group": "dba", "agent_group": True}]
     assert found["members"] == ["cassandra:axonops"]
+    nodes = ["n1", "n2", "n3"]
+    assert cassandra_accounts_refusal(nodes, _nodes(found, *nodes)) == [
+        "group dba (cassandra_axonops_cassandra_group) is not in /etc/group on n1..n3",
+        "getent finds it in another source than /etc/group",
+        "user axonops is not in group dba there",
+        "the AxonOps role adds it with usermod: local users and groups only",
+        "WAY OUT  copy group dba into /etc/group on n1..n3 (getent group dba >> /etc/group, then grpconv), or set"
+        " cassandra_axonops_cassandra_group to a group of /etc/group, then run again."]
     # in it already (the role leaves it), or a group of /etc/group (usermod adds to it): nothing refused
     for member, etc in (("yes", "no"), ("no", "yes"), ("none", "yes")):
-        lines = _read("passwd:cassandra\tcassandra:x:9:9::/:/x\tyes", "group:cassandra\tcassandra:x:9:\tyes",
-                      "group:dba\tdba:*:2000:\t" + etc, "member:axonops:dba\t" + member, package=True)
+        lines = _read(*CASS + ("group:dba\tdba:*:2000:\t" + etc, "member:axonops:dba\t" + member), package=True)
         assert cassandra_accounts_found(lines, _agent(group="dba"))["refused"] == [], (member, etc)
     # AxonOps off: not read, not refused
     lines = _read("group:dba\tdba:*:2000:\tno", "passwd:cassandra\tcassandra:x:9:9::/:/x")
@@ -270,14 +281,39 @@ def test_a_directory_user_not_in_the_axonops_group_is_refused_its_way_out_as_the
         return cassandra_accounts_refusal(["n1", "n2"], _nodes(found, "n1", "n2"))
     assert refusal("none") == [
         "user dbsvc (cassandra_axonops_cassandra_user) is not in /etc/passwd on n1, n2",
-        "getent finds it: it comes from a directory (LDAP, SSSD)",
-        "it is not in group axonops",
-        "usermod cannot add it to group axonops: it changes users of /etc/passwd only",
-        "WAY OUT  make dbsvc a user of /etc/passwd on n1, n2, or create group axonops there with dbsvc in it"
-        " (groupadd -r axonops, then gpasswd -a dbsvc axonops), then run again."]
-    assert refusal("no")[-1] == ("WAY OUT  add dbsvc to group axonops on n1, n2 (gpasswd -a dbsvc axonops), or make"
-                                 " dbsvc a user of /etc/passwd on n1, n2, then run again.")
+        "getent finds it in another source than /etc/passwd",
+        "user dbsvc is not in group axonops there",
+        "the AxonOps role adds it with usermod: local users and groups only",
+        "WAY OUT  create group axonops on n1, n2 with dbsvc in it (groupadd -r axonops, then gpasswd -a dbsvc axonops),"
+        " or set cassandra_axonops_cassandra_user to a user of /etc/passwd, then run again."]
+    assert refusal("no")[-1] == (
+        "WAY OUT  add dbsvc to group axonops on n1, n2 (gpasswd -a dbsvc axonops), or set"
+        " cassandra_axonops_cassandra_user to a user of /etc/passwd, then run again.")
     assert refusal("yes") == []
+
+
+def test_the_agents_own_user_and_group_from_another_source_are_refused():
+    # (usermod needs both ends local: the agent's user or group from a directory too)
+    lines = _read(*CASS + ("passwd:axonops\taxonops:*:3000:3000::/:/x\tno", "group:axonops\taxonops:*:3000:\tno",
+                           "member:cassandra:axonops\tno", "member:axonops:cassandra\tno"), package=True)
+    found = cassandra_accounts_found(lines, _agent())
+    assert [(r["what"], r["name"], r["var"]) for r in found["refused"]] == [("group", "axonops", ""),
+                                                                           ("user", "axonops", "")]
+    lines = cassandra_accounts_refusal(["n1"], _nodes(found, "n1"))
+    assert lines[0] == "group axonops (the AxonOps agent's) is not in /etc/group on n1"
+    assert lines[4] == "user axonops (the AxonOps agent's) is not in /etc/passwd on n1"
+    assert lines[-2:] == [
+        "  copy group axonops into /etc/group on n1 (getent group axonops >> /etc/group, then grpconv)",
+        "  copy user axonops into /etc/passwd on n1 (getent passwd axonops >> /etc/passwd, then pwconv)"]
+
+
+def test_a_membership_usermod_cannot_make_is_refused_only_where_the_axonops_role_runs():
+    # (rolling_restart, stop_rack, decommission_node...: they never touch memberships)
+    lines = _read(*CASS + ("group:dba\tdba:*:2000:\tno", "member:axonops:dba\tno"), package=True)
+    hostvars = _nodes(cassandra_accounts_found(lines, _agent(group="dba")), "n1")
+    assert cassandra_accounts_refusal(["n1"], hostvars, memberships=False) == []
+    assert cassandra_accounts_refusal(["n1"], hostvars)[0].startswith("group dba ")
+    assert cassandra_accounts_ids_kept(["n1"], hostvars) == []
 
 
 def test_an_id_that_differs_is_refused_only_where_the_run_installs():
