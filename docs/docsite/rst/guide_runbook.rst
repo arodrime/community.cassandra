@@ -185,7 +185,7 @@ The import wrote the value most nodes have in ``group_vars/demo_cluster/`` and e
 upgraded).
 
 A node on a default made of other variables (here ``cassandra_log_pattern`` and
-``cassandra_log_jmx_configurator`` on ``dr-n2``) gets no line the import could remove: the import keeps every
+``cassandra_log_jmx_configurator`` on ``dr-n2``): the import cannot write that default for it, so it keeps every
 value in ``host_vars`` (its report: ``IN HOST_VARS ONLY``). To align, move the value to
 ``group_vars/demo_cluster/`` and remove it from each ``host_vars``; or remove the ``host_vars`` lines alone, and
 every node takes the default. A tie: the report's ``A TIE`` says which value it chose.
@@ -266,8 +266,10 @@ the same command with ``-e cassandra_rolling_resume=true``.
    $ ansible-playbook community.cassandra.import_cluster -e import_force=true --check --diff
 
 drift now says ``in sync`` and BETWEEN NODES has no setting left (or only those you chose to keep). The import
-reads the cluster again (``-e import_force=true``: over the inventory it wrote, ``--check``: writing nothing) and
-says ``unchanged:`` for its files: the inventory is what it would write. Warnings that apply_config prints
+reads the cluster again (``-e import_force=true``: over the inventory it wrote, ``--check``: writing nothing). A
+file edited by hand in step 4 shows as ``would write``: the same values in the import's own layout (a ``host_vars``
+file left with its comments only: removed). Run it once without ``--check --diff``: then it says ``unchanged:``.
+Warnings that apply_config prints
 (a seed count) and drift's WORTH A LOOK (a heap setting) stay until you act on them; they do not change ``in sync``.
 
 Keep doing it: drift after any hand change on a node, and before any change of the inventory.

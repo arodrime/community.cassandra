@@ -2,5 +2,6 @@ breaking_changes:
   - >-
     ``drift_fix`` - the playbook is removed. To give every node one value of a setting, run ``import_cluster``
     again (``-e import_force=true``: the value most nodes have in the cluster's ``group_vars``, the others in
-    ``host_vars``), remove by hand the ``host_vars`` lines of the nodes to align, then
-    ``apply_config --check --diff``. ``drift``'s NEXT says so once the nodes are IN SYNC (the import reads the nodes).
+    ``host_vars``; a setting its report lists IN HOST_VARS ONLY: the value moved to ``group_vars`` by hand), remove
+    by hand the ``host_vars`` lines of the nodes to align, then ``apply_config --check --diff``. ``drift``'s NEXT
+    says so once the nodes are IN SYNC (the import reads the nodes).

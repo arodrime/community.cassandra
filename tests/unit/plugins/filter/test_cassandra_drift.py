@@ -478,6 +478,11 @@ def test_the_import_named_only_when_the_nodes_were_read_and_in_sync(monkeypatch)
     assert not any("community.cassandra.import_cluster" in line for line in stopped)
     refused = cassandra_drift_screen(shown, sync, [], COMMAND, "uat", refused=["a package file not given"])
     assert not any("community.cassandra.import_cluster" in line for line in refused)
+    # (one node that differs alone, one node not compared alone)
+    for state in ({"todo": True, "files": ["cassandra.yaml"]}, {"compared": False}):
+        one = [dict(sync[0], **state)] + sync[1:]
+        lines = cassandra_drift_screen(shown, one, [], COMMAND, "uat")
+        assert not any("community.cassandra.import_cluster" in line for line in lines), state
     synced = cassandra_drift_screen(shown, sync, [], COMMAND, "uat")
     # (the cluster named: the import reads its hosts alone)
     assert any(line.endswith("import_cluster -e cassandra_hosts=uat -e import_force=true --check --diff")
