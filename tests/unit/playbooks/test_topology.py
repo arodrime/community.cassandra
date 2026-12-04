@@ -286,7 +286,7 @@ def test_preflight_notes_render_one_line_each():
     # left on a member fails its next start, so that one stays in every plan)
     assert sorted(found) == ["Going on without the nodes that did not answer", "Seed layout",
                              "Warn about a replace flag left on a member", "Warn about the JVM options",
-                             "Warn about the ids asked that the nodes keep otherwise", "Warn about them"]
+                             "Warn about the users and groups the run does not refuse", "Warn about them"]
     hostvars = {"n1": {"_cassandra_preflight_unknown": {"cassandra_sedes": "cassandra_seeds", "cassandra_x": ""}},
                 "n2": {"_cassandra_preflight_unknown": {"cassandra_sedes": "cassandra_seeds"}}}
     t = found["Warn about them"]

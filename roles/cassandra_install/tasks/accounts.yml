@@ -1,14 +1,15 @@
 ---
 # cassandra_user and cassandra_group: with cassandra_user_uid / cassandra_group_gid, created with that id before Java
-# and the packages (else the Cassandra package creates the user and the group cassandra with ids of its own). A user
-# or a group absent that nothing in the run creates, an id asked that another has or that differs from the one there
-# (on a node without the package), a directory's user or group the AxonOps role cannot add to: a stop before Java and
+# and the packages (else the Cassandra package creates the user and the group cassandra with ids of its own). An id
+# asked that another has or that is no number, and, on a node without the package (the role installs it), a user or a
+# group absent that nothing in the run creates or an id asked that differs from the one there: a stop before Java and
 # the packages (the playbooks' preflight refuses it before any change)
 - name: Read the users and groups Cassandra runs with
   ansible.builtin.import_tasks: accounts_read.yml
 
-# (an id asked that differs from the one there: refused only on a node without the Cassandra package yet, the role
-# installing it; elsewhere nothing is created, the preflight warns. An AxonOps membership: cassandra_axonops' stop)
+# (a user or a group absent, an id asked that differs from the one there: refused only on a node without the
+# Cassandra package yet, the role installing it; elsewhere nothing is created, the preflight warns. An AxonOps
+# membership: cassandra_axonops' stop)
 - name: Stop on a user or a group Cassandra cannot run with
   ansible.builtin.fail:
     msg: "{{ _said | community.cassandra.cassandra_fit | join(_nl) }}"

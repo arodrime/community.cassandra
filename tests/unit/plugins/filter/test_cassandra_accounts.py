@@ -2,7 +2,7 @@ from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_accounts import (
-    cassandra_accounts_found, cassandra_accounts_ids_kept, cassandra_accounts_lookups, cassandra_accounts_refusal)
+    cassandra_accounts_found, cassandra_accounts_warnings, cassandra_accounts_lookups, cassandra_accounts_refusal)
 
 
 def _wanted(user="cassandra", group="cassandra", uid="", gid="", users=(), groups=()):
@@ -156,8 +156,10 @@ def test_several_refusals_one_way_out_a_line():
 def test_the_package_ones_once_it_is_installed_say_so():
     found = cassandra_accounts_found(_read("passwd:cassandra\tcassandra:x:9:9::/:/x", "group:cassandra\t", package=True),
                                      _wanted())
-    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1"))[1:3] == [
-        "nothing in this run creates it", "the Cassandra package is installed there"]
+    # (a node that has the package: no run installs it, a WARNING)
+    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1")) == []
+    assert cassandra_accounts_warnings(["n1"], _nodes(found, "n1"))[1:3] == [
+        "         nothing in this run creates it", "         the Cassandra package is installed there"]
 
 
 def test_another_id_offers_the_one_there_only_when_every_node_has_it():
@@ -205,15 +207,19 @@ def test_an_empty_name_is_not_read():
 
 
 def test_an_id_asked_creates_only_before_the_package():
-    # (a node that has the package: no run creates it there, e.g. cleanup, rolling_restart; refused, the id said
+    # (a node that has the package: no run creates it there, e.g. cleanup, rolling_restart; a WARNING, the id said
     # unused, no id offered)
     found = cassandra_accounts_found(_read("group:dba\t", "gid:4000\t", "passwd:cassandra\tcassandra:x:9:9::/:/x",
                                            package=True), _wanted(group="dba", gid="4000"))
     assert found["create"] == []
-    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1")) == [
-        "group dba (cassandra_group) is not on n1", "nothing in this run creates it",
-        "the Cassandra package is installed there", "cassandra_group_gid creates it only on a node without the package",
-        "WAY OUT  create group dba on n1, or set cassandra_group to a group the nodes have, then run again."]
+    assert cassandra_accounts_refusal(["n1"], _nodes(found, "n1")) == []
+    assert cassandra_accounts_warnings(["n1"], _nodes(found, "n1"), installs=True) == [
+        "WARNING  group dba (cassandra_group) is not on n1",
+        "         nothing in this run creates it",
+        "         the Cassandra package is installed there",
+        "         cassandra_group_gid creates it only on a node without the package",
+        "         create group dba on n1, or set cassandra_group to a group the nodes",
+        "           have"]
 
 
 def test_the_largest_id_is_taken():
@@ -313,7 +319,7 @@ def test_a_membership_usermod_cannot_make_is_refused_only_where_the_axonops_role
     hostvars = _nodes(cassandra_accounts_found(lines, _agent(group="dba")), "n1")
     assert cassandra_accounts_refusal(["n1"], hostvars, memberships=False) == []
     assert cassandra_accounts_refusal(["n1"], hostvars)[0].startswith("group dba ")
-    assert cassandra_accounts_ids_kept(["n1"], hostvars) == []
+    assert cassandra_accounts_warnings(["n1"], hostvars) == []
 
 
 def test_an_id_that_differs_is_refused_only_where_the_run_installs():
@@ -323,28 +329,57 @@ def test_an_id_that_differs_is_refused_only_where_the_run_installs():
     new, old = _nodes(found(False), "n1"), _nodes(found(True), "n2")
     both = dict(new, **old)
     # a playbook that installs (create_cluster, add_node...): refused on the node without the package
-    assert cassandra_accounts_refusal(["n1", "n2"], both, ids_refused=True)[0] == (
+    assert cassandra_accounts_refusal(["n1", "n2"], both, installs=True)[0] == (
         "group dba (cassandra_group) has gid 4001 on n1")
-    assert cassandra_accounts_ids_kept(["n1", "n2"], both, ids_refused=True) == [
+    assert cassandra_accounts_warnings(["n1", "n2"], both, installs=True) == [
         "WARNING  group dba (cassandra_group) has gid 4001 on n2",
         "         cassandra_group_gid asks for 4000",
         "         an existing gid is never changed: each node keeps the one it has",
         '         set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid',
         '           asked)']
     # the others (apply_config, drift...): a WARNING on every node, nothing refused
-    assert cassandra_accounts_refusal(["n1", "n2"], both, ids_refused=False) == []
-    assert cassandra_accounts_ids_kept(["n1", "n2"], both)[0] == (
+    assert cassandra_accounts_refusal(["n1", "n2"], both, installs=False) == []
+    assert cassandra_accounts_warnings(["n1", "n2"], both)[0] == (
         "WARNING  group dba (cassandra_group) has gid 4001 on n1, n2")
-    # another refusal stays one everywhere
-    absent = cassandra_accounts_found(_read("group:dba\t", package=True), _wanted(group="dba", gid="4000"))
-    assert cassandra_accounts_refusal(["n1"], _nodes(absent, "n1"), ids_refused=False) != []
-    assert cassandra_accounts_ids_kept(["n1"], _nodes(absent, "n1")) == []
+    # another refusal (an id that is no number) stays one everywhere
+    invalid = cassandra_accounts_found(_read("passwd:cassandra\tcassandra:x:9:9::/:/x", "group:dba\tdba:x:5:",
+                                             package=True), _wanted(group="dba", gid="x1"))
+    assert cassandra_accounts_refusal(["n1"], _nodes(invalid, "n1"), installs=False) != []
+    assert cassandra_accounts_warnings(["n1"], _nodes(invalid, "n1")) == []
+
+
+def test_a_user_or_group_absent_is_refused_only_on_the_nodes_the_run_installs():
+    # (owner, 2026-12-04: rolling_restart, stop_rack, apply_config, drift... a grouped WARNING at most)
+    def found(package):
+        return cassandra_accounts_found(_read("group:dba\t", "passwd:cassandra\tcassandra:x:9:9::/:/x",
+                                              package=package), _wanted(group="dba"))
+    new, old = _nodes(found(False), "n1", "n2"), _nodes(found(True), "n3")
+    both = dict(new, **old)
+    nodes = ["n1", "n2", "n3"]
+    # a playbook that installs: refused on the new nodes, a WARNING for the one that has the package
+    assert cassandra_accounts_refusal(nodes, both, installs=True)[0] == "group dba (cassandra_group) is not on n1, n2"
+    assert cassandra_accounts_warnings(nodes, both, installs=True)[0] == (
+        "WARNING  group dba (cassandra_group) is not on n3")
+    # the others: nothing refused, one WARNING a fact, each the nodes it is on
+    assert cassandra_accounts_refusal(nodes, both, installs=False) == []
+    assert cassandra_accounts_warnings(nodes, both) == [
+        "WARNING  group dba (cassandra_group) is not on n1, n2",
+        "         nothing in this run creates it",
+        "         the Cassandra package creates the group cassandra only",
+        "         set cassandra_group_gid (the collection then creates it with that",
+        "           gid), create group dba on n1, n2, or set cassandra_group to a group",
+        "           the nodes have",
+        "WARNING  group dba (cassandra_group) is not on n3",
+        "         nothing in this run creates it",
+        "         the Cassandra package is installed there",
+        "         create group dba on n3, or set cassandra_group to a group the nodes",
+        "           have"]
 
 
 def test_the_warning_offers_the_id_there_only_when_every_node_has_it():
     def found(gid):
         return cassandra_accounts_found(_read("group:dba\tdba:x:%s:" % gid, "passwd:cassandra\tcassandra:x:9:9::/:/x",
                                               package=True), _wanted(group="dba", gid="4000"))
-    lines = cassandra_accounts_ids_kept(["n1", "n2"], dict(_nodes(found(4001), "n1"), **_nodes(found(4002), "n2")))
+    lines = cassandra_accounts_warnings(["n1", "n2"], dict(_nodes(found(4001), "n1"), **_nodes(found(4002), "n2")))
     assert lines[3] == '         set cassandra_group_gid to "" (no gid asked)' and lines[7] == lines[3], lines
     assert len([x for x in lines if x.startswith("WARNING")]) == 2

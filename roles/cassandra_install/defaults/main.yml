@@ -55,7 +55,7 @@ cassandra_install_checksums: {}
 # that install), else a WARNING; one another user or group has, or not a
 # number up to 2147483647: refused. "" (default): the one there, else the one the
 # Cassandra package creates (the user and the group cassandra only: another
-# name absent is refused before any change).
+# name absent is refused on a node the run installs, else a WARNING).
 cassandra_user_uid: ""
 cassandra_group_gid: ""
 

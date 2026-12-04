@@ -6,8 +6,8 @@ the AxonOps agent's user to), read on each node with getent (a directory's count
 cassandra_accounts_lookups: what accounts_read.yml looks up on a node.
 cassandra_accounts_found: what it found -> what is refused there, what cassandra_install creates.
 cassandra_accounts_refusal: the refusals of the nodes, a fact a line, then the way out.
-cassandra_accounts_ids_kept: the ids asked that the nodes have otherwise and that the run does not refuse (only a
-playbook that installs them refuses it): its WARNING."""
+cassandra_accounts_warnings: a user or a group absent, an id asked that the nodes have otherwise, where the run does
+not refuse it (only a playbook that installs refuses them, on the nodes it installs): its WARNING."""
 
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
@@ -243,15 +243,18 @@ def _said_directory(r, named, nodes):
                    % (r["name"], nodes, r["name"]))
 
 
-def _ids_refused(r, accounts, ids_refused, memberships="all"):
-    """Whether refusal r is refused on its node: an id asked that the node has otherwise only by a playbook that
-    installs (ids_refused) on a node without the Cassandra package yet (the user and the group are created then);
-    an AxonOps membership usermod cannot make only by one that runs the AxonOps role (memberships: "all" on every
-    node, apply_config; true on a node without the Cassandra package yet, the playbooks that install); every other
-    refusal always."""
+def _refused_here(r, accounts, installs, memberships="all"):
+    """Whether refusal r is refused on its node: a user or a group absent, or an id asked that the node has
+    otherwise, only by a playbook that installs (installs) on a node without the Cassandra package yet (the one it
+    installs: the user and the group are created then; elsewhere a WARNING, cassandra_accounts_warnings); an AxonOps
+    membership usermod cannot make only by one that runs the AxonOps role (memberships: "all" on every node,
+    apply_config; true on a node without the Cassandra package yet, the playbooks that install); every other refusal
+    always."""
     if r["kind"] == "directory":
         return memberships == "all" or (bool(memberships) and not accounts.get("package"))
-    return r["kind"] != "other" or (ids_refused and not accounts.get("package"))
+    if r["kind"] in ("other", "absent"):
+        return bool(installs) and not accounts.get("package")
+    return True
 
 
 def _refusals(nodes, hostvars, kept):
@@ -275,43 +278,48 @@ def _refusals(nodes, hostvars, kept):
 IND = " " * len("WARNING  ")  # (a WARNING's lines under its first one's text, as the preflight's other notes)
 
 
-def cassandra_accounts_ids_kept(nodes, hostvars, ids_refused=False):
-    """The nodes, their hostvars (as cassandra_accounts_refusal's) -> the WARNING of the ids asked that nodes have
-    otherwise and that the run does not refuse (ids_refused: as cassandra_accounts_refusal's), a fact a line, the
-    nodes of the same one together; none: []. e.g.
+def cassandra_accounts_warnings(nodes, hostvars, installs=False):
+    """The nodes, their hostvars (as cassandra_accounts_refusal's) -> the WARNING of what the run does not refuse
+    (installs: as cassandra_accounts_refusal's): a user or a group absent, an id asked that nodes have otherwise; a
+    fact a line, the nodes of the same one together; none: []. e.g.
     ["WARNING  group dba (cassandra_group) has gid 4001 on node1..node3",
      "         cassandra_group_gid asks for 4000",
      "         an existing gid is never changed: each node keeps the one it has",
      '         set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid',
      '           asked)'] (fitted to 79 columns)"""
-    order, found, ids = _refusals(nodes, hostvars, lambda r, a: r["kind"] == "other"
-                                  and not _ids_refused(r, a, ids_refused))
+    order, found, ids = _refusals(nodes, hostvars, lambda r, a: r["kind"] in ("other", "absent")
+                                  and not _refused_here(r, a, installs))
     lines = []
     for key, r in order:
+        nodes_said = out.nodes(found[key])
+        if r["kind"] == "absent":  # (the refusal's facts; its way out a line of its own)
+            said, fix = _said(r, nodes_said, [])
+            lines += ["WARNING  " + said[0]] + [IND + x for x in said[1:]] + [IND + fix]
+            continue
         id_name = _KINDS[r["what"]][1]
         have = sorted(set(i for i in ids.get(r["what"], []) if i))
         fix = ('set %s to "%s" (the %s it has), or to "" (no %s asked)' % (r["id_var"], have[0], id_name, id_name)
                if len(have) == 1 else 'set %s to "" (no %s asked)' % (r["id_var"], id_name))
         lines += ["WARNING  %s %s (%s) has %s %s on %s" % (r["what"], r["name"], r["var"], id_name, r["found"],
-                                                           out.nodes(found[key])),
+                                                           nodes_said),
                   IND + "%s asks for %s" % (r["id_var"], r["want"]),
                   IND + "an existing %s is never changed: each node keeps the one it has" % id_name,
                   IND + fix]
     return out.fit(lines, 79)
 
 
-def cassandra_accounts_refusal(nodes, hostvars, unchanged=False, ids_refused=True, memberships="all"):
+def cassandra_accounts_refusal(nodes, hostvars, unchanged=False, installs=True, memberships="all"):
     """The nodes, their hostvars (_cassandra_accounts: cassandra_accounts_found's) -> the lines of their refusals, a
     fact each, the nodes of the same one together; then (unchanged) that their packages were not changed; the WAY OUT
-    last (several: one a line). None refused: []. An id asked that a node has otherwise: refused only with
-    ids_refused (a playbook that installs the nodes) on a node without the Cassandra package yet; the others say it
-    with cassandra_accounts_ids_kept. An AxonOps membership usermod cannot make: refused only with memberships (as
-    _ids_refused's: a playbook that runs the AxonOps role). e.g.
+    last (several: one a line). None refused: []. A user or a group absent, an id asked that a node has otherwise:
+    refused only with installs (a playbook that installs the nodes) on a node without the Cassandra package yet; the
+    others say it with cassandra_accounts_warnings. An AxonOps membership usermod cannot make: refused only with
+    memberships (as _refused_here's: a playbook that runs the AxonOps role). e.g.
     ["group dba (cassandra_group) is not on node1..node3",
      "nothing in this run creates it", "the Cassandra package creates the group cassandra only",
      "WAY OUT  set cassandra_group_gid (the collection then creates it with that gid), create group dba on node1..node3,"
      " or set cassandra_group to a group the nodes have, then run again."]"""
-    order, found, ids = _refusals(nodes, hostvars, lambda r, a: _ids_refused(r, a, ids_refused, memberships))
+    order, found, ids = _refusals(nodes, hostvars, lambda r, a: _refused_here(r, a, installs, memberships))
     if not order:
         return []
     lines, fixes = [], []
@@ -332,4 +340,4 @@ class FilterModule(object):
         return {"cassandra_accounts_lookups": cassandra_accounts_lookups,
                 "cassandra_accounts_found": cassandra_accounts_found,
                 "cassandra_accounts_refusal": cassandra_accounts_refusal,
-                "cassandra_accounts_ids_kept": cassandra_accounts_ids_kept}
+                "cassandra_accounts_warnings": cassandra_accounts_warnings}

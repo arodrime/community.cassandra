@@ -74,9 +74,11 @@ Role Variables
   roles use (`cassandra_user`, `cassandra_group`, `cassandra_config_group`, the
   AxonOps agent's and Medusa's) that is absent and that nothing in the run
   creates (the package creates the user and the group `cassandra` only, on
-  install only) stops the role, and the playbooks' preflight refuses it
-  before any change (`--check` and `apply_config`'s compare too), naming the
-  nodes and the way out.
+  install only) stops the role on a node without the package yet, and the
+  preflight of `create_cluster`, `add_node`, `add_datacenter`,
+  `replace_node` and `topology` refuses it on the nodes they install, before
+  any change (`--check` too), naming the nodes and the way out; the other
+  playbooks, and nodes that have the package, say it in a WARNING.
 * `cassandra_packages` (default `cassandra`): package or list of packages;
   `cassandra-tools` is added unless `cassandra_install_tools` is `false`.
 * `cassandra_install_jemalloc` (default `true`): install jemalloc when

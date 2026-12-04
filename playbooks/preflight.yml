@@ -308,11 +308,12 @@
         - _cassandra_preflight_node_views | default(false) | bool
         - _cassandra_preflight_running | bool
 
-    # before any change, --check and apply_config's compare too: a user or a group Cassandra runs with that is absent
-    # and that nothing in the run creates (the package creates the user and the group cassandra only,
-    # cassandra_user_uid / cassandra_group_gid theirs), an id asked that another has, or that differs from the one
-    # there on a node this run installs (_cassandra_preflight_installs: create_cluster, add_node, add_datacenter,
-    # replace_node, topology; never changed: the files on disk carry it; elsewhere a WARNING), or, AxonOps on and the
+    # before any change, --check too: on a node this run installs (_cassandra_preflight_installs: create_cluster,
+    # add_node, add_datacenter, replace_node, topology; a node without the Cassandra package yet) a user or a group
+    # Cassandra runs with that is absent and that nothing in the run creates (the package creates the user and the
+    # group cassandra only, cassandra_user_uid / cassandra_group_gid theirs), or an id asked that differs from the one
+    # there (never changed: the files on disk carry it): elsewhere both a WARNING; an id asked that another has, or
+    # that is no number; or, AxonOps on and the
     # run applying its role (those on the nodes they install; apply_config on every node unless apply_only leaves
     # axonops out: _cassandra_preflight_axonops), a membership its usermod cannot make (a user or a group of another
     # source than /etc/passwd, /etc/group)
@@ -332,22 +333,22 @@
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
         _said: >-
           {{ ansible_play_hosts | community.cassandra.cassandra_accounts_refusal(
-               hostvars, ids_refused=_cassandra_preflight_installs | default(false) | bool,
+               hostvars, installs=_cassandra_preflight_installs | default(false) | bool,
                memberships='all' if _cassandra_preflight_axonops | default(false) | bool
                            else _cassandra_preflight_installs | default(false) | bool) }}
 
-    - name: Warn about the ids asked that the nodes keep otherwise
+    - name: Warn about the users and groups the run does not refuse
       ansible.builtin.include_role:
         name: community.cassandra.cassandra_operation
         tasks_from: note.yml
       vars:
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
-        _note: "{{ _ids_kept | join(_nl) }}"
+        _note: "{{ _accounts_warned | join(_nl) }}"
         # (not _kept: note.yml's own)
-        _ids_kept: >-
-          {{ ansible_play_hosts | community.cassandra.cassandra_accounts_ids_kept(
-               hostvars, ids_refused=_cassandra_preflight_installs | default(false) | bool) }}
-      when: _ids_kept | length > 0
+        _accounts_warned: >-
+          {{ ansible_play_hosts | community.cassandra.cassandra_accounts_warnings(
+               hostvars, installs=_cassandra_preflight_installs | default(false) | bool) }}
+      when: _accounts_warned | length > 0
       run_once: true  # (its when reads every node: once, not on each node)
 
     # before any operation (apply_config writes the config before it restarts);

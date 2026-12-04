@@ -1271,8 +1271,10 @@ They must exist on every node, or be created by the run: the Cassandra package c
 ``cassandra`` only (on install), and ``cassandra_user_uid`` / ``cassandra_group_gid`` (``cassandra_install``) create
 ``cassandra_user`` / ``cassandra_group`` with that id before the packages, on a node without them yet (e.g. a site's
 group, the same gid on every node). The preflight reads them with ``getent`` (a group from a directory, LDAP or
-sssd, counts) and refuses, before any change and under ``--check`` too, one absent that nothing in the run creates,
-an id another user or group has, or one that is not a whole number from 0 to 2147483647::
+sssd, counts) and refuses, before any change and under ``--check`` too, an id another user or group has, or one that
+is not a whole number from 0 to 2147483647, and, on the nodes ``create_cluster``, ``add_node``, ``add_datacenter``,
+``replace_node`` and ``topology`` install (without the Cassandra package yet), one absent that nothing in the run
+creates::
 
     REFUSED  users and groups  nothing was changed
       group sitegrp (cassandra_group) is not on node1..node3
@@ -1285,7 +1287,7 @@ an id another user or group has, or one that is not a whole number from 0 to 214
 An id asked that differs from the one there is never changed (files are owned by it): ``create_cluster``,
 ``add_node``, ``add_datacenter``, ``replace_node`` and ``topology`` refuse it on the nodes they install (without the
 Cassandra package yet); the other playbooks (``apply_config``, ``drift``...) and those nodes once installed say it in
-a WARNING and go on::
+a WARNING and go on, as for a user or a group absent there::
 
     WARNING  group sitegrp (cassandra_group) has gid 2000 on node1..node3
              cassandra_group_gid asks for 2001
