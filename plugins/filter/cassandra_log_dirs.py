@@ -21,18 +21,23 @@ import shlex
 FILES = {"cassandra_log_audit_dir": "audit.log", "cassandra_log_system_dir": "system.log",
          "cassandra_log_debug_dir": "debug.log"}
 LOG_DIR = "${cassandra.logdir}"
+COMMAND_WIDTH = 72  # a command of the way out, on one line at most (under its 7 columns of indent)
 # an absolute path, no shell or logback expansion left in it (role's _cassandra_config_plain_path)
 PLAIN = re.compile(r"/[^$`]*$")
 
 
-def cassandra_log_dirs(audit, system, debug, log_dir="", own=True):
+def cassandra_log_dirs(audit, system, debug, log_dir="", not_written=None):
     """The values of cassandra_log_audit_dir ('': the audit file off), cassandra_log_system_dir and
-    cassandra_log_debug_dir; log_dir: the dir ${cassandra.logdir} is ('': not known); own: logback.xml is the role's
-    template (not kept on the node, not yours) -> [[variable, path]]: the absolute paths, ${cassandra.logdir}
-    replaced when known, normalized ("/srv/audit/" -> "/srv/audit"). A value left with a ${...} is not checked
-    (another property, or a log dir not known), nor a relative one."""
-    if not own:
+    cassandra_log_debug_dir; log_dir: the dir ${cassandra.logdir} is ('': not known); not_written: the config files
+    the role does not write (kept, or your own template) -> [[variable, path]]: the absolute paths, ${cassandra.logdir}
+    replaced when known (not when cassandra-env.sh, which sets it, is not the role's), normalized ("/srv/audit/" ->
+    "/srv/audit"). None when logback.xml is not the role's. A value left with a ${...} is not checked (another
+    property, or a log dir not known), nor a relative one."""
+    not_written = list(not_written or [])
+    if "logback.xml" in not_written:
         return []
+    if "cassandra-env.sh" in not_written:
+        log_dir = ""
     out = []
     for variable, value in (("cassandra_log_audit_dir", audit), ("cassandra_log_system_dir", system),
                             ("cassandra_log_debug_dir", debug)):
@@ -61,7 +66,7 @@ def cassandra_log_dirs_to_read(dirs, made=None):
 def cassandra_log_dirs_unwritable(dirs, made, answers):
     """dirs, made: as cassandra_log_dirs_to_read; answers: the node's, one for each of its paths ({tried: the path or,
     missing, its nearest parent there; exists; rc: 0 when the account can write in it, None: not tried}) ->
-    [{variable, path, tried, exists}] of the ones the account cannot write in, or create."""
+    [{variable, path, tried, exists, dir}] of the ones the account cannot write in, or create."""
     paths = cassandra_log_dirs_to_read(dirs, made)
     out = []
     for variable, path in dirs or []:
@@ -69,7 +74,7 @@ def cassandra_log_dirs_unwritable(dirs, made, answers):
             answer = answers[paths.index(path)]
             if answer.get("rc") not in (0, None):
                 out.append({"variable": variable, "path": path, "tried": answer.get("tried", path),
-                            "exists": bool(answer.get("exists"))})
+                            "exists": bool(answer.get("exists")), "dir": bool(answer.get("dir", True))})
     return out
 
 
@@ -86,7 +91,9 @@ def log_dir_facts(found, user):
     cannot do there)."""
     lines = []
     for entry in found or []:
-        if entry["exists"]:
+        if not entry.get("dir", True):
+            lines.append("%s: %s is not a dir" % (entry["variable"], entry["tried"]))
+        elif entry["exists"]:
             lines.append("%s: %s cannot write in %s" % (entry["variable"], user, entry["path"]))
         else:
             lines += ["%s: %s is missing" % (entry["variable"], entry["path"]),
@@ -101,6 +108,8 @@ def _files(found):
 def log_dir_what(entry, user):
     """A dir the account cannot write in, in a line: "cassandra_log_audit_dir /srv/audit: missing, cassandra cannot
     create it in /srv"."""
+    if not entry.get("dir", True):
+        return "%s %s: %s is not a dir" % (entry["variable"], entry["path"], entry["tried"])
     return "%s %s: %s" % (entry["variable"], entry["path"], "%s cannot write in it" % user if entry["exists"]
                           else "missing, %s cannot create it in %s" % (user, entry["tried"]))
 
@@ -113,14 +122,26 @@ def log_dir_lost(found):
     return "Cassandra would not write %s there: %s events would be lost" % (named, "its" if len(files) == 1 else "their")
 
 
+def _command(words, paths):
+    """A command, its paths last, on one line when it fits the stop's width, else a path a line, each line but the
+    last ending with " \\" (it pastes as one command)."""
+    line = " ".join(words + paths)
+    if len(line) <= COMMAND_WIDTH:
+        return [line]
+    return [" ".join(words) + " \\"] + ["  %s \\" % p for p in paths[:-1]] + ["  " + paths[-1]]
+
+
 def log_dir_commands(found, user, group):
-    """The commands that make them dirs of the account: install -d for the missing ones (their parents too), chown
-    and chmod for the ones there (each word quoted as the shell needs it)."""
-    missing = " ".join(shlex.quote(p) for p in _unique(entry["path"] for entry in found or [] if not entry["exists"]))
-    there = " ".join(shlex.quote(p) for p in _unique(entry["path"] for entry in found or [] if entry["exists"]))
+    """The commands that make them dirs of the account (a path that is no dir: none): install -d for the missing ones
+    (their parents too, 0755 whatever root's umask), chown and chmod for the ones there; each word quoted as the shell
+    needs it."""
+    dirs = [entry for entry in found or [] if entry.get("dir", True)]
+    missing = [shlex.quote(p) for p in _unique(entry["path"] for entry in dirs if not entry["exists"])]
+    there = [shlex.quote(p) for p in _unique(entry["path"] for entry in dirs if entry["exists"])]
     user, group = shlex.quote(str(user)), shlex.quote(str(group))
-    return ((["install -d -o %s -g %s -m 0750 %s" % (user, group, missing)] if missing else [])
-            + (["chown %s:%s %s" % (user, group, there), "chmod u+rwx %s" % there] if there else []))
+    install = ["(umask", "022", "&&", "install", "-d", "-o", user, "-g", group, "-m", "0750"]
+    return ((_command(install, missing[:-1] + [missing[-1] + ")"]) if missing else [])
+            + (_command(["chown", "%s:%s" % (user, group)], there) + _command(["chmod", "u+rwx"], there) if there else []))
 
 
 def cassandra_log_dirs_refused(found, node, user, group):
@@ -129,14 +150,18 @@ def cassandra_log_dirs_refused(found, node, user, group):
     if not found:
         return []
     variables = _unique(entry["variable"] for entry in found)
+    commands = log_dir_commands(found, user, group)
     one = len(_unique(entry["path"] for entry in found)) == 1
+    set_them = "set %s to %s %s can write in, then run again." % (
+        " and ".join(variables), "a dir" if len(variables) == 1 else "dirs", user)
+    if not commands:
+        return log_dir_facts(found, user) + [log_dir_lost(found) + ".", "WAY OUT  " + set_them[0].upper() + set_them[1:]]
     return (log_dir_facts(found, user)
             + [log_dir_lost(found) + ".",
                "WAY OUT  Choose one:",
                "  1. Make %s a dir of %s on %s, then run again:" % ("it" if one else "each", user, node)]
-            + ["     " + command for command in log_dir_commands(found, user, group)]
-            + ["  2. Or set %s to %s %s can write in, then run again." % (
-                " and ".join(variables), "a dir" if len(variables) == 1 else "dirs", user)])
+            + ["     " + command for command in commands]
+            + ["  2. Or " + set_them])
 
 
 class FilterModule(object):

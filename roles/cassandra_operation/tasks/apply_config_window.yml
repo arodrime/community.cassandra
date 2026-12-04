@@ -80,6 +80,7 @@
         _cassandra_config_no_restart_warning: true
         _cassandra_config_quiet: true
         _cassandra_change_report_quiet: true
+        _cassandra_config_log_dirs_refuse: false  # (Cassandra stopped; refused by the run's compare before)
 
     - name: Note that the config is written
       ansible.builtin.set_fact:

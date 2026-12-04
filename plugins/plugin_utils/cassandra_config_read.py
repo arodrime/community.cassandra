@@ -224,21 +224,23 @@ def account(user):
 
 def log_dir(path, user):
     """A dir logback writes in, the account Cassandra runs as -> {tried: the dir, or its nearest parent there when
-    it is missing (logback creates it, and the parents missing, as that account), exists, rc: 0 when that account
-    can write in the dir tried, else not 0; None: not tried (no such account, no runuser, not root)}."""
+    it is missing (logback creates it, and the parents missing, as that account), exists, dir: it is a dir (a link to
+    one too), rc: 0 when that account can write in the dir tried, 1 when it cannot; None: not tried (no such account,
+    no runuser, not root, runuser failing: its error said, test says nothing)}."""
     tried = path
     while tried != "/" and not os.path.lexists(fs(tried)):  # (a broken link is there: logback cannot make it)
         tried = os.path.dirname(tried)
     b_tried = fs(tried)  # (bytes: any path, whatever the locale)
     test = ["test", "-d", b_tried, "-a", "-w", b_tried, "-a", "-x", b_tried]
     entry = account(user)
-    if entry is None:
-        rc = None
-    elif entry.pw_uid == os.geteuid():
-        rc = run(test)[0]
-    else:  # (as root: runuser; the mode bits miss the account's other groups and ACLs)
-        rc = run(["runuser", "-u", entry.pw_name, "--"] + test)[0] if os.geteuid() == 0 else None
-    return {"tried": tried, "exists": tried == path, "rc": rc}
+    rc = None
+    if entry is not None and entry.pw_uid == os.geteuid():
+        rc, dummy, err = run(test)
+    elif entry is not None and os.geteuid() == 0:  # (runuser: the mode bits miss the account's groups and ACLs)
+        rc, dummy, err = run(["runuser", "-u", entry.pw_name, "--"] + test)
+    if rc is not None and (rc not in (0, 1) or err.strip()):
+        rc = None  # (runuser's own failure, not test's answer)
+    return {"tried": tried, "exists": tried == path, "dir": os.path.isdir(b_tried), "rc": rc}
 
 
 def step_dirs(req):

@@ -1695,12 +1695,14 @@ argument_specs:
         description:
         - 'The dir of C(system.log) and its rolled files in C(logback.xml): the log dir by default (C(${cassandra.logdir}),
           the dir Cassandra gives logback), or a path of its own, e.g. C(/data/logs).'
+        - Checked on each node as O(cassandra_log_audit_dir) says.
       cassandra_log_debug_dir:
         type: str
         default: ${cassandra.logdir}
         description:
         - 'The dir of C(debug.log) and its rolled files in C(logback.xml): the log dir by default (C(${cassandra.logdir}),
           the dir Cassandra gives logback), or a path of its own, e.g. C(/data/logs).'
+        - Checked on each node as O(cassandra_log_audit_dir) says.
       cassandra_logback_root_extra_refs:
         type: list
         elements: str
