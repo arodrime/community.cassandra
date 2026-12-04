@@ -185,7 +185,7 @@
              '     MODE: CASSANDRA_4, UPGRADING or NONE, as read',
              '  Or let this run read it over CQL:',
              '  1. Set cassandra_cql_username and cassandra_cql_password.',
-             "  2. For a cqlsh outside root's PATH, set cassandra_cqlsh_command.",
+             "  2. For a cqlsh outside the login user's PATH, set cassandra_cqlsh_command.",
              '  3. Run this again.']) | join(_nl) }}
     quiet: true
   run_once: true

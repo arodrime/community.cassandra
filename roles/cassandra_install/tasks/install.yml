@@ -76,7 +76,7 @@
       {{ 'cassandra_cqlsh_source must be package or external, not ' ~ cassandra_cqlsh_source
          if cassandra_cqlsh_source not in ['package', 'external']
          else 'cassandra_cqlsh_source is external: set cassandra_cqlsh_command to the full path of that cqlsh (a file only'
-              ~ ' root can write, the playbooks run it as root), or set cassandra_cqlsh_source to package' }}
+              ~ ' root can write, the playbooks run it), or set cassandra_cqlsh_source to package' }}
     quiet: true
 
 - name: The Python cqlsh runs with

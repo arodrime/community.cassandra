@@ -164,7 +164,7 @@ def test_the_todo_names_the_nodes_and_the_way(tmp_path):
     assert step["nodes"] == {"broken": ["n1", "n2", "n4"], "kept": ["n1", "n2", "n4"], "quoting": ["n5"],
                              "e1": ["n1", "n2"], "e2": ["n4"], "e3": ["n5"]}
     assert step["why"] == ["{nodes:e1}: " + lib, "{nodes:e2}: cqlsh --version: exits 3 with no output",
-                           "the playbooks that read the schema run cqlsh (cassandra_cqlsh_command, as root)"]
+                           "the playbooks that read the schema run cqlsh (cassandra_cqlsh_command, as the login user)"]
     assert step["run"][1].startswith("no other cqlsh: import again without cqlsh in import_keep_hand_edits (this"
                                      " import keeps it as it is on {nodes:kept}: cassandra_cqlsh_python_manage false),"
                                      " then run {command:create}, then the same without --check --diff")

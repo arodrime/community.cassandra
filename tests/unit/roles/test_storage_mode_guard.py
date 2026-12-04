@@ -182,18 +182,19 @@ def test_the_cql_read_asks_the_node_itself_and_says_when_it_could_not():
         if password:
             variables["cassandra_cql_password"] = password
         variables["_cql"] = result
-        for name in ("_password", "_error", "_err", "_out", "_said", "_last"):
+        for name in ("_password", "_error", "_err", "_out", "_said", "_last", "_missing"):
             variables[name] = _render(say["vars"][name], **variables)
         return _render(say["ansible.builtin.debug"]["msg"], **variables)
 
-    # one fact per line within 79 columns: where cqlsh was pointed, its rc, the last line of its stderr, what tells
-    # the mode instead; no command line (232 columns in S27 f, the password masked in it)
+    # cqlsh named as what failed, with its rc; then one fact per line within 79 columns: what it read, where cqlsh
+    # was pointed, the last line of its stderr, what tells the mode instead; no command line (232 columns in S27 f,
+    # the password masked in it)
     failed = dict(failed, cmd="cqlsh 10.0.0.5 9042 --username=zorglub --password=******** --execute=SELECT 1",
                   out="")
     assert said(failed) == [
-        "WARNING  n1: the storage_compatibility_mode Cassandra runs: not read over CQL",
+        "WARNING  n1: cqlsh failed (rc 1)",
+        "  read     storage_compatibility_mode (system_views.settings)",
         "  cqlsh    on 10.0.0.5:9042",
-        "  rc       1",
         "  stderr   ModuleNotFoundError: No module named 'cqlshlib'",
         "  instead  the line it logged at its start"]
     assert said(failed, logged=False)[-2:] == [
@@ -207,24 +208,43 @@ def test_the_cql_read_asks_the_node_itself_and_says_when_it_could_not():
     lines = said(refused)
     assert lines[3] == "  stderr   Connection error: ('Unable to connect to any servers', {'10.0.0.5..."
     assert len(lines) == 5 and all(len(line) <= 79 for line in lines)
+    assert "WAY OUT" not in "\n".join(lines)  # cqlsh ran: not a path to give
     # the password never shown, in the error nor in a line cqlsh wrote
     leaky = dict(failed, msg="login as zorglub with s3cr3t refused", err="bad password s3cr3t\n")
     assert "s3cr3t" not in "\n".join(said(leaky, password="s3cr3t"))
     assert "  stderr   bad password ********" in said(leaky, password="s3cr3t")
     # a statement error with --execute (rc 2): the last line of stderr, else of stdout
     statement = dict(failed, rc=2, err="".join("e%d\n" % n for n in range(1, 8)), out="cqlsh was built against 5.0.6\n")
-    assert said(statement)[2:4] == ["  rc       2", "  stderr   e7"]
+    assert said(statement)[0] == "WARNING  n1: cqlsh failed (rc 2)"
+    assert said(statement)[3] == "  stderr   e7"
+    assert "meaning" not in "\n".join(said(statement))  # rc 2 of cqlsh itself: it started
     assert said(dict(statement, err=""))[3] == "  stdout   cqlsh was built against 5.0.6"
     # cqlsh that could not start (run_command's own error: rc 2, no output, its msg): said with what it means
     missing = {"failed": True, "rc": 2, "msg": "[Errno 2] No such file or directory: b'/usr/local/bin/cqlsh'",
                "cmd": "/usr/local/bin/cqlsh 10.0.0.5 9042 --execute=SELECT 1", "stdout": "", "stderr": ""}
-    assert said(missing)[1:-1] == [
+    way_out = "  WAY OUT  set cassandra_cqlsh_command to the full path of cqlsh on the node"
+    assert said(missing)[2:] == [
         "  cqlsh    on 10.0.0.5:9042",
-        "  rc       2",
         "  error    [Errno 2] No such file or directory: b'/usr/local/bin/cqlsh'",
-        "  meaning  that program, or the #! interpreter it names, is missing"]
-    # no answer at all: its rc said as none
-    assert said({"failed": True})[1:-1] == ["  cqlsh    on 10.0.0.5:9042", "  rc       none"]
+        "  meaning  that program, or the #! interpreter it names, is missing",
+        "  instead  the line it logged at its start",
+        way_out]
+    # ansible-core 2.19 (production, RHEL 8, cqlsh not in the PATH of root under sudo): its own text, rc 2
+    current = dict(missing, msg="Error executing command.")
+    assert said(current) == [
+        "WARNING  n1: cqlsh failed (rc 2)",
+        "  read     storage_compatibility_mode (system_views.settings)",
+        "  cqlsh    on 10.0.0.5:9042",
+        "  error    Error executing command.",
+        "  meaning  that program, or the #! interpreter it names, is missing",
+        "  instead  the line it logged at its start",
+        way_out]
+    # its other failures (rc 257: not errno 2) say no cause nor way out
+    assert "WAY OUT" not in "\n".join(said(dict(current, rc=257)))
+    # no answer at all: no rc to say
+    assert said({"failed": True})[:3] == [
+        "WARNING  n1: cqlsh failed", "  read     storage_compatibility_mode (system_views.settings)",
+        "  cqlsh    on 10.0.0.5:9042"]
     # a long host name: within 79 columns too
     base["inventory_hostname"] = "cassandra-prod-eu-west-node-001.example.internal"
     assert all(len(line) <= 79 for line in said(missing))
@@ -355,7 +375,7 @@ def test_unsure_says_what_could_not_be_read_and_the_way_out():
         "     MODE: CASSANDRA_4, UPGRADING or NONE, as read",
         "  Or let this run read it over CQL:",
         "  1. Set cassandra_cql_username and cassandra_cql_password.",
-        "  2. For a cqlsh outside root's PATH, set cassandra_cqlsh_command.",
+        "  2. For a cqlsh outside the login user's PATH, set cassandra_cqlsh_command.",
         "  3. Run this again."]
     # one line per fact: none longer than a terminal's
     assert max(len(line) for line in msg if not line.startswith("  n")) <= 120

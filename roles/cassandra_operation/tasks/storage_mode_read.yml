@@ -172,38 +172,47 @@
     cqlsh_port: "{{ cassandra_native_transport_port | default(9042) }}"
     ssl: "{{ _cassandra_storage_mode_cql_ssl }}"
     username: "{{ cassandra_cql_username | default(omit, true) }}"
-    cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside root's PATH, e.g. a virtualenv)
+    cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside the PATH, e.g. a virtualenv)
     password: "{{ cassandra_cql_password | default(omit, true) }}"
+  become: false  # cqlsh as the login user (its PATH, its ~/.cassandra), not root
+  vars:
+    ansible_become: false  # an inventory ansible_become beats the become keyword
   register: cassandra_storage_mode_cql
   failed_when: false
   changed_when: false
   check_mode: false  # a SELECT
   when: "'running=yes' in cassandra_storage_mode_read.stdout_lines"
 
-# once a run per node (the read runs again before each write and restart): what failed, one fact per line within
-# 79 columns: where cqlsh was pointed, its exit code, the error of a command that could not start (the program or
-# the interpreter of its #! line missing: rc 2, no output), the last line of its standard error (else of its
-# output) cut to one line, the password never shown (no command line), then what tells the mode instead
+# once a run per node (the read runs again before each write and restart): cqlsh failed, with its exit code, then
+# one fact per line within 79 columns: what it read, where cqlsh was pointed, the error of a command that could not
+# start (the program or the interpreter of its #! line missing: rc 2, no output; its way out: the full path of cqlsh),
+# the last line of its standard error (else of its output) cut to one line, the password never shown (no command
+# line), then what tells the mode instead
 - name: Say that the mode Cassandra runs was not read over CQL
   ansible.builtin.debug:
     msg: "{{ _warning }}"
   vars:
     cassandra_output: true  # its msg as is (ops callback)
     _warning: >-
-      {{ (['WARNING  ' ~ inventory_hostname ~ ': the storage_compatibility_mode Cassandra runs: not read over CQL',
+      {{ (['WARNING  ' ~ inventory_hostname ~ ': cqlsh failed' ~ (' (rc ' ~ _cql.rc ~ ')' if _cql.rc is defined else ''),
+           '  read     storage_compatibility_mode (system_views.settings)',
            '  cqlsh    on ' ~ _cassandra_storage_mode_cql_host ~ ':' ~ cassandra_native_transport_port | default(9042)
-           ~ (' with TLS' if _cassandra_storage_mode_cql_ssl | bool else ''),
-           '  rc       ' ~ _cql.rc | default('none')]
+           ~ (' with TLS' if _cassandra_storage_mode_cql_ssl | bool else '')]
           + (['  error    ' ~ _error] if _error not in ['', 'module execution failed'] else [])
-          + (['  meaning  that program, or the #! interpreter it names, is missing']
-             if _error is match('.Errno 2. No such file or directory') else [])
+          + (['  meaning  that program, or the #! interpreter it names, is missing'] if _missing | bool else [])
           + (['  ' ~ _last[0] ~ '   ' ~ _last[1] | truncate(68, true, '...', 0)] if _last else [])
           + (['  instead  the line it logged at its start']
              if cassandra_storage_mode_read.stdout_lines | select('match', '^logged=') | list
              else ['  logged   nothing since its start',
-                   '  instead  its cassandra.yaml, unless the file changed since that start']))
+                   '  instead  its cassandra.yaml, unless the file changed since that start'])
+          + (['  WAY OUT  set cassandra_cqlsh_command to the full path of cqlsh on the node'] if _missing | bool else []))
          | community.cassandra.cassandra_fit }}
     _cql: "{{ cassandra_storage_mode_cql }}"
+    # the command could not start (errno 2 of its exec: the program, or the #! interpreter it names, missing):
+    # ansible-core 2.19 says "Error executing command." with rc 2, 2.16 the errno's text
+    _missing: >-
+      {{ _error is match('.Errno 2. No such file or directory')
+         or (_error == 'Error executing command.' and _cql.rc | default('') | string == '2') }}
     _password: "{{ cassandra_cql_password | default('', true) | string }}"
     # the module's error, then the last line cqlsh wrote: ["stderr", line], else ["stdout", line] when only its
     # standard output has one (blank lines and its notes on a password on the command line left out); the password

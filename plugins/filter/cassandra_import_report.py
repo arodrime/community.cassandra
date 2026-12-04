@@ -1212,9 +1212,9 @@ def cassandra_import_cqlsh_todo(nodes, hostvars, keep_hand_edits=False):
             "title": "Make cqlsh start on {nodes:broken}", "nodes": nodes_of,
             "commands": {"create": {"playbook": "create_cluster", "extra": ["--check", "--diff"]}},
             "why": [row for row in rows if not re.search(": " + CQLSH_SPLIT, row)]
-            + ["the playbooks that read the schema run cqlsh (cassandra_cqlsh_command, as root)"],
+            + ["the playbooks that read the schema run cqlsh (cassandra_cqlsh_command, as the login user)"],
             "run": ["a cqlsh installed elsewhere on the nodes (e.g. a virtualenv): set cassandra_cqlsh_command: <its full"
-                    " path> in group_vars (the playbooks run it as root: a file only root can write)",
+                    " path> in group_vars (the playbooks run it: a file only root can write)",
                     "no other cqlsh: " + keep_again + "run {command:create}, then the same without --check --diff: on a"
                     " running cluster it installs what is missing (a Python cqlsh runs with, the cqlshlib of the package"
                     " linked into it) and writes what differs from the inventory (its --check --diff above shows it)"],

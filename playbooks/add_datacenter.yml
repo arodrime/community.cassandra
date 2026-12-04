@@ -230,8 +230,11 @@
         cqlsh_host: "{{ hostvars[inventory_hostname] | community.cassandra.cassandra_cql_host }}"  # (what Cassandra binds: cassandra_cql.py)
         cqlsh_port: "{{ hostvars[inventory_hostname].cassandra_native_transport_port | default(9042) }}"
         username: "{{ cassandra_cql_username | default(omit, true) }}"
-        cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside root's PATH, e.g. a virtualenv)
+        cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside the PATH, e.g. a virtualenv)
         password: "{{ cassandra_cql_password | default(omit, true) }}"
+      become: false  # cqlsh as the login user (its PATH, its ~/.cassandra), not root
+      vars:
+        ansible_become: false  # an inventory ansible_become beats the become keyword
       loop: "{{ cassandra_new_dc_alter }}"
       run_once: true
 

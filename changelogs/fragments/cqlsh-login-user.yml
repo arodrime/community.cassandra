@@ -1,0 +1,4 @@
+---
+bugfixes:
+- "cassandra_operation and the playbooks that read the schema over CQL (add_datacenter, decommission_node, remove_datacenter, remove_dead_node, rolling_restart, stop_rack, import_cluster's CQL login check) - cqlsh runs as the user Ansible logs in as, not root: under sudo, root's PATH may have no cqlsh where the login user's has one (``Error executing command.``, rc 2). ``cassandra_cqlsh_command`` still gives a cqlsh outside that PATH."
+- "cassandra_operation - the warning of a storage_compatibility_mode not read over CQL now leads with ``cqlsh failed (rc N)``, says what it read on its own line, and, when cqlsh could not start (rc 2), says the way out: ``cassandra_cqlsh_command``. decommission_node's refusal and import_cluster's login check name cqlsh the same way, rc 2 ``Error executing command.`` read as cqlsh not found."

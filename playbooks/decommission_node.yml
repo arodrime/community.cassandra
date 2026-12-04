@@ -125,9 +125,12 @@
             cqlsh_host: "{{ hostvars[_staying[0]] | community.cassandra.cassandra_cql_host }}"  # (what Cassandra binds: cassandra_cql.py)
             cqlsh_port: "{{ hostvars[_staying[0]].cassandra_native_transport_port | default(9042) }}"
             username: "{{ cassandra_cql_username | default(omit, true) }}"
-            cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside root's PATH, e.g. a virtualenv)
+            cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside the PATH, e.g. a virtualenv)
             password: "{{ cassandra_cql_password | default(omit, true) }}"
             debug: true
+          become: false  # cqlsh as the login user (its PATH, its ~/.cassandra), not root
+          vars:
+            ansible_become: false  # an inventory ansible_become beats the become keyword
           delegate_to: "{{ _staying[0] }}"
           run_once: true
           register: cassandra_decommission_keyspaces
@@ -153,9 +156,10 @@
               {{ ([_staying[0] ~ ' refused the CQL login (CQL authentication is on): check cassandra_cql_username and'
                    ~ ' cassandra_cql_password (e.g. group_vars/' ~ lookup('community.cassandra.cassandra_hosts')
                    ~ '/secrets.yml, vaulted).'] if _err is search(_login_refused)
-                  else ["The keyspaces' replication could not be read with cqlsh on " ~ _staying[0] ~ ' (' ~ _why
-                        ~ '): check that Cassandra runs there and takes CQL connections, then run this again.'])
-                 if _err
+                  else ['cqlsh failed on ' ~ _staying[0] ~ ' (' ~ _why ~ "): the keyspaces' replication not read;"
+                        ~ (' cassandra_cqlsh_command gives the full path of cqlsh there.' if _missing | bool
+                           else ' check that Cassandra runs there and takes CQL connections, then run this again.')])
+                 if _err or _missing | bool
                  else _msg if _once | bool
                              or _msg | first is search('(^|\W)' ~ inventory_hostname | regex_escape ~ '(\W|$)')
                  else [inventory_hostname ~ ': ' ~ _msg | first] + _msg[1:] }}
@@ -168,7 +172,13 @@
             _login_refused: "requires authentication|AuthenticationFailed|Bad credentials|username and/or password are incorrect"
             _why: >-
               {{ 'no connection' if _err is search('Unable to connect|Connection refused|timed out|NoHostAvailable')
-                 else _err.splitlines() | last | truncate(200) }}
+                 else _err.splitlines() | last | truncate(200) if _err
+                 else 'rc 2: the program, or the #! interpreter it names, is missing' }}
+            # cqlsh could not start (errno 2 of its exec, no output): "Error executing command." on ansible-core 2.19
+            _missing: >-
+              {{ not _err and ansible_failed_task.action | default('') is search('cassandra_cqlsh$')
+                 and ansible_failed_result.rc | default('') | string == '2'
+                 and ansible_failed_result.msg | default('') is match('Error executing command|.Errno 2. No such file') }}
 
         # nothing changed yet, under --check or not; each refusal once (a run_once check refuses every node)
         - name: Stop here

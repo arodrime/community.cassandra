@@ -96,11 +96,19 @@ def test_a_cql_login_refused_by_its_cause_no_driver_dump():
     # another cqlsh failure: its cause, then what to check
     said = refusal({"msg": "module execution failed", "err": "Connection error: ('Unable to connect to any servers', "
                                                              "{'10.0.0.1:9042': ConnectionRefusedError(111)})"})
-    assert said == ["The keyspaces' replication could not be read with cqlsh on n1 (no connection): check that Cassandra"
+    assert said == ["cqlsh failed on n1 (no connection): the keyspaces' replication not read; check that Cassandra"
                     " runs there and takes CQL connections, then run this again."]
     said = refusal({"msg": "module execution failed", "err": "Using ssl: False\nSyntaxException: line 1:7 no viable"})
-    assert said == ["The keyspaces' replication could not be read with cqlsh on n1 (SyntaxException: line 1:7 no viable):"
+    assert said == ["cqlsh failed on n1 (SyntaxException: line 1:7 no viable): the keyspaces' replication not read;"
                     " check that Cassandra runs there and takes CQL connections, then run this again."]
+    # cqlsh that could not start (ansible-core 2.19: rc 2, "Error executing command.", no output): named, its way out
+    cqlsh = {"action": "community.cassandra.cassandra_cqlsh", "name": "Read the keyspaces' replication from a node that stays"}
+    missing = {"msg": "Error executing command.", "rc": 2, "err": ""}
+    assert refusal(missing, task=cqlsh) == [
+        "cqlsh failed on n1 (rc 2: the program, or the #! interpreter it names, is missing): the keyspaces' replication"
+        " not read; cassandra_cqlsh_command gives the full path of cqlsh there."]
+    # the same error of another task (a command not found): not cqlsh's
+    assert refusal(missing, task={"action": "ansible.builtin.command", "name": "x"}) == ["n3: Error executing command."]
 
 
 def test_the_node_named_when_the_message_does_not():

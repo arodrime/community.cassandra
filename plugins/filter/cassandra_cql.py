@@ -70,21 +70,23 @@ def _login_why(err, rc, node, host, port, user, command):
     quote the login)."""
     if re.search(_UNREACHED, err):
         return "cqlsh could not reach %s port %s from %s" % (host, port, node)
-    # the program run: not found only when the error names it (cqlsh ran and missed another file: not this)
+    # the program run: not found only when the error names it (cqlsh ran and missed another file: not this), or
+    # when its exec failed with errno 2 (rc 2, "Error executing command.": what ansible-core 2.19 says of it)
     cqlsh = (command.split() or ["cqlsh"])[0]
     name = re.escape(os.path.basename(cqlsh))
-    if re.search("No such file or directory: b?'([^']*/)?" + name + "'|(^|[ /])" + name + ": (command )?not found", err):
+    if (re.search("No such file or directory: b?'([^']*/)?" + name + "'|(^|[ /])" + name + ": (command )?not found", err)
+            or (str(rc) == "2" and "Error executing command." in err)):
         if cqlsh == "cqlsh":
-            return "no cqlsh in the PATH of root on %s: cassandra_cqlsh_command gives the full path of one" % node
+            return "no cqlsh in the PATH of the login user on %s: cassandra_cqlsh_command gives the full path of one" % node
         return "%s not found on %s (cassandra_cqlsh_command): give the full path of a cqlsh there" % (cqlsh, node)
-    # its error is not quoted (it could hold the login): the same command as root shows it
-    see = "; to see its error, run as root on %s: %s %s %s -u %s" % (node, command, host, port, user)
+    # its error is not quoted (it could hold the login): the same command as the login user shows it
+    see = "; to see its error, run as the login user on %s: %s %s %s -u %s" % (node, command, host, port, user)
     # the interpreter env did not find for the cqlsh script (/usr/bin/env: 'python3': No such file or directory)
     interpreter = (re.findall("/env: '?([^': ]+)'?: No such file or directory", err) + [""])[0]
     if interpreter:
         return "cqlsh failed on %s: no %s for its first line (#! /usr/bin/env %s)%s" % (node, interpreter, interpreter, see)
     if re.search("No such file or directory|FileNotFoundError", err):
-        return "cqlsh failed on %s: it could not open a file it needs as root (cqlshrc, certificate...)%s" % (node, see)
+        return "cqlsh failed on %s: it could not open a file it needs (cqlshrc, certificate...)%s" % (node, see)
     if re.search("No module named|ImportError|ModuleNotFoundError", err):
         return "cqlsh failed on %s: its Python could not load a module it needs%s" % (node, see)
     return "cqlsh failed on %s (exit code %s)%s" % (node, rc, see)

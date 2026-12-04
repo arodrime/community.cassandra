@@ -7,10 +7,13 @@
     # as the operations log in (keyspaces.yml): what works here works for them
     cqlsh_host: "{{ _cassandra_cql_login_host }}"
     cqlsh_port: "{{ _cassandra_cql_login_port | default(9042) }}"
-    cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside root's PATH, e.g. a virtualenv)
+    cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside the PATH, e.g. a virtualenv)
     username: "{{ _cassandra_cql_try_user }}"
     password: "{{ _cassandra_cql_try_password }}"
     debug: true  # its error, to tell a refused login from a node cqlsh can't reach
+  become: false  # cqlsh as the login user (its PATH, its ~/.cassandra), not root
+  vars:
+    ansible_become: false  # an inventory ansible_become beats the become keyword
   delegate_to: "{{ _cassandra_cql_login_from }}"
   # on that node: the import's play is connection: local, which a node with no ansible_connection of its own
   # would inherit (cqlsh then run on the controller). A keyword, not an ansible_connection var: a delegated

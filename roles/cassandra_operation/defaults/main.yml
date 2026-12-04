@@ -131,7 +131,7 @@ cassandra_clock_check: true
 # decommission), when authentication is on
 cassandra_cql_username: ""
 cassandra_cql_password: ""
-# the cqlsh those checks run (as root, its PATH: /usr/bin, /bin...): the full path
+# the cqlsh those checks run (as the login user, not root: its PATH): the full path
 # of one elsewhere, e.g. a virtualenv's bin/cqlsh
 cassandra_cqlsh_command: cqlsh
 

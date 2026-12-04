@@ -1,8 +1,9 @@
 from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
-# Every cqlsh the collection runs on a node takes cassandra_cqlsh_command: a cqlsh outside root's PATH (a
-# virtualenv's bin/cqlsh) reaches every one of them, none left on the bare "cqlsh".
+# Every cqlsh the collection runs on a node takes cassandra_cqlsh_command: a cqlsh outside the PATH (a
+# virtualenv's bin/cqlsh) reaches every one of them, none left on the bare "cqlsh". Each runs as the user Ansible
+# logs in as, not root (production, RHEL 8: root's PATH under sudo had no cqlsh, the login user's had one).
 
 import glob
 import os
@@ -15,16 +16,22 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..", "..")
 MODULE = "community.cassandra.cassandra_cqlsh"
 
 
-def _calls(node):
-    """Each cassandra_cqlsh call in a loaded YAML file, blocks and plays included."""
+def _tasks(node):
+    """Each task (a dict) that calls cassandra_cqlsh in a loaded YAML file, blocks and plays included."""
     if isinstance(node, dict):
         if MODULE in node:
-            yield node[MODULE]
+            yield node
         for value in node.values():
-            yield from _calls(value)
+            yield from _tasks(value)
     elif isinstance(node, list):
         for item in node:
-            yield from _calls(item)
+            yield from _tasks(item)
+
+
+def _calls(node):
+    """Each cassandra_cqlsh call (its arguments) in a loaded YAML file."""
+    for task in _tasks(node):
+        yield task[MODULE]
 
 
 def test_every_cqlsh_call_takes_the_command():
@@ -51,7 +58,7 @@ def test_no_cqlsh_names_the_variable():
     # the import's TODO when its login check finds no cqlsh: where to say where it is
     why = _why(rc=2, msg="[Errno 2] No such file or directory: b'cqlsh'")
     # (what was observed only: where it was looked for, not a guess of where it is)
-    assert why == "no cqlsh in the PATH of root on n1: cassandra_cqlsh_command gives the full path of one"
+    assert why == "no cqlsh in the PATH of the login user on n1: cassandra_cqlsh_command gives the full path of one"
     assert "virtualenv" not in why
 
 
@@ -69,23 +76,29 @@ def _why(err="", msg="", rc=1, command=None):
 
 
 def test_not_found_only_when_cqlsh_itself_is_missing():
-    no_path = "no cqlsh in the PATH of root on n1: cassandra_cqlsh_command gives the full path of one"
+    no_path = "no cqlsh in the PATH of the login user on n1: cassandra_cqlsh_command gives the full path of one"
     # exit code 127 alone is no cause (a cqlsh script whose interpreter is missing gives it too)
-    see_default = "; to see its error, run as root on n1: cqlsh 10.0.0.1 9142 -u alice"
+    see_default = "; to see its error, run as the login user on n1: cqlsh 10.0.0.1 9142 -u alice"
     assert _why(rc=127, err="/usr/bin/env: 'python3': No such file or directory") == (
         "cqlsh failed on n1: no python3 for its first line (#! /usr/bin/env python3)" + see_default)
     assert _why(rc=127, err="something else") == "cqlsh failed on n1 (exit code 127)" + see_default
     assert _why(rc=2, msg="[Errno 2] No such file or directory: b'cqlsh'") == no_path
+    # ansible-core 2.19: its exec's errno 2 as rc 2 and "Error executing command.", no file named (production)
+    assert _why(rc=2, msg="Error executing command.") == no_path
+    assert _why(rc=257, msg="Error executing command.") == "cqlsh failed on n1 (exit code 257)" + see_default
+    assert _why(rc=2, err="SyntaxException: line 1:7 no viable") == "cqlsh failed on n1 (exit code 2)" + see_default
     assert _why(err="sudo: cqlsh: command not found") == no_path
     venv = "/opt/cqlsh/bin/cqlsh"
     assert _why(rc=2, msg="[Errno 2] No such file or directory: b'%s'" % venv, command=venv) == (
         "%s not found on n1 (cassandra_cqlsh_command): give the full path of a cqlsh there" % venv)
+    assert _why(rc=2, msg="Error executing command.", command=venv) == (
+        "%s not found on n1 (cassandra_cqlsh_command): give the full path of a cqlsh there" % venv)
     # cqlsh ran (a virtualenv's, found) and missed another file: not "not found", its text not quoted
-    see = "; to see its error, run as root on n1: %s 10.0.0.1 9142 -u alice" % venv
+    see = "; to see its error, run as the login user on n1: %s 10.0.0.1 9142 -u alice" % venv
     secret = "Pa55w0rd"
     why = _why(err="Traceback ...\nFileNotFoundError: [Errno 2] No such file or directory: '/root/.cassandra/%s.pem'"
                % secret, command=venv)
-    assert why == "cqlsh failed on n1: it could not open a file it needs as root (cqlshrc, certificate...)" + see
+    assert why == "cqlsh failed on n1: it could not open a file it needs (cqlshrc, certificate...)" + see
     assert secret not in why
     assert _why(err="ModuleNotFoundError: No module named 'cassandra'", command=venv) == (
         "cqlsh failed on n1: its Python could not load a module it needs" + see)
@@ -125,6 +138,27 @@ def test_the_cql_login_runs_on_the_node():
     with open(os.path.join(ROOT, "roles", "cassandra_operation", "tasks", "cql_login_try.yml")) as f:
         task = next(t for t in yaml.safe_load(f) if MODULE in t)
     assert task["delegate_to"] == "{{ _cassandra_cql_login_from }}"
-    assert "vars" not in task  # templated in the node's variables, without localhost's facts
+    # no templated vars (templated in the node's variables, without localhost's facts): only the literal become
+    assert task["vars"] == {"ansible_become": False}
     assert task["connection"] == (
         "{{ hostvars[_cassandra_cql_login_from].ansible_connection | default('ssh') }}")
+
+
+def test_every_cqlsh_call_runs_as_the_login_user():
+    # not root (production, RHEL 8, a login user with sudo: cqlsh not in root's PATH, rc 2 "Error executing command."):
+    # the login user's PATH and ~/.cassandra, as cqlsh run by hand there. The keyword, and the variable, which an
+    # inventory ansible_become=true would beat otherwise
+    files = glob.glob(os.path.join(ROOT, "playbooks", "*.yml")) + glob.glob(
+        os.path.join(ROOT, "roles", "*", "tasks", "*.yml"))
+    found = []
+    for path in files:
+        with open(path) as f:
+            for task in _tasks(yaml.safe_load(f)):
+                found.append(os.path.relpath(path, ROOT))
+                assert task.get("become") is False, path
+                assert (task.get("vars") or {}).get("ansible_become") is False, path
+    assert sorted(found) == sorted(
+        ["roles/cassandra_operation/tasks/%s.yml" % n for n in ("storage_mode_read", "cql_login_try", "keyspaces")]
+        + ["playbooks/%s.yml" % n for n in ("decommission_node", "rolling_restart", "stop_rack", "add_datacenter",
+                                            "remove_dead_node", "remove_datacenter")])
+

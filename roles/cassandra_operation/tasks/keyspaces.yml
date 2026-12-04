@@ -10,14 +10,16 @@
     cqlsh_host: "{{ hostvars[_from] | community.cassandra.cassandra_cql_host }}"  # (what Cassandra binds: cassandra_cql.py)
     cqlsh_port: "{{ hostvars[_from].cassandra_native_transport_port | default(9042) }}"
     username: "{{ cassandra_cql_username | default(omit, true) }}"
-    cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside root's PATH, e.g. a virtualenv)
+    cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside the PATH, e.g. a virtualenv)
     password: "{{ cassandra_cql_password | default(omit, true) }}"
     debug: true
+  become: false  # cqlsh as the login user (its PATH, its ~/.cassandra), not root
   delegate_to: "{{ _from }}"
   register: cassandra_keyspaces_cqlsh
   changed_when: false
   check_mode: false  # a SELECT: --check plans with the real replication too
   vars:
+    ansible_become: false  # an inventory ansible_become beats the become keyword
     _from: "{{ cassandra_keyspaces_from | default(inventory_hostname) }}"
 
 - name: Keep the replication
