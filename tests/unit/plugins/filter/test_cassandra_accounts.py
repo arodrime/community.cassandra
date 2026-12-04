@@ -394,3 +394,18 @@ def test_the_warning_offers_the_id_there_only_when_every_node_has_it():
     lines = cassandra_accounts_warnings(["n1", "n2"], dict(_nodes(found(4001), "n1"), **_nodes(found(4002), "n2")))
     assert lines[3] == '         set cassandra_group_gid to "" (no gid asked)' and lines[7] == lines[3], lines
     assert len([x for x in lines if x.startswith("WARNING")]) == 2
+
+
+def test_a_name_two_parts_use_is_refused_where_either_runs():
+    # (audit: one group for the AxonOps agent and Medusa, the run touching Medusa only: refused, not skipped)
+    wanted = _wanted(groups=[["cassandra_axonops_cassandra_group", "monitor", "axonops"],
+                             ["cassandra_medusa_config_group", "monitor", "medusa"]])
+    wanted.update({"axonops": True, "medusa": True})
+    found = cassandra_accounts_found(_read(*CASS + ("group:monitor\t", "member:axonops:monitor\tnone",
+                                                    "member:cassandra:axonops\tyes"), package=True), wanted)
+    assert [(r["name"], r["part"]) for r in found["refused"]] == [("monitor", "axonops,medusa")]
+    hostvars = _nodes(found, "n1")
+    for writes in ({"core": "all", "medusa": "all"}, {"core": "all", "axonops": "all"}):
+        assert cassandra_accounts_refusal(["n1"], hostvars, writes=writes)[0].startswith("group monitor "), writes
+    assert cassandra_accounts_refusal(["n1"], hostvars, writes={"core": "all"}) == []
+    assert cassandra_accounts_warnings(["n1"], hostvars, writes={"core": "all"}) == []

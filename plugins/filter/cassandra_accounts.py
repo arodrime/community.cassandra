@@ -42,6 +42,15 @@ def _names(wanted, kind):
     return names
 
 
+def _parts(wanted, kind, name):
+    """The parts of the run that write as name (every variable naming it, its role on), e.g. "core,medusa"."""
+    parts = set()
+    for entry in wanted.get(kind + "s") or []:
+        if str(entry[1]) == name and not (len(entry) > 2 and not _on(wanted.get(entry[2]))):
+            parts.add(_part(entry[0]))
+    return ",".join(sorted(parts))
+
+
 def _part(variable):
     """The part of the run that writes as a name, by the variable that names it: the AxonOps agent's (axonops),
     Medusa's (medusa), else Cassandra's own config and service (core)."""
@@ -173,7 +182,7 @@ def cassandra_accounts_found(lines, wanted):
             asked, mine = _asked(wanted, kind)
             id_var = _KINDS[kind][2] if name == mine and (not package or asked != "") else ""
             refused.append({"what": kind, "name": name, "var": var, "id_var": id_var, "kind": "absent",
-                            "package": package, "part": _part(var)})
+                            "package": package, "part": _parts(wanted, kind, name)})
     for kind, name, var, user, group in _agent_pairs(wanted):
         member = members.get("%s:%s" % (user, group), "")
         if member == "yes":
@@ -266,8 +275,8 @@ def _refused_here(r, accounts, installs, writes):
     - every other refusal always.
     The others: a WARNING (cassandra_accounts_warnings)."""
     if r["kind"] in ("absent", "directory"):
-        scope = (writes or {}).get(r.get("part", "core"))
-        return scope == "all" or (bool(scope) and not accounts.get("package"))
+        scopes = [(writes or {}).get(part) for part in r.get("part", "core").split(",")]
+        return "all" in scopes or (any(scopes) and not accounts.get("package"))
     if r["kind"] == "other":
         return bool(installs) and not accounts.get("package")
     return True
@@ -306,8 +315,9 @@ def cassandra_accounts_warnings(nodes, hostvars, installs=False, writes=None):
      '         set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid',
      '           asked)'] (fitted to 79 columns)"""
     def warned(r, accounts):
-        if r["kind"] == "absent" and r.get("part", "core") != "core" and not (writes or {}).get(r["part"]):
-            return False  # (a part the run does not touch)
+        parts = r.get("part", "core").split(",")
+        if r["kind"] == "absent" and "core" not in parts and not [p for p in parts if (writes or {}).get(p)]:
+            return False  # (parts the run does not touch)
         return r["kind"] in ("other", "absent") and not _refused_here(r, accounts, installs, writes)
     order, found, ids = _refusals(nodes, hostvars, warned)
     lines = []

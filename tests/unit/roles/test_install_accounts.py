@@ -15,7 +15,7 @@ import yaml
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_accounts import cassandra_accounts_lookups
 from ansible_collections.community.cassandra.tests.unit.helpers import (
-    LOCAL, fake_command, path_with, render_as_given, run_playbook, trusted)
+    LOCAL, fake_command, path_with, render_as_given, render_with, run_playbook, trusted)
 from ansible_collections.community.cassandra.tests.unit.task_files import load_tasks
 
 TOP = os.path.join(os.path.dirname(__file__), "..", "..", "..")
@@ -546,8 +546,15 @@ def test_the_playbooks_say_whether_they_install_and_what_they_write_as_the_accou
         assert preflight_vars(name)["_cassandra_preflight_writes"] == {"core": "all"}, name
     writes = preflight_vars("apply_config")["_cassandra_preflight_writes"]
     assert writes["core"] == "all", writes
-    assert "_cassandra_apply_config_compare_only" in writes["axonops"] and "'axonops' in" in writes["axonops"], writes
-    assert "'medusa' in" in writes["medusa"] and "compare_only" not in writes["medusa"], writes
+
+    def rendered(**variables):
+        return dict((part, render_with(writes[part], variables).strip()) for part in ("axonops", "medusa"))
+    assert rendered() == {"axonops": "all", "medusa": "all"}
+    assert rendered(apply_only="config") == {"axonops": "", "medusa": ""}
+    assert rendered(apply_only="medusa,axonops") == {"axonops": "all", "medusa": "all"}
+    # drift's compare: every part whatever apply_only says (audit: -e apply_only=config left in an extra-vars file,
+    # Medusa's compare failed on chgrp); its AxonOps memberships are not made
+    assert rendered(_cassandra_apply_config_compare_only=True, apply_only="config") == {"axonops": "", "medusa": "all"}
     for name in ("rolling_restart", "rolling_reboot", "decommission_node", "cleanup", "stop_rack", "sync_clocks",
                  "reset_node", "move_node", "remove_dead_node", "remove_datacenter"):
         assert not set(preflight_vars(name)) & {"_cassandra_preflight_installs", "_cassandra_preflight_writes"}, name

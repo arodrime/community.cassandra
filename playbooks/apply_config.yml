@@ -18,14 +18,16 @@
   vars:
     _cassandra_notes_in_plan: true  # the checks' WARNING lines in the plan, before the question
     # it writes the config as its user and group, the AxonOps agent's and Medusa's as theirs (each unless apply_only
-    # leaves it out; drift's compare compares them so, --check too, the AxonOps memberships aside): one absent, or an
-    # AxonOps membership usermod cannot make, refused on every node
+    # leaves it out; drift's compare compares every part so, whatever apply_only says, --check too, the AxonOps
+    # memberships aside): one absent, or an AxonOps membership usermod cannot make, refused on every node
     _cassandra_preflight_writes:
       core: all
       axonops: >-
         {{ 'all' if not _cassandra_apply_config_compare_only | default(false) | bool
                    and 'axonops' in (apply_only | default('') | community.cassandra.cassandra_apply_only).parts else '' }}
-      medusa: "{{ 'all' if 'medusa' in (apply_only | default('') | community.cassandra.cassandra_apply_only).parts else '' }}"
+      medusa: >-
+        {{ 'all' if _cassandra_apply_config_compare_only | default(false) | bool
+                   or 'medusa' in (apply_only | default('') | community.cassandra.cassandra_apply_only).parts else '' }}
     _cassandra_preflight_seeds_down_ok: true  # a seed of this run not running: written, maybe started
     _cassandra_preflight_release_update: true  # releases of one series, the inventory's among them: its own update
     _cassandra_preflight_step: true  # its phase line a step of the run (ops callback: tasks counted, time said)

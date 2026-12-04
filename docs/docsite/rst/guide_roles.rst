@@ -1276,8 +1276,10 @@ is not a whole number from 0 to 2147483647, and one absent that nothing in the r
 files as it (a file's owner or group that does not exist fails its write, ``--check`` too): Cassandra's own on every
 node in ``create_cluster``, ``add_node``, ``add_datacenter``, ``replace_node``, ``topology``, ``apply_config``,
 ``drift`` (its compare), ``upgrade``, ``update_java`` and ``change_seeds``; the AxonOps agent's and Medusa's where
-their roles run (``create_cluster`` and ``apply_config`` on every node, unless ``apply_only`` leaves them out; the
-other playbooks that install on the nodes they install)::
+their roles run (``create_cluster`` and ``apply_config`` on every node, unless ``apply_only`` leaves them out;
+``drift`` for Medusa's, its compare; the other playbooks that install on the nodes they install). (The users and
+groups read are the ones above, the roles' ``*_user`` and ``*_group`` variables; Medusa's key file owner and the
+owners of ``cassandra_config_file_permissions`` are not)::
 
     REFUSED  users and groups  nothing was changed
       group sitegrp (cassandra_group) is not on node1..node3
