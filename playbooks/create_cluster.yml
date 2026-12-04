@@ -15,6 +15,7 @@
 - name: Preflight
   ansible.builtin.import_playbook: community.cassandra.preflight
   vars:
+    _cassandra_preflight_installs: true  # an id asked that a new node has otherwise: refused (users and groups)
     _cassandra_notes_in_plan: true  # the checks' WARNING lines in the plan, before the question
     # the cluster there now is wiped: its ring does not count for the seeds and racks
     _cassandra_preflight_cluster_reset: "{{ cassandra_create_cluster_reset | default(false) }}"

@@ -2,7 +2,7 @@ from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_accounts import (
-    cassandra_accounts_found, cassandra_accounts_lookups, cassandra_accounts_refusal)
+    cassandra_accounts_found, cassandra_accounts_ids_kept, cassandra_accounts_lookups, cassandra_accounts_refusal)
 
 
 def _wanted(user="cassandra", group="cassandra", uid="", gid="", users=(), groups=()):
@@ -33,7 +33,7 @@ def test_each_name_is_looked_up_once_then_the_ids_asked():
 
 def test_the_package_user_and_group_absent_are_left_to_the_package():
     found = cassandra_accounts_found(_read("passwd:cassandra\t", "group:cassandra\t"), _wanted())
-    assert found == {"refused": [], "create": [], "ids": {"group": "", "user": ""}, "package": False}
+    assert found == {"refused": [], "create": [], "ids": {"group": "", "user": ""}, "package": False, "members": []}
     # the package installed: it creates them on install only
     found = cassandra_accounts_found(_read("passwd:cassandra\t", "group:cassandra\t", package=True), _wanted())
     assert _kinds(found) == [("group", "cassandra", "absent"), ("user", "cassandra", "absent")]
@@ -231,3 +231,83 @@ def test_a_node_without_the_group_leaves_the_one_offered_to_the_others():
     assert lines[-1].startswith('WAY OUT  set cassandra_group_gid to "4001" (the gid it has)'), lines
     assert cassandra_accounts_refusal(["n1", "n2"], _nodes(other, "n1", "n2"), unchanged=True)[-2] == (
         "Their Cassandra packages were not changed.")
+
+
+def _agent(user="cassandra", group="cassandra"):
+    wanted = _wanted(users=[["cassandra_axonops_cassandra_user", user, "axonops"]],
+                     groups=[["cassandra_axonops_cassandra_group", group, "axonops"]])
+    wanted["axonops"] = True
+    return wanted
+
+
+def test_axonops_on_its_memberships_are_read():
+    assert cassandra_accounts_lookups(_agent(group="dba"))[-2:] == ["member:cassandra:axonops", "member:axonops:dba"]
+    assert not [k for k in cassandra_accounts_lookups(_wanted()) if k.startswith("member:")]
+
+
+def test_a_directory_group_axonops_is_not_in_is_refused():
+    lines = _read("passwd:cassandra\tcassandra:x:9:9::/:/x\tyes", "group:cassandra\tcassandra:x:9:\tyes",
+                  "group:dba\tdba:*:2000:\tno", "member:cassandra:axonops\tyes", "member:axonops:dba\tno", package=True)
+    found = cassandra_accounts_found(lines, _agent(group="dba"))
+    assert found["refused"] == [{"what": "group", "name": "dba", "var": "cassandra_axonops_cassandra_group",
+                                 "kind": "directory", "agent_group": True}]
+    assert found["members"] == ["cassandra:axonops"]
+    # in it already (the role leaves it), or a group of /etc/group (usermod adds to it): nothing refused
+    for member, etc in (("yes", "no"), ("no", "yes"), ("none", "yes")):
+        lines = _read("passwd:cassandra\tcassandra:x:9:9::/:/x\tyes", "group:cassandra\tcassandra:x:9:\tyes",
+                      "group:dba\tdba:*:2000:\t" + etc, "member:axonops:dba\t" + member, package=True)
+        assert cassandra_accounts_found(lines, _agent(group="dba"))["refused"] == [], (member, etc)
+    # AxonOps off: not read, not refused
+    lines = _read("group:dba\tdba:*:2000:\tno", "passwd:cassandra\tcassandra:x:9:9::/:/x")
+    assert cassandra_accounts_found(lines, _wanted(group="dba"))["refused"] == []
+
+
+def test_a_directory_user_not_in_the_axonops_group_is_refused_its_way_out_as_the_group_is_there():
+    def refusal(member):
+        lines = _read("passwd:dbsvc\tdbsvc:*:2001:2000::/:/bin/sh\tno", "group:cassandra\tcassandra:x:9:\tyes",
+                      "member:dbsvc:axonops\t" + member, "member:axonops:cassandra\tyes")
+        found = cassandra_accounts_found(lines, _agent(user="dbsvc"))
+        return cassandra_accounts_refusal(["n1", "n2"], _nodes(found, "n1", "n2"))
+    assert refusal("none") == [
+        "user dbsvc (cassandra_axonops_cassandra_user) is not in /etc/passwd on n1, n2",
+        "getent finds it: it comes from a directory (LDAP, SSSD)",
+        "it is not in group axonops",
+        "usermod cannot add it to group axonops: it changes users of /etc/passwd only",
+        "WAY OUT  make dbsvc a user of /etc/passwd on n1, n2, or create group axonops there with dbsvc in it"
+        " (groupadd -r axonops, then gpasswd -a dbsvc axonops), then run again."]
+    assert refusal("no")[-1] == ("WAY OUT  add dbsvc to group axonops on n1, n2 (gpasswd -a dbsvc axonops), or make"
+                                 " dbsvc a user of /etc/passwd on n1, n2, then run again.")
+    assert refusal("yes") == []
+
+
+def test_an_id_that_differs_is_refused_only_where_the_run_installs():
+    def found(package):
+        return cassandra_accounts_found(_read("group:dba\tdba:x:4001:", "passwd:cassandra\tcassandra:x:9:9::/:/x",
+                                              package=package), _wanted(group="dba", gid="4000"))
+    new, old = _nodes(found(False), "n1"), _nodes(found(True), "n2")
+    both = dict(new, **old)
+    # a playbook that installs (create_cluster, add_node...): refused on the node without the package
+    assert cassandra_accounts_refusal(["n1", "n2"], both, ids_refused=True)[0] == (
+        "group dba (cassandra_group) has gid 4001 on n1")
+    assert cassandra_accounts_ids_kept(["n1", "n2"], both, ids_refused=True) == [
+        "WARNING  group dba (cassandra_group) has gid 4001 on n2",
+        "  cassandra_group_gid asks for 4000",
+        "  an existing gid is never changed: each node keeps the one it has",
+        '  set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid asked)']
+    # the others (apply_config, drift...): a WARNING on every node, nothing refused
+    assert cassandra_accounts_refusal(["n1", "n2"], both, ids_refused=False) == []
+    assert cassandra_accounts_ids_kept(["n1", "n2"], both)[0] == (
+        "WARNING  group dba (cassandra_group) has gid 4001 on n1, n2")
+    # another refusal stays one everywhere
+    absent = cassandra_accounts_found(_read("group:dba\t", package=True), _wanted(group="dba", gid="4000"))
+    assert cassandra_accounts_refusal(["n1"], _nodes(absent, "n1"), ids_refused=False) != []
+    assert cassandra_accounts_ids_kept(["n1"], _nodes(absent, "n1")) == []
+
+
+def test_the_warning_offers_the_id_there_only_when_every_node_has_it():
+    def found(gid):
+        return cassandra_accounts_found(_read("group:dba\tdba:x:%s:" % gid, "passwd:cassandra\tcassandra:x:9:9::/:/x",
+                                              package=True), _wanted(group="dba", gid="4000"))
+    lines = cassandra_accounts_ids_kept(["n1", "n2"], dict(_nodes(found(4001), "n1"), **_nodes(found(4002), "n2")))
+    assert lines[3] == '  set cassandra_group_gid to "" (no gid asked)' and lines[7] == lines[3], lines
+    assert len([x for x in lines if x.startswith("WARNING")]) == 2

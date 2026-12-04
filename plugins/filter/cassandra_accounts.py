@@ -5,7 +5,9 @@ the AxonOps agent's user to), read on each node with getent (a directory's count
 
 cassandra_accounts_lookups: what accounts_read.yml looks up on a node.
 cassandra_accounts_found: what it found -> what is refused there, what cassandra_install creates.
-cassandra_accounts_refusal: the refusals of the nodes, a fact a line, then the way out."""
+cassandra_accounts_refusal: the refusals of the nodes, a fact a line, then the way out.
+cassandra_accounts_ids_kept: the ids asked that the nodes have otherwise and that the run does not refuse (only a
+playbook that installs them refuses it): its WARNING."""
 
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
@@ -19,6 +21,10 @@ PACKAGE = "cassandra"
 # for each kind: the getent database, the id's name, the variable that asks for one and the one that names it
 _KINDS = {"user": ("passwd", "uid", "cassandra_user_uid", "cassandra_user"),
           "group": ("group", "gid", "cassandra_group_gid", "cassandra_group")}
+# the AxonOps agent's user and group (its package creates them): the role adds it to
+# cassandra_axonops_cassandra_group, and cassandra_axonops_cassandra_user to its group, with usermod
+AGENT = "axonops"
+_AGENT_SIDES = (("user", "cassandra_axonops_cassandra_user"), ("group", "cassandra_axonops_cassandra_group"))
 _ID = re.compile(r"^[0-9]+$")
 _ID_MAX = 2147483647  # (2^31 - 1: the largest id every tool takes)
 
@@ -47,10 +53,25 @@ def _asked(wanted, kind):
     return ("" if asked is None else str(asked).strip()), (named[0] if named else "")
 
 
+def _agent_pairs(wanted):
+    """AxonOps on: the memberships its role makes with usermod -> [(the collection's side: user or group, its name,
+    its variable, the user, the group)], e.g. ("group", "dba", "cassandra_axonops_cassandra_group", "axonops", "dba")."""
+    if not _on(wanted.get("axonops")):
+        return []
+    pairs = []
+    for kind, variable in _AGENT_SIDES:
+        named = [e[1] for e in wanted.get(kind + "s") or [] if e[0] == variable and e[1] not in (None, "")]
+        if named:
+            name = str(named[0])
+            pairs.append((kind, name, variable) + ((name, AGENT) if kind == "user" else (AGENT, name)))
+    return pairs
+
+
 def cassandra_accounts_lookups(wanted):
     """wanted: {'users': [[variable, name], ...], 'groups': [...], 'uid': cassandra_user_uid, 'gid':
     cassandra_group_gid} -> the getent keys accounts_read.yml reads, each name once, then the id asked (a number)
-    to see whether another user or group has it, e.g. ["passwd:cassandra", "group:dba", "gid:4000"]."""
+    to see whether another user or group has it, e.g. ["passwd:cassandra", "group:dba", "gid:4000"]; AxonOps on
+    (wanted's axonops), the memberships its role makes: "member:<user>:<group>"."""
     keys = []
     for kind in ("user", "group"):
         keys += ["%s:%s" % (_KINDS[kind][0], name) for name in _names(wanted, kind)]
@@ -58,33 +79,46 @@ def cassandra_accounts_lookups(wanted):
         asked = _asked(wanted, kind)[0]
         if _ID.match(asked):
             keys.append("%s:%s" % (_KINDS[kind][1], int(asked)))
+    keys += ["member:%s:%s" % pair[3:] for pair in _agent_pairs(wanted)]
     return keys
 
 
 def _read(lines):
-    """accounts_read.yml's output -> ({key: the getent entry's fields, [] none}, the Cassandra package installed)."""
-    found, package = {}, False
+    """accounts_read.yml's output -> ({key: the getent entry's fields, [] none}, the Cassandra package installed, the
+    keys found that /etc/passwd or /etc/group does not have (a directory's: LDAP, SSSD), {"<user>:<group>": yes, no
+    or none (no such group)})."""
+    found, package, remote, members = {}, False, set(), {}
     for line in lines or []:
-        key, _, entry = str(line).partition("\t")
+        fields = str(line).split("\t")
+        key, entry = fields[0], fields[1].strip() if len(fields) > 1 else ""
         if key == "package":
-            package = entry.strip() == "yes"
+            package = entry == "yes"
+        elif key.startswith("member:"):
+            members[key[len("member:"):]] = entry  # (yes, no, none: no such group)
         elif key:
-            found[key] = entry.strip().split(":") if entry.strip() else []
-    return found, package
+            found[key] = entry.split(":") if entry else []
+            if entry and len(fields) > 2 and fields[2].strip() == "no":
+                remote.add(key)
+    return found, package, remote, members
 
 
 def cassandra_accounts_found(lines, wanted):
     """accounts_read.yml's output (its lines: "<key>\\t<getent entry>", "package\\tyes|no"), wanted (as
     cassandra_accounts_lookups') -> {'refused': [the refusals, each a dict], 'create': [what cassandra_install creates
     before the packages, in order: {what: group, name, id} then {what: user, name, id, group}], 'ids': {kind: the id
-    the user / group asked for has here, '' absent}, 'package': the Cassandra package installed}.
+    the user / group asked for has here, '' absent}, 'package': the Cassandra package installed, 'members': the
+    AxonOps memberships there already ("<user>:<group>": its role leaves them)}.
 
     A name absent: created when its id is asked (cassandra_user_uid, cassandra_group_gid) and the package is not
     installed yet (they are created before it), or by the package (the user and the group cassandra, the package not
     installed yet), else refused; with the id asked, absent with that id another's, or present with another id:
     refused (an id is never changed: files are owned by it). The user created gets cassandra_group as its group (the
-    group cassandra made first, as the package makes it, when that is it and it is absent)."""
-    found, package = _read(lines)
+    group cassandra made first, as the package makes it, when that is it and it is absent).
+
+    AxonOps on: a membership its role makes with usermod (axonops in cassandra_axonops_cassandra_group,
+    cassandra_axonops_cassandra_user in the group axonops) not there, its user or group from a directory (not in
+    /etc/passwd, /etc/group: usermod cannot change it): refused (else changed or failed at every run)."""
+    found, package, remote, members = _read(lines)
     refused, create, made, ids = [], [], set(), {}
     for kind in ("group", "user"):  # (the group first: the user created is given it)
         db, id_name, id_var, var = _KINDS[kind]
@@ -128,13 +162,21 @@ def cassandra_accounts_found(lines, wanted):
             id_var = _KINDS[kind][2] if name == mine and (not package or asked != "") else ""
             refused.append({"what": kind, "name": name, "var": var, "id_var": id_var, "kind": "absent",
                             "package": package})
-    return {"refused": refused, "create": create, "ids": ids, "package": package}
+    for kind, name, var, user, group in _agent_pairs(wanted):
+        member = members.get("%s:%s" % (user, group), "")
+        if member != "yes" and "%s:%s" % (_KINDS[kind][0], name) in remote:
+            refused.append({"what": kind, "name": name, "var": var, "kind": "directory",
+                            "agent_group": member == "no"})
+    return {"refused": refused, "create": create, "ids": ids, "package": package,
+            "members": sorted(k for k, v in members.items() if v == "yes")}
 
 
 def _said(r, nodes, ids):
     """A refusal, the nodes it is on, the ids its user or group has on every node -> (its lines, its way out)."""
     id_name = _KINDS[r["what"]][1]
     named = "%s %s (%s)" % (r["what"], r["name"], r["var"])
+    if r["kind"] == "directory":
+        return _said_directory(r, named, nodes)
     if r["kind"] == "invalid":
         return (['%s is "%s" on %s' % (r["id_var"], r["want"], nodes),
                  "a %s is a whole number from 0 to %d" % (id_name, _ID_MAX)],
@@ -166,24 +208,87 @@ def _said(r, nodes, ids):
             fix)
 
 
-def cassandra_accounts_refusal(nodes, hostvars, unchanged=False):
-    """The nodes, their hostvars (_cassandra_accounts: cassandra_accounts_found's) -> the lines of their refusals, a
-    fact each, the nodes of the same one together; then (unchanged) that their packages were not changed; the WAY OUT
-    last (several: one a line). None refused: []. e.g.
-    ["group dba (cassandra_group) is not on node1..node3",
-     "nothing in this run creates it", "the Cassandra package creates the group cassandra only",
-     "WAY OUT  set cassandra_group_gid (the collection then creates it with that gid), create group dba on node1..node3,"
-     " or set cassandra_group to a group the nodes have, then run again."]"""
+def _said_directory(r, named, nodes):
+    """An AxonOps membership the role cannot make there (directory) -> (its lines, its way out)."""
+    etc = "/etc/passwd" if r["what"] == "user" else "/etc/group"
+    if r["what"] == "group":
+        return (["%s is not in %s on %s" % (named, etc, nodes),
+                 "getent finds it: it comes from a directory (LDAP, SSSD)",
+                 "user %s is not in it" % AGENT,
+                 "usermod cannot add user %s to it: it changes %s only" % (AGENT, etc)],
+                "add user %s to group %s in the directory, or make %s a group of /etc/group on %s"
+                % (AGENT, r["name"], r["name"], nodes))
+    fix = "make %s a user of /etc/passwd on %s" % (r["name"], nodes)
+    if r.get("agent_group"):
+        fix = "add %s to group %s on %s (gpasswd -a %s %s), or %s" % (r["name"], AGENT, nodes, r["name"], AGENT, fix)
+    else:
+        fix += (", or create group %s there with %s in it (groupadd -r %s, then gpasswd -a %s %s)"
+                % (AGENT, r["name"], AGENT, r["name"], AGENT))
+    return (["%s is not in %s on %s" % (named, etc, nodes),
+             "getent finds it: it comes from a directory (LDAP, SSSD)",
+             "it is not in group %s" % AGENT,
+             "usermod cannot add it to group %s: it changes users of %s only" % (AGENT, etc)],
+            fix)
+
+
+def _ids_refused(r, accounts, ids_refused):
+    """Whether refusal r is refused on its node: an id asked that the node has otherwise only by a playbook that
+    installs (ids_refused) on a node without the Cassandra package yet (the user and the group are created then);
+    every other refusal always."""
+    return r["kind"] != "other" or (ids_refused and not accounts.get("package"))
+
+
+def _refusals(nodes, hostvars, kept):
+    """The nodes' refusals (kept(refusal, its _cassandra_accounts) True), the same one once -> ([(key, refusal)] in
+    their order, {key: its nodes}, {kind: the ids it has on each node})."""
     found, order, ids = {}, [], {}
     for node in nodes or []:
         accounts = (hostvars.get(node) or {}).get("_cassandra_accounts") or {}
         for kind, value in (accounts.get("ids") or {}).items():
             ids.setdefault(kind, []).append(value)
         for r in accounts.get("refused") or []:
+            if not kept(r, accounts):
+                continue
             key = tuple(sorted((k, str(v)) for k, v in r.items()))
             if key not in found:
                 order.append((key, r))
             found.setdefault(key, []).append(str(node))
+    return order, found, ids
+
+
+def cassandra_accounts_ids_kept(nodes, hostvars, ids_refused=False):
+    """The nodes, their hostvars (as cassandra_accounts_refusal's) -> the WARNING of the ids asked that nodes have
+    otherwise and that the run does not refuse (ids_refused: as cassandra_accounts_refusal's), a fact a line, the
+    nodes of the same one together; none: []. e.g.
+    ["WARNING  group dba (cassandra_group) has gid 4001 on node1..node3",
+     "  cassandra_group_gid asks for 4000",
+     "  an existing gid is never changed: each node keeps the one it has",
+     '  set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid asked)']"""
+    order, found, ids = _refusals(nodes, hostvars, lambda r, a: not _ids_refused(r, a, ids_refused))
+    lines = []
+    for key, r in order:
+        id_name = _KINDS[r["what"]][1]
+        have = sorted(set(i for i in ids.get(r["what"], []) if i))
+        fix = 'set %s to "%s" (the %s it has), or to "" (no %s asked)' % (r["id_var"], have[0], id_name, id_name)
+        lines += ["WARNING  %s %s (%s) has %s %s on %s" % (r["what"], r["name"], r["var"], id_name, r["found"],
+                                                           out.nodes(found[key])),
+                  "  %s asks for %s" % (r["id_var"], r["want"]),
+                  "  an existing %s is never changed: each node keeps the one it has" % id_name,
+                  "  " + (fix if len(have) == 1 else 'set %s to "" (no %s asked)' % (r["id_var"], id_name))]
+    return lines
+
+
+def cassandra_accounts_refusal(nodes, hostvars, unchanged=False, ids_refused=True):
+    """The nodes, their hostvars (_cassandra_accounts: cassandra_accounts_found's) -> the lines of their refusals, a
+    fact each, the nodes of the same one together; then (unchanged) that their packages were not changed; the WAY OUT
+    last (several: one a line). None refused: []. An id asked that a node has otherwise: refused only with
+    ids_refused (a playbook that installs the nodes) on a node without the Cassandra package yet; the others say it
+    with cassandra_accounts_ids_kept. e.g.
+    ["group dba (cassandra_group) is not on node1..node3",
+     "nothing in this run creates it", "the Cassandra package creates the group cassandra only",
+     "WAY OUT  set cassandra_group_gid (the collection then creates it with that gid), create group dba on node1..node3,"
+     " or set cassandra_group to a group the nodes have, then run again."]"""
+    order, found, ids = _refusals(nodes, hostvars, lambda r, a: _ids_refused(r, a, ids_refused))
     if not order:
         return []
     lines, fixes = [], []
@@ -203,4 +308,5 @@ class FilterModule(object):
     def filters(self):
         return {"cassandra_accounts_lookups": cassandra_accounts_lookups,
                 "cassandra_accounts_found": cassandra_accounts_found,
-                "cassandra_accounts_refusal": cassandra_accounts_refusal}
+                "cassandra_accounts_refusal": cassandra_accounts_refusal,
+                "cassandra_accounts_ids_kept": cassandra_accounts_ids_kept}

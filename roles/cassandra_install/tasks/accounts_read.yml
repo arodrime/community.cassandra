@@ -2,8 +2,9 @@
 # The users and groups Cassandra runs with (_cassandra_install_accounts, vars/main.yml), read with getent (a
 # directory's count, not only /etc's), the ids asked looked up too, and whether the Cassandra package is installed
 # (it creates the user and the group cassandra, on install only): _cassandra_accounts, what is refused there and
-# what accounts.yml creates (cassandra_accounts_found). Read only; run by the preflight on every node (its refusal
-# names them all, before any change) and by accounts.yml
+# what accounts.yml creates (cassandra_accounts_found); AxonOps on, the memberships its role makes with usermod
+# (there already, or one it cannot make: a directory's user or group). Read only; run by the preflight on every node
+# (its refusal names them all, before any change), by accounts.yml and by cassandra_axonops before its groups
 - name: Read the users and groups Cassandra runs with
   ansible.builtin.command:
     argv: "{{ ['sh', '-c', _script, 'sh'] + _cassandra_install_accounts | community.cassandra.cassandra_accounts_lookups }}"
@@ -11,7 +12,10 @@
   changed_when: false
   check_mode: false  # a read
   vars:
-    # each key (passwd:<name>, group:<name>, uid:<id>, gid:<id>) and its getent entry ("" none), a tab between
+    # each key (passwd:<name>, group:<name>, uid:<id>, gid:<id>) and its getent entry ("" none), a tab between, then
+    # for a name whether /etc/passwd or /etc/group has it (no: a directory's, which usermod cannot change);
+    # member:<user>:<group> yes when the user is in the group (its groups, or the group's members: the user may not
+    # exist yet), no, or none (no such group)
     _script: |
       pkg=no
       if [ "$(dpkg-query -W -f='${db:Status-Status}' cassandra 2>/dev/null)" = installed ] \
@@ -21,8 +25,28 @@
       printf 'package\t%s\n' "$pkg"
       for key; do
         db=${key%%:*}
-        case $db in uid) db=passwd ;; gid) db=group ;; esac
-        printf '%s\t%s\n' "$key" "$(getent "$db" -- "${key#*:}" | head -n 1)"
+        name=${key#*:}
+        case $db in
+          member)
+            user=${name%%:*}
+            entry=$(getent group -- "${name#*:}" | head -n 1)
+            gid=$(printf '%s' "$entry" | cut -d: -f3)
+            in=none
+            [ -n "$entry" ] && in=no
+            if printf '%s\n' "$entry" | cut -d: -f4 | tr ',' '\n' | grep -qxF -- "$user" \
+               || { [ -n "$gid" ] && id -G -- "$user" 2>/dev/null | tr ' ' '\n' | grep -qxF -- "$gid"; }; then
+              in=yes
+            fi
+            printf '%s\t%s\n' "$key" "$in"
+            continue ;;
+          uid) db=passwd ;;
+          gid) db=group ;;
+        esac
+        etc=no
+        if getent -s files "$db" -- "$name" >/dev/null 2>&1; then
+          etc=yes
+        fi
+        printf '%s\t%s\t%s\n' "$key" "$(getent "$db" -- "$name" | head -n 1)" "$etc"
       done
 
 - name: Work out what they need

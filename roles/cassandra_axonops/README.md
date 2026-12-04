@@ -27,7 +27,13 @@ your snippet or JVM options.
 
 The role never restarts Cassandra. The account Cassandra runs as is added to
 the `axonops` group (its Java agent reads `axon-agent.yml` and writes its
-queue in `/var/lib/axonops`), and `axonops` to Cassandra's group.
+queue in `/var/lib/axonops`), and `axonops` to Cassandra's group, with
+`usermod`, which changes `/etc/passwd` and `/etc/group` only. A membership
+there already (read with `getent` and `id`) is left as it is. One `usermod`
+cannot make (a user or a group from a directory, LDAP or SSSD, not in
+`/etc/passwd` or `/etc/group`) stops the role, and the playbooks' preflight
+refuses it before any change: add the membership in the directory, or make
+that user or group local.
 `axon-agent` is restarted when its package or `axon-agent.yml` changes.
 
 The playbooks of the collection apply the role when `cassandra_axonops_enabled`

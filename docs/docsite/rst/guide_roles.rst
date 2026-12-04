@@ -1272,8 +1272,7 @@ They must exist on every node, or be created by the run: the Cassandra package c
 ``cassandra_user`` / ``cassandra_group`` with that id before the packages, on a node without them yet (e.g. a site's
 group, the same gid on every node). The preflight reads them with ``getent`` (a group from a directory, LDAP or
 sssd, counts) and refuses, before any change and under ``--check`` too, one absent that nothing in the run creates,
-an id asked that differs from the one there (an id is never changed: files are owned by it), an id another user or
-group has, or one that is not a whole number from 0 to 2147483647::
+an id another user or group has, or one that is not a whole number from 0 to 2147483647::
 
     REFUSED  users and groups  nothing was changed
       group sitegrp (cassandra_group) is not on node1..node3
@@ -1282,6 +1281,31 @@ group has, or one that is not a whole number from 0 to 2147483647::
       WAY OUT  set cassandra_group_gid (the collection then creates it with that
         gid), create group sitegrp on node1..node3, or set cassandra_group to a
         group the nodes have, then run again.
+
+An id asked that differs from the one there is never changed (files are owned by it): ``create_cluster``,
+``add_node``, ``add_datacenter``, ``replace_node`` and ``topology`` refuse it on the nodes they install (without the
+Cassandra package yet); the other playbooks (``apply_config``, ``drift``...) and those nodes once installed say it in
+a WARNING and go on::
+
+    WARNING  group sitegrp (cassandra_group) has gid 2000 on node1..node3
+      cassandra_group_gid asks for 2001
+      an existing gid is never changed: each node keeps the one it has
+      set cassandra_group_gid to "2000" (the gid it has), or to "" (no gid asked)
+
+With ``cassandra_axonops_enabled``, the AxonOps role adds the user ``axonops`` to
+``cassandra_axonops_cassandra_group`` and ``cassandra_axonops_cassandra_user`` to the group ``axonops`` with
+``usermod``, which changes ``/etc/passwd`` and ``/etc/group`` only. A membership there already is left as it is; one
+whose user or group comes from a directory (``getent`` finds it, ``/etc/passwd`` or ``/etc/group`` does not) is
+refused before any change, as it would never hold::
+
+    REFUSED  users and groups  nothing was changed
+      group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on
+        node1..node3
+      getent finds it: it comes from a directory (LDAP, SSSD)
+      user axonops is not in it
+      usermod cannot add user axonops to it: it changes /etc/group only
+      WAY OUT  add user axonops to group sitegrp in the directory, or make sitegrp
+        a group of /etc/group on node1..node3, then run again.
 
 A data, commitlog, saved_caches or hints directory this account could not read, write and search (e.g. owned by
 root) gets this owner and group, its mode ``u+rwx`` (the other bits kept): the directory itself only, not what it

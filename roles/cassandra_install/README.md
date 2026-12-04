@@ -63,12 +63,15 @@ Role Variables
   its own (a system user, home `/var/lib/cassandra` not created, group
   `cassandra_group`; Debian: shell `/usr/sbin/nologin`, as
   `adduser --system`), so the package keeps it. Present with another id: the
-  role stops before Java and the packages, an id is never changed (files are
-  owned by it); so does an id another user or group has, or one that is not
-  a whole number from 0 to 2147483647. Empty: the one there, else the one
-  the package creates. The users and groups are read with `getent`: one
-  from a directory (LDAP, sssd) counts as there. With or without them, a user or a group the roles
-  use (`cassandra_user`, `cassandra_group`, `cassandra_config_group`, the
+  role stops before Java and the packages on a node without the package yet,
+  an id is never changed (files are owned by it): `create_cluster`,
+  `add_node`, `add_datacenter`, `replace_node` and `topology` refuse it on
+  the nodes they install, the other playbooks say it in a WARNING and go on.
+  An id another user or group has, or one that is not a whole number from 0
+  to 2147483647: refused too. Empty: the one there, else the one the package
+  creates. The users and groups are read with `getent`: one from a directory
+  (LDAP, sssd) counts as there. With or without them, a user or a group the
+  roles use (`cassandra_user`, `cassandra_group`, `cassandra_config_group`, the
   AxonOps agent's and Medusa's) that is absent and that nothing in the run
   creates (the package creates the user and the group `cassandra` only, on
   install only) stops the role, and the playbooks' preflight refuses it

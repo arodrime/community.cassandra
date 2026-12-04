@@ -95,8 +95,9 @@ argument_specs:
             same on every node of a site. Set, and that user absent on a node without the Cassandra package
             yet, it is created with that uid before Java and the packages, as the Cassandra package creates
             its own (a system user, home C(/var/lib/cassandra) not created, its group C(cassandra_group)).
-            Present with another uid, refused (never changed); a uid another user has, or not a whole number
-            from 0 to 2147483647, refused too.
+            Present with another uid, never changed, and refused on a node without the Cassandra package yet,
+            else a warning of the preflight; a uid another user has, or not a whole number from 0 to
+            2147483647, refused.
           - Empty (the default), the user there, else the one the Cassandra package creates (C(cassandra)
             only; another name absent is refused before any change).
       cassandra_group_gid:
@@ -105,8 +106,9 @@ argument_specs:
         description:
           - The gid of the group Cassandra runs as (C(cassandra_group), C(cassandra) by default). Set, and
             that group absent on a node without the Cassandra package yet, it is created with that gid before
-            Java and the packages. Present with another gid, refused (never changed); a gid another group has,
-            or not a whole number from 0 to 2147483647, refused too.
+            Java and the packages. Present with another gid, never changed, and refused on a node without the
+            Cassandra package yet, else a warning of the preflight; a gid another group has, or not a whole
+            number from 0 to 2147483647, refused.
           - Empty (the default), the group there, else the one the Cassandra package creates (C(cassandra)
             only; another name absent is refused before any change). A group from a directory (LDAP, sssd)
             counts as there.

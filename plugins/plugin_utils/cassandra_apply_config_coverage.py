@@ -49,7 +49,7 @@ COVERAGE = [
                  " procedure)"),
     (["cassandra_user_uid", "cassandra_group_gid"], IMPOSSIBLE,
      "the ids of cassandra_user and cassandra_group: created with them before the packages of a node without them;"
-     " another id than the one there is refused by the preflight, never changed"),
+     " another id than the one there is never changed: a WARNING of the preflight"),
     (["cassandra_initial_token"], IMPOSSIBLE,
      "read at a node's first start only: another token than the ring's for a joined node is refused (move_node moves"
      " it; the inventory then gets its new token, which apply_config writes)"),

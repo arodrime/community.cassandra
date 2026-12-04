@@ -22,11 +22,19 @@ TOP = os.path.join(os.path.dirname(__file__), "..", "..", "..")
 TASKS = os.path.join(TOP, "roles", "cassandra_install", "tasks")
 MINE = grp.getgrgid(os.getgid()).gr_name  # a group the box has (the user module looks for it itself)
 
-# getent as the node answers: FAKE_DB holds "<db> <key> <entry>" lines; dpkg-query says FAKE_PKG of cassandra;
+# getent as the node answers: FAKE_DB holds "<db> <key> <entry>" lines, "dir" after one from a directory (getent -s
+# files leaves it out); id -G answers the "id <user> <gid,...>" lines; dpkg-query says FAKE_PKG of cassandra;
 # groupadd and useradd write their arguments to FAKE_LOG
 GETENT = """#!/bin/sh
+files=no
+[ "$1" = "-s" ] && { files=yes; shift 2; }
 [ "$2" = "--" ] && set -- "$1" "$3"
-awk -v db="$1" -v key="$2" '$1 == db && $2 == key { print $3; found = 1 } END { exit !found ? 2 : 0 }' "$FAKE_DB"
+awk -v db="$1" -v key="$2" -v files="$files" '$1 == db && $2 == key && !(files == "yes" && $4 == "dir") {
+  print $3; found = 1 } END { exit !found ? 2 : 0 }' "$FAKE_DB"
+"""
+ID = """#!/bin/sh
+[ "$2" = "--" ] && set -- "$1" "$3"
+awk -v key="$2" '$1 == "id" && $2 == key { gsub(",", " ", $3); print $3; found = 1 } END { exit !found }' "$FAKE_DB"
 """
 DPKG = """#!/bin/sh
 printf '%s' "$FAKE_PKG"
@@ -36,18 +44,24 @@ echo "$(basename "$0") $*" >> "$FAKE_LOG"
 """
 
 PREFLIGHT_REFUSAL = "Refuse a user or a group Cassandra cannot run with"
+PREFLIGHT_WARNING = "Warn about the ids asked that the nodes keep otherwise"
+
+
+def _preflight_task(name):
+    with open(os.path.join(TOP, "playbooks", "preflight.yml"), encoding="utf-8") as f:
+        play = yaml.safe_load(f)[1]
+    return [t for t in play["tasks"] if t.get("name") == name][0]
 
 
 def _preflight_refusal():
-    with open(os.path.join(TOP, "playbooks", "preflight.yml"), encoding="utf-8") as f:
-        play = yaml.safe_load(f)[1]
-    return [t for t in play["tasks"] if t.get("name") == PREFLIGHT_REFUSAL][0]
+    return _preflight_task(PREFLIGHT_REFUSAL)
 
 
 def _run(tmp_path, hosts, tasks, check=False, **variables):
     """tasks on hosts (each {name: (its getent lines, the package installed)}), local, the fakes first on the PATH."""
     bin_dir = tmp_path / "bin"
     fake_command(bin_dir, "getent", GETENT)
+    fake_command(bin_dir, "id", ID)
     fake_command(bin_dir, "dpkg-query", DPKG)
     for name in ("groupadd", "useradd", "groupmod", "usermod"):
         fake_command(bin_dir, name, LOGGED)
@@ -79,9 +93,15 @@ def _role_vars():
                                             "_cassandra_install_service_group"))
 
 
-def _preflight(tmp_path, hosts, **variables):
+def _preflight(tmp_path, hosts, warning=False, **variables):
+    """The preflight's read and refusal (warning: its WARNING too, as a debug of its lines)."""
     read = [{"name": "Read", "ansible.builtin.include_tasks": os.path.join(TASKS, "accounts_read.yml")}]
-    return _run(tmp_path, hosts, read + [_preflight_refusal()], **dict(_role_vars(), **variables))
+    tasks = read + [_preflight_refusal()]
+    if warning:
+        task = _preflight_task(PREFLIGHT_WARNING)
+        tasks.append({"name": PREFLIGHT_WARNING, "ansible.builtin.debug": {"msg": "{{ _kept }}"}, "run_once": True,
+                      "when": task["when"], "vars": {"_kept": task["vars"]["_kept"]}})
+    return _run(tmp_path, hosts, tasks, **dict(_role_vars(), **variables))
 
 
 def _accounts(tmp_path, hosts, check=False, **variables):
@@ -133,7 +153,7 @@ def test_the_package_group_absent_once_the_package_is_installed_is_refused(tmp_p
 @pytest.mark.playbook
 def test_a_directory_group_counts_and_the_axonops_group_is_read(tmp_path):
     # (getent answers from the directory as from /etc/group: the fake is getent itself, no file read)
-    entries = [ROOT, CASSANDRA, "group sitegrp sitegrp:*:4000:", "group cassandra cassandra:x:999:"]
+    entries = [ROOT, CASSANDRA, "group sitegrp sitegrp:*:4000:axonops dir", "group cassandra cassandra:x:999:"]
     rc, out, log = _preflight(tmp_path, {"node1": (entries, True)}, cassandra_group="sitegrp",
                               cassandra_axonops_enabled=True, cassandra_axonops_cassandra_group="agents")
     assert rc != 0, out
@@ -144,16 +164,76 @@ def test_a_directory_group_counts_and_the_axonops_group_is_read(tmp_path):
         "  WAY OUT  create group agents on node1, or set",
         "    cassandra_axonops_cassandra_group to a group the nodes have, then run",
         "    again."], out
+    # (axonops in the directory's group already: nothing for usermod to do)
     rc, out, log = _preflight(tmp_path, {"node1": (entries, True)}, cassandra_group="sitegrp",
                               cassandra_axonops_enabled=True)
     assert rc == 0, out
 
 
 @pytest.mark.playbook
-def test_an_id_other_than_the_one_there_is_refused_and_nothing_changed(tmp_path):
+def test_a_directory_group_axonops_is_not_in_is_refused_with_axonops_on(tmp_path):
+    # (usermod changes /etc/group only: the AxonOps role's join of axonops to it never holds)
+    entries = [ROOT, CASSANDRA, "group sitegrp sitegrp:*:2000: dir"]
+    hosts = dict(("node%d" % i, (entries, i != 3)) for i in (1, 2, 3))  # (node3 a new node: the same)
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True)
+    assert rc != 0, out
+    assert _msg(out) == [
+        "REFUSED  users and groups  nothing was changed",
+        "  group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on",
+        "    node1..node3",
+        "  getent finds it: it comes from a directory (LDAP, SSSD)",
+        "  user axonops is not in it",
+        "  usermod cannot add user axonops to it: it changes /etc/group only",
+        "  WAY OUT  add user axonops to group sitegrp in the directory, or make sitegrp",
+        "    a group of /etc/group on node1..node3, then run again."], out
+    for line in _msg(out):
+        assert len(line) <= 79, line
+    # AxonOps off: nothing to add to it
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp")
+    assert rc == 0, out
+    # axonops in it (its groups, as id -G says them): nothing for usermod to do
+    entries.append("id axonops 998,2000")
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_axonops_enabled=True)
+    assert rc == 0, out
+
+
+@pytest.mark.playbook
+def test_a_directory_user_not_in_the_axonops_group_is_refused_with_axonops_on(tmp_path):
+    user = "passwd dbsvc dbsvc:*:2001:2000::/home/dbsvc:/bin/sh dir"
+    entries = [ROOT, user, "group cassandra cassandra:x:999:"]
+    rc, out, log = _preflight(tmp_path, {"node1": (entries, False)}, cassandra_user="dbsvc",
+                              cassandra_axonops_enabled=True)
+    assert rc != 0, out
+    assert _msg(out)[1:] == [
+        "  user dbsvc (cassandra_axonops_cassandra_user) is not in /etc/passwd on node1",
+        "  getent finds it: it comes from a directory (LDAP, SSSD)",
+        "  it is not in group axonops",
+        "  usermod cannot add it to group axonops: it changes users of /etc/passwd only",
+        "  WAY OUT  make dbsvc a user of /etc/passwd on node1, or create group axonops",
+        "    there with dbsvc in it (groupadd -r axonops, then gpasswd -a dbsvc",
+        "    axonops), then run again."], out
+    # the group axonops there (axon-agent installed): gpasswd offered first
+    entries.append("group axonops axonops:x:998:")
+    rc, out, log = _preflight(tmp_path, {"node1": (entries, True)}, cassandra_user="dbsvc",
+                              cassandra_axonops_enabled=True)
+    assert rc != 0, out
+    assert _msg(out)[-2:] == [
+        "  WAY OUT  add dbsvc to group axonops on node1 (gpasswd -a dbsvc axonops), or",
+        "    make dbsvc a user of /etc/passwd on node1, then run again."], out
+    # dbsvc in it (its members): nothing for usermod to do
+    entries[-1] = "group axonops axonops:x:998:dbsvc"
+    rc, out, log = _preflight(tmp_path, {"node1": (entries, True)}, cassandra_user="dbsvc",
+                              cassandra_axonops_enabled=True)
+    assert rc == 0, out
+
+
+@pytest.mark.playbook
+def test_an_id_other_than_the_one_there_is_refused_by_a_playbook_that_installs(tmp_path):
+    # (create_cluster, add_node...: _cassandra_preflight_installs, on the nodes without the package yet)
     entries = [ROOT, CASSANDRA, "group sitegrp sitegrp:x:4001:"]
-    hosts = {"node1": (entries, True), "node2": (entries, True)}
-    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_group_gid=4000)
+    hosts = {"node1": (entries, False), "node2": (entries, False)}
+    rc, out, log = _preflight(tmp_path, hosts, cassandra_group="sitegrp", cassandra_group_gid=4000,
+                              _cassandra_preflight_installs=True)
     assert rc != 0, out
     assert _msg(out)[1:] == [
         "  group sitegrp (cassandra_group) has gid 4001 on node1, node2",
@@ -161,12 +241,38 @@ def test_an_id_other_than_the_one_there_is_refused_and_nothing_changed(tmp_path)
         "  an existing gid is never changed: files are owned by it",
         '  WAY OUT  set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid',
         "    asked: each node keeps the one it has), then run again."], out
-    # the role on its own: the same stop, before Java and the packages, nothing run
-    rc, out, log = _accounts(tmp_path, {"node1": (entries, True)}, cassandra_group="sitegrp", cassandra_group_gid=4000)
+    # the role on its own, on a node it installs: the same stop, before Java and the packages, nothing run
+    rc, out, log = _accounts(tmp_path, {"node1": (entries, False)}, cassandra_group="sitegrp", cassandra_group_gid=4000)
     assert rc != 0, out
     assert _msg(out)[:3] == ["group sitegrp (cassandra_group) has gid 4001 on node1", "cassandra_group_gid asks for 4000",
                              "an existing gid is never changed: files are owned by it"], out
     assert "Its Cassandra packages were not changed." in _msg(out), out
+    assert log == []
+
+
+@pytest.mark.playbook
+def test_an_id_other_than_the_one_there_is_only_a_warning_elsewhere(tmp_path):
+    # (apply_config, drift, upgrade...: no _cassandra_preflight_installs; a playbook that installs, on a node that has
+    # the package: nothing is created there)
+    entries = [ROOT, CASSANDRA, "group sitegrp sitegrp:x:4001:"]
+    hosts = dict(("node%d" % i, (entries, True)) for i in (1, 2, 3))
+    warning = [
+        "WARNING  group sitegrp (cassandra_group) has gid 4001 on node1..node3",
+        "  cassandra_group_gid asks for 4000",
+        "  an existing gid is never changed: each node keeps the one it has",
+        '  set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid asked)']
+    for installs in (False, True):
+        rc, out, log = _preflight(tmp_path, hosts, warning=True, cassandra_group="sitegrp", cassandra_group_gid=4000,
+                                  _cassandra_preflight_installs=installs)
+        assert rc == 0, out
+        said = out.split(PREFLIGHT_WARNING)[1].split("TASK")[0]
+        assert json.loads(said.split(" => ", 1)[1].split("\n\n")[0])["msg"] == warning, said
+    hosts = dict(("node%d" % i, (entries, False)) for i in (1, 2, 3))
+    rc, out, log = _preflight(tmp_path, hosts, warning=True, cassandra_group="sitegrp", cassandra_group_gid=4000)
+    assert rc == 0 and "WARNING  group sitegrp" in out, out
+    # the role on a node that has the package: no stop, nothing created
+    rc, out, log = _accounts(tmp_path, {"node1": (entries, True)}, cassandra_group="sitegrp", cassandra_group_gid=4000)
+    assert rc == 0, out
     assert log == []
 
 
@@ -252,10 +358,11 @@ def test_the_accounts_read_are_the_ones_the_roles_use():
         accounts = render_as_given("{{ _cassandra_install_accounts }}", trusted(variables))
         return [k for k in cassandra_accounts_lookups(accounts)]
     assert read(cassandra_user="dbsvc", cassandra_axonops_enabled=True) == [
-        "passwd:dbsvc", "passwd:root", "group:cassandra"]
+        "passwd:dbsvc", "passwd:root", "group:cassandra", "member:dbsvc:axonops", "member:axonops:cassandra"]
     assert read(cassandra_axonops_enabled=True, cassandra_axonops_cassandra_user="agent",
                 cassandra_axonops_cassandra_group="agents") == [
-        "passwd:cassandra", "passwd:root", "passwd:agent", "group:cassandra", "group:agents"]
+        "passwd:cassandra", "passwd:root", "passwd:agent", "group:cassandra", "group:agents", "member:agent:axonops",
+        "member:axonops:agents"]
     assert read(cassandra_group="dba", cassandra_medusa_enabled=True, cassandra_medusa_config_group="backup") == [
         "passwd:cassandra", "passwd:root", "group:dba", "group:backup"]
     # off: not read; the service and config ones default to cassandra_user / cassandra_group
@@ -263,3 +370,46 @@ def test_the_accounts_read_are_the_ones_the_roles_use():
         "passwd:cassandra", "passwd:root", "group:cassandra"]
     assert read(cassandra_service_group="svc", cassandra_config_group="cfg") == [
         "passwd:cassandra", "passwd:root", "group:cassandra", "group:svc", "group:cfg"]
+
+
+def _axonops_groups():
+    """cassandra_axonops' read, stop and groups (its user module a debug of the membership it would make)."""
+    tasks = load_tasks(os.path.join(TOP, "roles", "cassandra_axonops", "tasks", "main.yml"))
+    block = [t for t in tasks if t.get("name") == "Install, configure and start the agent"][0]["block"]
+    names = [t.get("name") for t in block]
+    start = names.index("Read the users and groups the agent joins")
+    assert names[start:start + 3] == ["Read the users and groups the agent joins", "Stop on a group usermod cannot change",
+                                      "The groups"], names
+    read, stop, groups = [dict(t) for t in block[start:start + 3]]
+    del read["ansible.builtin.include_role"]
+    read["ansible.builtin.include_tasks"] = os.path.join(TASKS, "accounts_read.yml")
+    groups["ansible.builtin.debug"] = {"msg": "usermod -a -G {{ item.group }} {{ item.user }}"}
+    del groups["ansible.builtin.user"]
+    return [read, stop, groups]
+
+
+@pytest.mark.playbook
+def test_the_axonops_role_leaves_a_membership_there_and_stops_on_a_directory_group(tmp_path):
+    variables = dict(cassandra_group="sitegrp", cassandra_axonops_cassandra_user="cassandra",
+                     cassandra_axonops_cassandra_group="sitegrp")
+    entries = [ROOT, CASSANDRA, "group axonops axonops:x:998:", "group sitegrp sitegrp:x:2000:"]
+    rc, out, log = _run(tmp_path, {"node1": (entries, True)}, _axonops_groups(), **dict(_role_vars(), **variables))
+    assert rc == 0, out
+    assert "usermod -a -G axonops cassandra" in out and "usermod -a -G sitegrp axonops" in out, out
+    # both there already (the group's members, the user's groups): no usermod, nothing changed at every run
+    entries[2:] = ["group axonops axonops:x:998:cassandra", "group sitegrp sitegrp:x:2000: dir", "id axonops 998,2000"]
+    rc, out, log = _run(tmp_path, {"node1": (entries, True)}, _axonops_groups(), **dict(_role_vars(), **variables))
+    assert rc == 0 and "usermod -a -G" not in out, out
+    # the directory's group without axonops: the role's own stop, nothing joined
+    entries[4] = "id axonops 998"
+    rc, out, log = _run(tmp_path, {"node1": (entries, True)}, _axonops_groups(), **dict(_role_vars(), **variables))
+    assert rc != 0 and "usermod -a -G" not in out, out
+    assert _msg(out) == [
+        "STOPPED  cassandra_axonops  node1",
+        "  group sitegrp (cassandra_axonops_cassandra_group) is not in /etc/group on",
+        "    node1",
+        "  getent finds it: it comes from a directory (LDAP, SSSD)",
+        "  user axonops is not in it",
+        "  usermod cannot add user axonops to it: it changes /etc/group only",
+        "WAY OUT  add user axonops to group sitegrp in the directory, or make sitegrp a",
+        "  group of /etc/group on node1, then run again."], out
