@@ -227,7 +227,7 @@ def test_drift_says_it_worth_a_look():
     found = look.findings({"n1": {}}, logs={"n1": UNWRITABLE[1:]})
     assert found[0].what == "cassandra_log_system_dir /data/logs: cassandra cannot write in it"
     assert found[0].todo[1:3] == ["chown cassandra:cassandra /data/logs", "chmod u+rwx /data/logs"]
-    lines = look.lines(found, lambda nodes: ", ".join(nodes))
+    lines = look.lines(found, ", ".join)
     assert "             chown cassandra:cassandra /data/logs" in lines
     assert all(len(line) <= 79 for line in lines)
     assert look.findings({"n1": {}}, logs={}) == [] and look.findings({"n1": {}}) == []
@@ -238,7 +238,7 @@ def test_drift_s_commands_paste_as_they_are():
     # wrapped there
     for path in ("/srv/x/debug", "/srv/cassandra/a-much-longer-name-of-the-audit-dir"):
         found = look.findings({"n1": {}}, logs={"n1": [dict(UNWRITABLE[0], path=path)]})
-        lines = look.lines(found, lambda nodes: ", ".join(nodes))
+        lines = look.lines(found, ", ".join)
         todo = [line[13:] for line in lines[[i for i, line in enumerate(lines) if line.startswith("    to do:")][0]:]]
         commands = todo[1:todo.index("or set cassandra_log_audit_dir to a dir cassandra can write in")]
         assert all(len(line) <= 79 for line in lines if path not in line)

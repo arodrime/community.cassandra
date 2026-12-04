@@ -40,8 +40,8 @@ import textwrap
 from collections import namedtuple
 
 from ansible_collections.community.cassandra.plugins.filter.cassandra_import_nodes import RESTART_DOES
-from ansible_collections.community.cassandra.plugins.filter.cassandra_log_dirs import (log_dir_commands, log_dir_lost,
-                                                                                     log_dir_what)
+from ansible_collections.community.cassandra.plugins.filter.cassandra_log_dirs import (
+    log_dir_commands, log_dir_lost, log_dir_what)
 from ansible_collections.community.cassandra.plugins.filter.cassandra_os import cassandra_os_import
 from ansible_collections.community.cassandra.plugins.filter.cassandra_suspicious import KEPT, kept_ids as _kept, suspicious
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_roles import role_file
