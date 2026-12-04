@@ -1393,7 +1393,7 @@ vars plugins, inventory plugins or scripts, vaulted files; a host list given to 
 **One value per setting**, once drift says IN SYNC (the import reads the nodes: an inventory edit not applied yet
 would be lost): ``import_cluster`` run again puts the value most nodes have in the cluster's ``group_vars`` and the
 others in ``host_vars``. Remove by hand the ``host_vars`` lines of the nodes to align, then see what
-``apply_config`` would change on the nodes. A node on a default made of other variables: the import keeps every
+``apply_config`` would change on the nodes. A minority of nodes on a default made of other variables: the import keeps every
 value in ``host_vars`` (its report: ``IN HOST_VARS ONLY``); move the value to the cluster's ``group_vars`` by hand,
 or remove the ``host_vars`` lines and every node takes the default::
 

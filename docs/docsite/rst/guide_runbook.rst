@@ -184,7 +184,7 @@ The import wrote the value most nodes have in ``group_vars/demo_cluster/`` and e
 ``host_vars``. Leave the lines of what is a node's own (a heap sized for its machine, a data dir, a version being
 upgraded).
 
-A node on a default made of other variables (here ``cassandra_log_pattern`` and
+A minority of nodes on a default made of other variables (here ``cassandra_log_pattern`` and
 ``cassandra_log_jmx_configurator`` on ``dr-n2``): the import cannot write that default for it, so it keeps every
 value in ``host_vars`` (its report: ``IN HOST_VARS ONLY``). To align, move the value to
 ``group_vars/demo_cluster/`` and remove it from each ``host_vars``; or remove the ``host_vars`` lines alone, and
@@ -267,7 +267,7 @@ the same command with ``-e cassandra_rolling_resume=true``.
 
 drift now says ``in sync`` and BETWEEN NODES has no setting left (or only those you chose to keep). The import
 reads the cluster again (``-e import_force=true``: over the inventory it wrote, ``--check``: writing nothing). A
-file edited by hand in step 4 shows as ``would write``: the same values in the import's own layout (a ``host_vars``
+file edited by hand in step 4 may show as ``would write``: the same values in the import's own layout (a ``host_vars``
 file left with its comments only: removed). Run it once without ``--check --diff``: then it says ``unchanged:``.
 Warnings that apply_config prints
 (a seed count) and drift's WORTH A LOOK (a heap setting) stay until you act on them; they do not change ``in sync``.
