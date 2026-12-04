@@ -272,14 +272,18 @@ def _refusals(nodes, hostvars, kept):
     return order, found, ids
 
 
+IND = " " * len("WARNING  ")  # (a WARNING's lines under its first one's text, as the preflight's other notes)
+
+
 def cassandra_accounts_ids_kept(nodes, hostvars, ids_refused=False):
     """The nodes, their hostvars (as cassandra_accounts_refusal's) -> the WARNING of the ids asked that nodes have
     otherwise and that the run does not refuse (ids_refused: as cassandra_accounts_refusal's), a fact a line, the
     nodes of the same one together; none: []. e.g.
     ["WARNING  group dba (cassandra_group) has gid 4001 on node1..node3",
-     "  cassandra_group_gid asks for 4000",
-     "  an existing gid is never changed: each node keeps the one it has",
-     '  set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid asked)']"""
+     "         cassandra_group_gid asks for 4000",
+     "         an existing gid is never changed: each node keeps the one it has",
+     '         set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid',
+     '           asked)'] (fitted to 79 columns)"""
     order, found, ids = _refusals(nodes, hostvars, lambda r, a: r["kind"] == "other"
                                   and not _ids_refused(r, a, ids_refused))
     lines = []
@@ -288,12 +292,12 @@ def cassandra_accounts_ids_kept(nodes, hostvars, ids_refused=False):
         have = sorted(set(i for i in ids.get(r["what"], []) if i))
         lines += ["WARNING  %s %s (%s) has %s %s on %s" % (r["what"], r["name"], r["var"], id_name, r["found"],
                                                            out.nodes(found[key])),
-                  "  %s asks for %s" % (r["id_var"], r["want"]),
-                  "  an existing %s is never changed: each node keeps the one it has" % id_name,
-                  "  " + ('set %s to "%s" (the %s it has), or to "" (no %s asked)' % (r["id_var"], have[0], id_name,
+                  IND + "%s asks for %s" % (r["id_var"], r["want"]),
+                  IND + "an existing %s is never changed: each node keeps the one it has" % id_name,
+                  IND + ('set %s to "%s" (the %s it has), or to "" (no %s asked)' % (r["id_var"], have[0], id_name,
                                                                                      id_name)
                           if len(have) == 1 else 'set %s to "" (no %s asked)' % (r["id_var"], id_name))]
-    return lines
+    return out.fit(lines, 79)
 
 
 def cassandra_accounts_refusal(nodes, hostvars, unchanged=False, ids_refused=True, memberships="all"):

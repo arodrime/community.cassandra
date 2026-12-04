@@ -1288,9 +1288,10 @@ Cassandra package yet); the other playbooks (``apply_config``, ``drift``...) and
 a WARNING and go on::
 
     WARNING  group sitegrp (cassandra_group) has gid 2000 on node1..node3
-      cassandra_group_gid asks for 2001
-      an existing gid is never changed: each node keeps the one it has
-      set cassandra_group_gid to "2000" (the gid it has), or to "" (no gid asked)
+             cassandra_group_gid asks for 2001
+             an existing gid is never changed: each node keeps the one it has
+             set cassandra_group_gid to "2000" (the gid it has), or to "" (no gid
+               asked)
 
 With ``cassandra_axonops_enabled``, the AxonOps role adds the user ``axonops`` to
 ``cassandra_axonops_cassandra_group`` and ``cassandra_axonops_cassandra_user`` to the group ``axonops`` with

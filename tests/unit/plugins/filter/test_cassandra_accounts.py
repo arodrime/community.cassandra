@@ -327,9 +327,10 @@ def test_an_id_that_differs_is_refused_only_where_the_run_installs():
         "group dba (cassandra_group) has gid 4001 on n1")
     assert cassandra_accounts_ids_kept(["n1", "n2"], both, ids_refused=True) == [
         "WARNING  group dba (cassandra_group) has gid 4001 on n2",
-        "  cassandra_group_gid asks for 4000",
-        "  an existing gid is never changed: each node keeps the one it has",
-        '  set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid asked)']
+        "         cassandra_group_gid asks for 4000",
+        "         an existing gid is never changed: each node keeps the one it has",
+        '         set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid',
+        '           asked)']
     # the others (apply_config, drift...): a WARNING on every node, nothing refused
     assert cassandra_accounts_refusal(["n1", "n2"], both, ids_refused=False) == []
     assert cassandra_accounts_ids_kept(["n1", "n2"], both)[0] == (
@@ -345,5 +346,5 @@ def test_the_warning_offers_the_id_there_only_when_every_node_has_it():
         return cassandra_accounts_found(_read("group:dba\tdba:x:%s:" % gid, "passwd:cassandra\tcassandra:x:9:9::/:/x",
                                               package=True), _wanted(group="dba", gid="4000"))
     lines = cassandra_accounts_ids_kept(["n1", "n2"], dict(_nodes(found(4001), "n1"), **_nodes(found(4002), "n2")))
-    assert lines[3] == '  set cassandra_group_gid to "" (no gid asked)' and lines[7] == lines[3], lines
+    assert lines[3] == '         set cassandra_group_gid to "" (no gid asked)' and lines[7] == lines[3], lines
     assert len([x for x in lines if x.startswith("WARNING")]) == 2
