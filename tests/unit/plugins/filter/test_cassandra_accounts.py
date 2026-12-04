@@ -356,8 +356,8 @@ def test_a_user_or_group_absent_is_refused_where_the_run_writes_as_it():
     nodes = ["n1", "n2", "n3"]
     # Cassandra's own (the config written as them): on every node, the package there or not
     lines = cassandra_accounts_refusal(nodes, both, installs=False, writes={"core": "all"})
-    assert [x for x in lines if " is not on " in x] == ["group dba (cassandra_group) is not on n1, n2",
-                                                         "group dba (cassandra_group) is not on n3"]
+    assert [x for x in lines if " is not on " in x] == [
+        "group dba (cassandra_group) is not on n1, n2", "group dba (cassandra_group) is not on n3"]
     assert cassandra_accounts_warnings(nodes, both, writes={"core": "all"}) == []
     # a run that writes nothing as them (rolling_restart...): one WARNING a fact, each its nodes, no id offered
     assert cassandra_accounts_refusal(nodes, both, writes={}) == []
@@ -375,6 +375,7 @@ def test_a_user_or_group_absent_is_refused_where_the_run_writes_as_it():
     # an agent's ("new": the nodes the run installs): refused there, a WARNING on the others; a part the run does
     # not touch: nothing said
     agents = [["cassandra_medusa_config_group", "backup", "medusa"]]
+
     def medusa(package):
         wanted = _wanted(groups=agents)
         wanted["medusa"] = True
@@ -387,6 +388,8 @@ def test_a_user_or_group_absent_is_refused_where_the_run_writes_as_it():
     assert cassandra_accounts_warnings(["n1", "n2"], hostvars, writes=writes)[0] == (
         "WARNING  group backup (cassandra_medusa_config_group) is not on n2")
     assert cassandra_accounts_warnings(["n1", "n2"], hostvars, writes={"core": "all"}) == []
+
+
 def test_the_warning_offers_the_id_there_only_when_every_node_has_it():
     def found(gid):
         return cassandra_accounts_found(_read("group:dba\tdba:x:%s:" % gid, "passwd:cassandra\tcassandra:x:9:9::/:/x",
