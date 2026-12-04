@@ -261,7 +261,7 @@ def test_an_id_other_than_the_one_there_is_refused_by_a_playbook_that_installs(t
     assert rc != 0, out
     assert _msg(out)[1:] == [
         "  group sitegrp (cassandra_group) has gid 4001 on node1, node2",
-        "         cassandra_group_gid asks for 4000",
+        "  cassandra_group_gid asks for 4000",
         "  an existing gid is never changed: files are owned by it",
         '  WAY OUT  set cassandra_group_gid to "4001" (the gid it has), or to "" (no gid',
         "    asked: each node keeps the one it has), then run again."], out
