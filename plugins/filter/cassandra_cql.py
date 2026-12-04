@@ -9,6 +9,7 @@ __metaclass__ = type
 
 import os
 import re
+import shlex
 
 # the names of loopback (the address itself, 127.0.0.2 or ::1, is taken as written)
 _LOOPBACK_NAMES = ("localhost", "localhost.localdomain", "ip6-localhost")
@@ -107,7 +108,10 @@ def cassandra_cql_login_outcome(result, node, host, port, user, command):
         return {"state": "ok", "why": ""}
     if re.search(_REFUSED, err):
         return {"state": "refused", "why": ""}
-    ran = (str(result.get("cmd") or "").split() or [""])[0]
+    try:
+        ran = (shlex.split(str(result.get("cmd") or "")) or [""])[0]  # (the module quotes it as a shell does)
+    except ValueError:
+        ran = ""
     return {"state": "unchecked", "why": _login_why(err, result.get("rc", "?"), node, host, port, user, command, ran)}
 
 

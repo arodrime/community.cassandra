@@ -578,6 +578,7 @@
       changed_when: false
       failed_when: false
       check_mode: false
+      when: import_cluster_running.rc | default(1) == 0  # (its lines read only then)
 
     # a node found in the ring, or re-imported, that runs DataStax Enterprise or ScyllaDB: refused as the given ones
     - name: Refuse a DataStax Enterprise or ScyllaDB node
@@ -629,7 +630,12 @@
              else ('/etc/cassandra/conf' if ansible_facts['os_family'] == 'RedHat' else '/etc/cassandra') }}
         import_cluster_log_dir: "{{ _kv.logdir | default('') }}"
         # cqlsh does not start: why (its last error line, not found...)
-        import_cluster_cqlsh_error: "{{ _kv.cqlsh_error | default('') }}"
+        # (that check not answered, e.g. its own connection lost: said, never taken as cqlsh starting)
+        import_cluster_cqlsh_error: >-
+          {{ _kv.cqlsh_error | default('') if import_cluster_cqlsh_start.stdout is defined
+             else 'cqlsh not checked as the login user: '
+                  ~ (import_cluster_cqlsh_start.msg | default('no answer') | string).splitlines() | first | default('')
+                  | truncate(120) }}
         import_cluster_storage_dir: "{{ _kv.storagedir | default('') }}"
         import_cluster_conf_target: "{{ _kv.conftarget | default('') }}"
         import_cluster_account:

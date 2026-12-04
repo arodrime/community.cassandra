@@ -20,7 +20,7 @@ NAMES = (MODULE, "cassandra_cqlsh")  # (a short name, under collections:)
 def _tasks(node):
     """Each task (a dict) that calls cassandra_cqlsh in a loaded YAML file, blocks and plays included."""
     if isinstance(node, dict):
-        if any(name in node for name in NAMES) or str(node.get("action", "")).split(" ")[0] in NAMES:
+        if any(name in node for name in NAMES) or str(node.get("action", "")).split(" ", maxsplit=1)[0] in NAMES:
             yield node
         for value in node.values():
             yield from _tasks(value)
@@ -95,6 +95,9 @@ def test_not_found_only_when_cqlsh_itself_is_missing():
     assert _why(rc=2, msg="Error executing command.", cmd="/usr/local/bin/cqlsh 10.0.0.1 9142 --execute=x") == (
         "/usr/local/bin/cqlsh did not start on n1: it, or the #! interpreter it names, is missing"
         " (cassandra_cqlsh_command: the full path of a cqlsh that starts there)")
+    # its cmd as the module quotes it: a path with a space is one word
+    assert _why(rc=2, msg="Error executing command.", cmd="'/opt/my venv/bin/cqlsh' 10.0.0.1 9142").startswith(
+        "/opt/my venv/bin/cqlsh did not start on n1:")
     assert _why(rc=257, msg="Error executing command.") == "cqlsh failed on n1 (exit code 257)" + see_default
     assert _why(rc=2, err="SyntaxException: line 1:7 no viable") == "cqlsh failed on n1 (exit code 2)" + see_default
     assert _why(err="sudo: cqlsh: command not found") == no_path
@@ -169,7 +172,6 @@ def test_every_cqlsh_call_runs_as_the_login_user():
         ["roles/cassandra_operation/tasks/%s.yml" % n for n in ("storage_mode_read", "cql_login_try", "keyspaces")]
         + ["playbooks/%s.yml" % n for n in ("decommission_node", "rolling_restart", "stop_rack", "add_datacenter",
                                             "remove_dead_node", "remove_datacenter")])
-
 
 
 def _all_task_files():

@@ -1491,6 +1491,7 @@ import_cluster_cql_login_set	names
 import_cluster_cqlsh	names
 import_cluster_cqlsh_command	names
 import_cluster_cqlsh_error	names
+import_cluster_cqlsh_start	names
 import_cluster_dir_stat	names
 import_cluster_dirs_read	names
 import_cluster_distribution	names

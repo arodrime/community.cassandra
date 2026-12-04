@@ -264,3 +264,24 @@ def test_cqlsh_is_checked_as_the_playbooks_run_it():
     assert names.index(CHECK) == names.index("Read the running Cassandra (conf dir, Cassandra and Java versions)") + 1
     kv = next(t for t in play["tasks"] if "_kv" in (t.get("vars") or {}) and "import_cluster_cqlsh_error" in str(t))
     assert "import_cluster_cqlsh_start.stdout_lines | default([])" in kv["vars"]["_kv"]
+
+
+def test_a_check_not_answered_is_said():
+    # its own task now (round 2 audit): no answer from it is no cqlsh_error to read; said, never "cqlsh starts"
+    task = _check_task()
+    assert task["when"] == "import_cluster_running.rc | default(1) == 0"
+    play = next(p for p in PLAYS if task in list(_tasks(p)))
+    kv = next(t for t in play["tasks"] if "_kv" in (t.get("vars") or {}) and "import_cluster_cqlsh_error" in str(t))
+    error = kv["ansible.builtin.set_fact"]["import_cluster_cqlsh_error"]
+
+    def render(start, lines=()):
+        variables = {"import_cluster_running": {"rc": 0, "stdout_lines": list(lines)}, "import_cluster_cqlsh_start": start}
+        variables["_kv"] = templar_for(variables).template(trust_as_template(kv["vars"]["_kv"]))
+        return str(templar_for(variables).template(trust_as_template(error))).strip()
+
+    assert render({"stdout": "", "stdout_lines": []}) == ""
+    assert render({"stdout": "x", "stdout_lines": ["cqlsh_error=cqlsh: not found in the PATH of the login user"]}) == (
+        "cqlsh: not found in the PATH of the login user")
+    assert render({"unreachable": True, "msg": "Failed to connect to the host via ssh: timed out\nmore"}) == (
+        "cqlsh not checked as the login user: Failed to connect to the host via ssh: timed out")
+    assert render({"failed": True}) == "cqlsh not checked as the login user: no answer"
