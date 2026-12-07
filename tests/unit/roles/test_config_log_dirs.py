@@ -608,6 +608,12 @@ def test_the_check_runs_before_any_node_is_stopped():
     assert plan["ansible.builtin.include_role"]["tasks_from"] == "plan.yml"
     assert plan["ansible.builtin.include_role"]["apply"]["check_mode"] is True
     assert plan["vars"]["_cassandra_config_log_dirs_refuse"] is False  # (refused or warned once, after it)
+    # the plan's storage mode guard left out: it would check every node of the play, not the run's (audit), the
+    # playbooks' own guard checks those
+    assert plan["vars"]["_cassandra_config_storage_mode_checked"] is True
+    guard = find_task(TASKS, "Refuse a storage_compatibility_mode before the one Cassandra runs, or two steps after it")
+    assert "not _cassandra_config_storage_mode_checked | default(false) | bool" in guard["when"]
+    assert plan["vars"]["_cassandra_config_no_newsize_warning"] is True  # (said once by the run)
     # upgrade: the canary and rolling phases, on the nodes not upgraded yet, in the play before the first drain
     with open(os.path.join(TOP, "playbooks", "upgrade.yml"), encoding="utf-8") as f:
         plays = yaml.safe_load(f)
@@ -644,3 +650,8 @@ def test_create_cluster_stops_every_node_on_a_refused_one():
     assert refusal(UNWRITABLE[:1], _cassandra_config_refused_left=left)[0] == (
         "REFUSED  cassandra_config  node1  no config written, no node started")
     assert refusal(UNWRITABLE[:1])[0] == "REFUSED  cassandra_config  node1  nothing was changed"
+    # a long host name: what it left on a line of its own, within 79 columns (audit)
+    long_name = "cass-prod-dc1-n01.example.internal"
+    lines = refusal(UNWRITABLE[:1], inventory_hostname=long_name, _cassandra_config_refused_left=left)
+    assert lines[:2] == ["REFUSED  cassandra_config  " + long_name, "  no config written, no node started"]
+    assert all(len(line) <= 79 for line in lines)

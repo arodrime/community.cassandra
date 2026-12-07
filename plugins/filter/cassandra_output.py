@@ -184,7 +184,10 @@ def cassandra_refused(head, lines=None, left=None):
     for line in lines or []:
         said += [str(x) for x in line] if isinstance(line, (list, tuple)) else [str(line)]
     lines = ["  " + line.rstrip() for line in said if line.strip()]
-    return ["REFUSED  %s  %s" % (head, left or "nothing was changed")] + out.fit(lines, REFUSED_WIDTH)
+    first = "REFUSED  %s  %s" % (head, left or "nothing was changed")
+    if left and len(first) > 79:  # (a long host name: what it left on a line of its own)
+        return ["REFUSED  %s" % head, "  " + left] + out.fit(lines, REFUSED_WIDTH)
+    return [first] + out.fit(lines, REFUSED_WIDTH)
 
 
 def cassandra_cqlsh_words(command):
