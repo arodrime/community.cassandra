@@ -207,7 +207,7 @@ def log_dir_findings(logs, values=None):
             (["make it a dir of %s on these nodes:" % user] + commands + ["or " + set_it] if commands else [set_it])
             + ["a running Cassandra whose logback.xml stays as it is writes %s there only after its next restart"
                % FILES[entry["variable"]],
-               "apply_config refuses a run that changes logback.xml until then"], ""))
+               "until the dir is fixed, apply_config refuses a run that changes logback.xml"], ""))
     return out
 
 

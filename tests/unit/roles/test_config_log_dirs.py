@@ -268,7 +268,7 @@ def test_drift_says_it_worth_a_look():
                              "or set cassandra_log_audit_dir to a dir cassandra can write in",
                              "a running Cassandra whose logback.xml stays as it is writes audit.log there only after its next"
                              " restart",
-                             "apply_config refuses a run that changes logback.xml until then"]
+                             "until the dir is fixed, apply_config refuses a run that changes logback.xml"]
     found = look.findings({"n1": {}}, logs={"n1": UNWRITABLE[1:]})
     assert found[0].what == "cassandra_log_system_dir /data/logs: cassandra cannot write in it"
     assert found[0].todo[1:3] == ["chown cassandra:cassandra /data/logs", "chmod u+rwx /data/logs"]
@@ -301,7 +301,7 @@ def test_drift_says_a_path_that_is_no_dir():
     assert found[0].todo == ["set cassandra_log_debug_dir to a dir cassandra can write in",
                              "a running Cassandra whose logback.xml stays as it is writes debug.log there only after its next"
                              " restart",
-                             "apply_config refuses a run that changes logback.xml until then"]
+                             "until the dir is fixed, apply_config refuses a run that changes logback.xml"]
     assert cassandra_drift_log_dirs_stop({"n1": [entry]}, {}) == [
         "cassandra_log_debug_dir /srv/x/debug: /srv/x is not a dir (n1)",
         "WAY OUT  set it to a dir the account Cassandra runs as can write in (WORTH A LOOK says how), then run again."]
