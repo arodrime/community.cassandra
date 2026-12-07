@@ -320,7 +320,7 @@ def test_nodes_done_earlier_or_stopped_midway_are_not_said_untouched():
                    ("n2", "apply_config not finished: the run stopped at another node done at the same time"),
                    ("n3", "apply_config FAILED after 3s: x")], cluster="c")
     # (wider than 79 columns: the counts under the verdict)
-    assert lines[0] == "FAILED  apply_config  c" and lines[1].startswith("  1 done in the interrupted run")
+    assert lines[0] == "FAILED  apply_config  c" and lines[1].startswith("    1 done in the interrupted run")
     assert " ".join(line.strip() for line in lines[1:3]) == (
         "1 done in the interrupted run, 1 not finished (the run stopped at another node done at the same time),"
         " 1 failed")
@@ -332,7 +332,7 @@ def test_a_resume_s_done_line_within_79_columns():
     lines = recap([("h-n1", "restart skipped, done in the interrupted run"), ("h-n2", "restart done in 50s"),
                    ("h-n3", "restart done in 52s")], cluster="hostile_cluster", operation="restart_nodes", seconds=107)
     assert lines[:2] == ["DONE  restart_nodes  hostile_cluster  1m47s",
-                         "  1 done in the interrupted run, 2 restarted"]
+                         "    1 done in the interrupted run, 2 restarted"]
     assert max(len(line) for line in lines) <= 79
     # (short enough: one line, as before)
     assert recap([("n1", "restart done in 5s")], cluster="c", seconds=5)[0] == "DONE  rolling_restart  c  1 restarted  5s"

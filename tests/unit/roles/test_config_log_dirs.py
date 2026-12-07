@@ -654,8 +654,11 @@ def test_create_cluster_stops_every_node_on_a_refused_one():
     with open(os.path.join(TOP, "playbooks", "create_cluster.yml"), encoding="utf-8") as f:
         prepare = [play for play in yaml.safe_load(f) if play["name"] == "Prepare the nodes"][0]
     assert prepare["any_errors_fatal"] is True
-    left = prepare["vars"]["_cassandra_refused_left"]
+    given = prepare["vars"]["_cassandra_refused_left"]
+    left = render_with(given, {"ansible_check_mode": False})
     assert left == "packages and OS settings applied, no config written, no node started"
+    # (--check applied nothing: "nothing was changed", audit A1)
+    assert render_with(given, {"ansible_check_mode": True}) == ""
     assert refusal(UNWRITABLE[:1], _cassandra_refused_left=left)[:2] == [
         "REFUSED  cassandra_config  node1", "  " + left]
     assert refusal(UNWRITABLE[:1])[0] == "REFUSED  cassandra_config  node1  nothing was changed"

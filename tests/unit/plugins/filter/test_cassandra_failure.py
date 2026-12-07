@@ -59,22 +59,27 @@ def test_the_same_cause_once_with_its_nodes_then_what_to_do():
                 {"host": "node7", "task": "Install python3.11", "result": APPSTREAM, "family": "RedHat"}]
     lines = cassandra_failure_report(failures, operation="add_node", cluster="my_cluster", rerun=RERUN, python311=True)
     assert lines == [
-        "FAILED  add_node  my_cluster  node5..node7 could not be prepared: nothing was started",
-        "  node5, node6  Install python3.11: repository 'epel' unreachable (a repository or mirror problem on the node)",
-        "  node7  Install python3.11: repository 'rhel-8-for-x86_64-appstream-rpms' unreachable (a repository or mirror"
-        " problem on the node)",
+        "FAILED  add_node  my_cluster  node5..node7 could not be prepared",
+        "  nothing was started",  # (79 columns: what it left on a line of its own)
+        "  node5, node6  Install python3.11: repository 'epel' unreachable (a repository",
+        "    or mirror problem on the node)",
+        "  node7  Install python3.11: repository 'rhel-8-for-x86_64-appstream-rpms'",
+        "    unreachable (a repository or mirror problem on the node)",
         "",
         "WAY OUT",
         "  1. check the repositories of node5..node7 (a mirror down or unreachable from",
         "     them):",
-        '     ansible -i inventories node5,node6,node7 -b -m ansible.builtin.command -a "dnf -q makecache"',
+        "     ansible -i inventories node5,node6,node7 -b -m ansible.builtin.command \\",
+        '       -a "dnf -q makecache"',
         P, "  2. fix the repository or mirror on the node (or its proxy)",
         P, "  3. or, when cqlsh gets its Python another way, set",
         "     cassandra_cqlsh_python_manage: false in the inventory: python3.11 only",
         "     runs cqlsh on the new nodes (the reset check reads the keyspaces with",
         "     cqlsh on a node of the cluster)",
         P, "  4. run it again once fixed (nothing was started):",
-        "     " + RERUN]
+        "     ansible-playbook -i inventories community.cassandra.add_node \\",
+        "       -e cassandra_target_nodes=node5,node6"]
+    assert max(len(line) for line in lines) <= 79
     assert all("s3cret" not in line for line in lines)
 
 
@@ -83,7 +88,9 @@ def test_other_failures_only_the_run_again():
                                      operation="add_node", cluster="c", rerun=RERUN)
     assert lines == ["FAILED  add_node  c  node5 could not be prepared: nothing was started",
                      "  node5  Write cassandra.yaml: disk full", "",
-                     "WAY OUT  run it again once fixed (nothing was started):", "  " + RERUN]
+                     "WAY OUT  run it again once fixed (nothing was started):",
+                     "  ansible-playbook -i inventories community.cassandra.add_node \\",
+                     "    -e cassandra_target_nodes=node5,node6"]
     # Debian: apt's own check; both families: a command each
     lines = cassandra_failure_report([{"host": "node5", "task": "Install", "result": APT, "family": "Debian"},
                                       {"host": "node6", "task": "Install", "result": EPEL, "family": "RedHat"}])
@@ -143,3 +150,29 @@ def test_a_refusal_s_cause_is_its_first_fact():
     for left in ("packages and OS settings applied, no config written, no node started", ""):
         block = cassandra_refused("cassandra_axonops  node4", facts, left=left)
         assert cassandra_failure_cause({"msg": "\n".join(block)}, task) == task + ": " + facts[0]
+    # (a fact the block wrapped: whole again, audit B1)
+    long_fact = "cassandra_axonops_org is empty: the agent cannot register with the AxonOps server, which needs it"
+    block = cassandra_refused("cassandra_axonops  node4", [long_fact], left="packages applied, no node started")
+    assert cassandra_failure_cause({"msg": "\n".join(block)}, task) == task + ": " + long_fact
+
+
+def test_a_refusal_said_whole_with_its_own_way_out():
+    # (operator-eye review: add_node's report gave a refusal's first wrapped line only, its way out lost)
+    facts = ["cassandra_axonops_server_host is empty: set the AxonOps server's host name or address.",
+             "cassandra_axonops_org is empty: set the organisation name the AxonOps server knows.",
+             "WAY OUT  set these variables (cassandra_axonops role), then run again."]
+    left = "packages and OS settings applied, no config written, no node started"
+    failures = [{"host": h, "task": "Refuse settings the agent cannot work with", "family": "RedHat",
+                 "result": {"msg": "\n".join(cassandra_refused("cassandra_axonops  " + h, facts, left=left))}}
+                for h in ("node4", "node5")]
+    lines = cassandra_failure_report(failures, operation="add_node", cluster="prod", rerun=RERUN)
+    assert lines[:6] == [
+        "FAILED  add_node  prod  node4, node5 could not be prepared: nothing was started",
+        "  node4, node5  refused by cassandra_axonops:",
+        "    cassandra_axonops_server_host is empty: set the AxonOps server's host name",
+        "      or address.",
+        "    cassandra_axonops_org is empty: set the organisation name the AxonOps",
+        "      server knows."]
+    assert lines[7:9] == ["WAY OUT", "  1. set these variables (cassandra_axonops role)"]
+    assert "  2. run it again once fixed (nothing was started):" in lines and left not in "\n".join(lines)
+    assert max(len(line) for line in lines) <= 79
