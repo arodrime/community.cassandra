@@ -86,15 +86,14 @@ def _expected_state(n, down_ok, joining_ok, leaving_ok, any_ok):
     """A node of the ring in a state the run expects: down (being replaced), joining or leaving (still running),
     or any state (not judged)."""
     state, address = n["status"] + n["state"], _ip(n["address"])  # (nodetool prints IPv6 in full: compared compressed)
-
-    def among(addresses):
-        return address in [_ip(str(a)) for a in addresses or []]
-    return (among(any_ok) or (n["status"] == "D" and among(down_ok)) or (state == "UJ" and among(joining_ok))
-            or (state == "UL" and among(leaving_ok)))
+    return (address in any_ok or (n["status"] == "D" and address in down_ok) or (state == "UJ" and address in joining_ok)
+            or (state == "UL" and address in leaving_ok))
 
 
 def _ring_findings(views, expected, names, down_ok, joining_ok, leaving_ok, any_ok):
     """Each view of the ring: nodetool status failed, a node not UN (not expected so), a ring of another size."""
+    down_ok, joining_ok, leaving_ok, any_ok = (set(_ip(str(a)) for a in given or [])
+                                               for given in (down_ok, joining_ok, leaving_ok, any_ok))
     found = []
     for view in views:
         result = view["result"]

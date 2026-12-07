@@ -135,6 +135,7 @@ def test_a_node_already_down_elsewhere_is_counted():
     text = said(p["refusal"])
     assert "app: RF 2 in dc1, up to 2 replicas of a range down (node1, node3)" in text
     assert "fewer nodes at once" not in text  # (one node at a time already)
+    assert "  WAY OUT  go on at the risk of failed reads and writes:" in p["refusal"]  # (alone: no "or")
 
 
 def test_restart_of_a_down_node_refused_with_start_nodes():
@@ -176,6 +177,27 @@ def test_a_resume_takes_only_the_interrupted_batch_s_down_nodes():
     text = said(down_plan([["node1"], ["node3"], ["node5"]], the_ring=ring(node1="DN", node5="DN"), resume=True,
                           limit="node1,node3,node5")["refusal"])
     assert "node5 is DN: restart_nodes restarts running nodes" in text and "node1 is DN" not in text
+
+
+def test_a_resume_is_one_node_at_a_time_and_keeps_its_limit():
+    # (the runtime resumes one node: a batch of several would stop on the others)
+    lines = down_plan([["node1", "node5"], ["node3"]], the_ring=ring(node1="DN"), parallel="node_per_dc",
+                      resume=True, reboot=True, limit="")["refusal"]
+    text = said(lines)
+    assert "cassandra_rolling_resume resumes one node at a time, not cassandra_parallel=node_per_dc" in text
+    assert text.endswith("-e cassandra_parallel=one -e cassandra_reboot=true -e cassandra_rolling_resume=true")
+    width_ok(lines)
+    # (no "leave it out" under a resume: its progress file is its --limit's)
+    text = said(down_plan([["node1"], ["node3"], ["node5"]], the_ring=ring(node1="DN", node5="DN"), resume=True,
+                          limit="node1,node3,node5")["refusal"])
+    assert "leave it out" not in text and "!node5" not in text
+
+
+def test_every_run_again_keeps_the_run_s_options():
+    text = said(down_plan([["node3", "node4"]], the_ring=ring(node3="UL"), parallel="rack", reboot=True,
+                          limit="node3,node4")["refusal"])
+    assert "wait until it ends, then run again:" in text
+    assert "--limit node3,node4 -e cassandra_parallel=rack -e cassandra_reboot=true" in text
 
 
 def test_the_nodes_down_before_the_run_are_expected_down():

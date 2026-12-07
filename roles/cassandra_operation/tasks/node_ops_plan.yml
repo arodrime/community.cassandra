@@ -94,13 +94,19 @@
 
 - name: Say there is nothing to do
   ansible.builtin.debug:
-    msg: "NOTHING TO DO  {{ _cassandra_node_ops_operation }}  {{ _cluster }}: every node of the run is already down"
+    # (stop_nodes: its nodes already down, one per line; restart_nodes refuses a node down)
+    msg: >-
+      {{ (['NOTHING TO DO  ' ~ _cassandra_node_ops_operation ~ '  ' ~ _cluster]
+          + _cassandra_node_ops_plan.skipped | map('regex_replace', '^', '  ') | map('regex_replace', '$', '  already down, nothing to stop')
+          | list)
+         | join(_nl) }}
   run_once: true
   when: _cassandra_node_ops_plan.batches | length == 0
   vars:
     cassandra_output: true
     cassandra_output_gap: true  # a block of its own (ops callback)
     _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
+    _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
 
 # asks only with cassandra_parallel=all (cassandra_operation_confirm: false, or --check, asks nothing)
 - name: Show the plan and confirm the run

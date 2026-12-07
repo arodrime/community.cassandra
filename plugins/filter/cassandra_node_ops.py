@@ -224,8 +224,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     ring_addresses: {host: the address the ring knows it by}; force: cassandra_force (the checks' problems go on as
     warnings; a node the ring does not have never does); reboot: cassandra_reboot; seeds: the seeds' hosts; hosts:
     every node of the cluster; names: {address: host}; command_args, limit: the run's command and --limit (the way
-    outs); resume: cassandra_rolling_resume (a restart's target found
-    down: the node the interrupted run stopped at, not refused).
+    outs); resume: cassandra_rolling_resume (restart_nodes' only: see the table).
     -> {"refusal": [lines], "batches": [[hosts]] (stop: the nodes already down left out), "skipped": [hosts
     already down], "down": [addresses down before the run it does not act on: its health checks expect them
     down], "screen": the cassandra_screen spec, "question": "" (asked only with parallel all)}.
@@ -234,7 +233,10 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
       no node answered nodetool status           REFUSED (never forced)
       a target not in the ring                   REFUSED (never forced)
       a target joining, leaving or moving        REFUSED (never forced)
-      restart: a target DN                       REFUSED: start_nodes (not under cassandra_rolling_resume)
+      restart: a target DN                       REFUSED: start_nodes (a resume: the DN targets of its first
+                                                   batch that has one are the interrupted run's, restarted
+                                                   first, not counted against the later batches)
+      a resume with cassandra_parallel not one   REFUSED: one node at a time (the runtime resumes one node)
       stop: a target DN                          left out, said (nothing to stop)
       the replication not read (cqlsh)           REFUSED, cassandra_force goes on
       a batch (stop: every target) more          REFUSED, cassandra_force goes on (cassandra_can_go_down:
@@ -255,7 +257,9 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     run = dict(args, limit=limit or None)  # (this run's command again: its --limit kept)
     hosts = [str(h) for h in hosts or []]
     targets = [h for b in batches or [] for h in b]
-    again = {"cassandra_rolling_resume": "true"} if resume else {}  # (this run's own options, said again)
+    # this run's own options, said again by its ways out
+    again = dict({"cassandra_parallel": parallel} if parallel != "one" else {},
+                 **dict({"cassandra_reboot": "true"} if reboot else {}, **({"cassandra_rolling_resume": "true"} if resume else {})))
     # a resume: the nodes found DN of the first batch that has one are the interrupted run's, restarted first
     down_targets = [[h for h in b if _state(entries.get(addresses.get(h), {})) in ("DN", "D?")] for b in batches or []]
     resumed = next((d for d in down_targets if d), []) if resume else []
@@ -264,10 +268,15 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     way_out = []
 
     def leave_out(step, host):
-        """The way out that leaves host out of --limit: only when the run has other targets."""
-        if [t for t in targets if t != host]:
+        """The way out that leaves host out of --limit: only when the run has other targets, and not a resume (its
+        progress file is its --limit's)."""
+        if [t for t in targets if t != host] and not resume:
             way_out.append((step, _command(operation, dict(args, limit=_without(limit, host)), again)))
 
+    if resume and parallel != "one":
+        # (the resume restarts one node, the one the interrupted run stopped at: one at a time from there)
+        hard.append("cassandra_rolling_resume resumes one node at a time, not cassandra_parallel=%s" % parallel)
+        way_out.append(("resume one node at a time:", _command(operation, run, dict(again, cassandra_parallel="one"))))
     if not entries:
         hard.append("the ring is not read: nodetool status answered on none of %s" % out.nodes(asked or [])
                     if asked else "the ring is not read: no node to read it from")
@@ -322,7 +331,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
             smaller = [] if stop or parallel == "one" else [
                 ("fewer nodes at once:", _command(operation, run, dict(again, cassandra_parallel="one")))]
             forced = dict({"cassandra_parallel": parallel} if parallel != "one" else {}, cassandra_force="true")
-            forced.update(dict({"cassandra_reboot": "true"} if reboot else {}, **again))
+            forced.update(again)
             way_out += smaller + [("%sgo on at the risk of failed reads and writes:" % ("or " if smaller else ""),
                                    _command(operation, run, forced))]
         result["refusal"] = _refusal(operation, cluster, why, _way_out_lines(way_out))

@@ -89,8 +89,9 @@
     cassandra_service_node_action: "{{ 'reboot' if cassandra_reboot | default(false) | bool else 'restart' }}"
     cassandra_service_summary_operation: restart_nodes
     cassandra_service_node_batch: "{{ cassandra_parallel | default('one') != 'one' }}"
-    # the resume's command: the run's options again
-    cassandra_service_resume_extra: "{{ _cassandra_node_ops_extra }}"
+    # the resume's command: the run's options again, one node at a time (a resume restarts one node)
+    cassandra_service_resume_extra: >-
+      {{ _cassandra_node_ops_extra | dict2items | rejectattr('key', 'equalto', 'cassandra_parallel') | items2dict }}
     # the nodes down before the run that it does not restart (the plan counted them): expected down
     cassandra_service_health_down_ok: "{{ _first._cassandra_node_ops_plan.down | default([]) }}"
   tasks:

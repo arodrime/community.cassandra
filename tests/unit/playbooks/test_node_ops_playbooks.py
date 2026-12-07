@@ -231,3 +231,17 @@ def test_a_stop_keeps_the_unit_as_the_inventory_says_unless_rebooted():
     assert render(enabled, cassandra_reboot=False, hostvars=host, inventory_hostname="n1") is False
     assert render(enabled, cassandra_reboot=False, hostvars={"n1": {}}, inventory_hostname="n1") is True
     assert render(enabled, cassandra_reboot="true", hostvars={"n1": {}}, inventory_hostname="n1") is False
+
+
+def test_nothing_to_do_says_each_node_on_its_line():
+    task = PLAN_TASKS["Say there is nothing to do"]
+    text = render(task["ansible.builtin.debug"]["msg"], _cassandra_node_ops_operation="stop_nodes",
+                  _cluster="prod", _nl="\n", _cassandra_node_ops_plan={"skipped": ["node3", "node4"]})
+    assert text.splitlines() == ["NOTHING TO DO  stop_nodes  prod", "  node3  already down, nothing to stop",
+                                 "  node4  already down, nothing to stop"]
+
+
+def test_restart_nodes_resumes_one_node_at_a_time():
+    extra = plays("restart_nodes")[2]["vars"]["cassandra_service_resume_extra"]
+    got = render(extra, _cassandra_node_ops_extra={"cassandra_parallel": "rack", "cassandra_reboot": "true"})
+    assert got == {"cassandra_reboot": "true"}

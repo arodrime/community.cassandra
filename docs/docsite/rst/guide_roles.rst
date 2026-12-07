@@ -881,7 +881,8 @@ any other parallelism, a run the checks let through asks nothing.
 ``-e cassandra_reboot=true`` reboots the hosts: ``restart_nodes`` drains each node and reboots its host (as
 ``rolling_reboot``), ``stop_nodes`` stops Cassandra, keeps it from starting at boot, then reboots the host and checks
 Cassandra stayed down (``start_nodes`` enables it at boot again). A stop of ``restart_nodes`` resumes with
-``-e cassandra_rolling_resume=true``; ``stop_nodes`` runs again, the nodes already down left out.
+``-e cassandra_rolling_resume=true`` and the same ``--limit``, one node at a time: the node the interrupted run
+stopped at first; ``stop_nodes`` runs again, the nodes already down left out.
 
 .. code-block:: console
 
