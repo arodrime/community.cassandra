@@ -866,9 +866,10 @@ Before anything changes, the ring and the keyspaces' replication are read once (
 (``plugins/filter/cassandra_can_go_down.py``): per keyspace and datacenter, the batch plus the nodes already down
 against what ``LOCAL_QUORUM`` can lose (``min(RF, nodes) - (RF // 2 + 1)``). ``stop_nodes`` judges its whole target
 at once, as its nodes stay down. More replicas of a range down than that is refused, with the way out:
-``restart_nodes`` fewer nodes at once (``-e cassandra_parallel=one``), ``stop_nodes`` fewer nodes in ``--limit``,
-or ``-e cassandra_force=true`` at the risk of failed reads and writes (``cassandra_rack_force``,
-``rolling_restart``'s name, is read the same). The nodes down before the run are expected down by its health checks. One replica down with RF 1 or 2 is a
+``restart_nodes`` fewer nodes at once (``-e cassandra_parallel=one``), and ``-e cassandra_force=true`` at the risk
+of failed reads and writes (``cassandra_rack_force``, ``rolling_restart``'s name, is read the same). The nodes down
+before the run are counted, and the health checks between batches expect them to stay down (not waited for). The
+seeds are judged (every seed down at once is a warning) only when the run holds every node (no ``--limit``). One replica down with RF 1 or 2 is a
 warning. Refused whatever ``cassandra_force``: the ring not read, a node of the run not in the ring, or joining,
 leaving or moving; a node down is left out by ``stop_nodes`` (nothing to stop) and refused by ``restart_nodes``
 (``start_nodes`` for it, or leave it out with ``--limit``).

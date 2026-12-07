@@ -161,6 +161,23 @@ def test_a_resume_does_not_count_its_own_down_node_against_the_later_batches():
     assert "-e cassandra_force=true -e cassandra_rolling_resume=true" in said(lines)
 
 
+def test_a_resume_takes_only_the_interrupted_batch_s_down_nodes():
+    # stop_nodes has no resume: its target already down is counted all the same
+    lines = down_plan([["node1"], ["node3"]], operation="stop_nodes", the_ring=ring(node1="DN"), limit="node1,node3",
+                      resume=True)["refusal"]
+    assert "up to 2 replicas of a range down (node1, node3)" in said(lines)
+    assert "cassandra_rolling_resume" not in said(lines)
+    # a target leaving, joining or moving is never the interrupted run's node
+    for state in ("DL", "DJ", "DM"):
+        text = said(down_plan([["node1"], ["node3"]], the_ring=ring(node1=state), resume=True)["refusal"])
+        assert "node1 is %s: an operation runs on it" % state in text
+        assert "-e cassandra_rolling_resume=true" in text  # (its run again keeps the resume)
+    # a second node down, past the first batch that has one: not the interrupted run's, refused
+    text = said(down_plan([["node1"], ["node3"], ["node5"]], the_ring=ring(node1="DN", node5="DN"), resume=True,
+                          limit="node1,node3,node5")["refusal"])
+    assert "node5 is DN: restart_nodes restarts running nodes" in text and "node1 is DN" not in text
+
+
 def test_the_nodes_down_before_the_run_are_expected_down():
     # (stop_nodes run again: its health checks wait for no node it left out, nor another node down)
     p = down_plan([["node3"], ["node5"]], operation="stop_nodes", the_ring=ring(node5="DN", node6="DN"),

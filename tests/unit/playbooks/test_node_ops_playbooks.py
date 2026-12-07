@@ -200,4 +200,34 @@ def test_another_playbook_s_target_in_the_inventory_is_theirs(tmp_path):
                                                           "community.cassandra.restart_nodes", "--check"],
                            env, ("ANSIBLE_CONFIG", "ANSIBLE_INVENTORY", "CASSANDRA_CLUSTER"), cwd=tmp_path,
                            stdin=subprocess.DEVNULL)
-    assert "cassandra_rolling_mode" not in out, out
+    assert "cassandra_rolling_mode" not in out and "not read by restart_nodes" not in out, out
+    assert "Checking the cluster (2 nodes)..." in out, out  # (past the refusal, preflight's checks of the nodes)
+
+
+def test_the_seeds_judged_only_when_the_play_holds_every_node():
+    # (under --limit, the other nodes' seed facts are not read: no "every seed would be down" from a part)
+    seeds = PLAN_TASKS["Work out the plan"]["vars"]["_context"]["seeds"]
+    hostvars = {"n1": {"inventory_hostname": "n1", "_cassandra_service_is_seed": True},
+                "n2": {"inventory_hostname": "n2", "_cassandra_service_is_seed": False},
+                "n3": {"inventory_hostname": "n3"}}
+    assert render(seeds, _nodes=["n1", "n2", "n3"], hostvars=hostvars, ansible_play_hosts=["n1", "n2", "n3"]) == ["n1"]
+    assert render(seeds, _nodes=["n1", "n2", "n3"], hostvars=hostvars, ansible_play_hosts=["n1"]) == []
+
+
+def test_the_replication_read_only_with_keyspaces_in_cqlsh_s_answer():
+    found = load("roles", "cassandra_operation", "tasks", "ring_read.yml")
+    read = next(t for t in found if t["name"] == "Keep it")["ansible.builtin.set_fact"]["_cassandra_ring_found"]
+    row = '{"keyspace_name": "system_auth", "replication": {"class": "NetworkTopologyStrategy", "dc1": "3"}}'
+    for out, rc, expected in (("", 0, False), ("Warning: no rows\n", 0, False), (row + "\n", 0, True), (row, 1, False)):
+        got = render(read["replication_read"], _cassandra_ring_tables={"rc": rc, "out": out},
+                     _cassandra_ring_replication=True)
+        assert got is expected, (out, rc)
+
+
+def test_a_stop_keeps_the_unit_as_the_inventory_says_unless_rebooted():
+    stop = next(t for t in load("roles", "cassandra_operation", "tasks", "action_stop.yml") if t["name"] == "Stop Cassandra")
+    enabled = stop["vars"]["cassandra_service_enabled"]
+    host = {"n1": {"cassandra_service_enabled": False}}
+    assert render(enabled, cassandra_reboot=False, hostvars=host, inventory_hostname="n1") is False
+    assert render(enabled, cassandra_reboot=False, hostvars={"n1": {}}, inventory_hostname="n1") is True
+    assert render(enabled, cassandra_reboot="true", hostvars={"n1": {}}, inventory_hostname="n1") is False

@@ -85,11 +85,12 @@ def cassandra_health_findings(views, expected, node, gossip=None, binary=None, n
 def _expected_state(n, down_ok, joining_ok, leaving_ok, any_ok):
     """A node of the ring in a state the run expects: down (being replaced), joining or leaving (still running),
     or any state (not judged)."""
-    state = n["status"] + n["state"]
-    return (n["address"] in (any_ok or [])
-            or (n["status"] == "D" and n["address"] in (down_ok or []))
-            or (state == "UJ" and n["address"] in (joining_ok or []))
-            or (state == "UL" and n["address"] in (leaving_ok or [])))
+    state, address = n["status"] + n["state"], _ip(n["address"])  # (nodetool prints IPv6 in full: compared compressed)
+
+    def among(addresses):
+        return address in [_ip(str(a)) for a in addresses or []]
+    return (among(any_ok) or (n["status"] == "D" and among(down_ok)) or (state == "UJ" and among(joining_ok))
+            or (state == "UL" and among(leaving_ok)))
 
 
 def _ring_findings(views, expected, names, down_ok, joining_ok, leaving_ok, any_ok):

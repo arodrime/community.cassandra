@@ -141,6 +141,9 @@ def test_expected_down_node_is_not_a_problem():
     ring = [node("10.0.0.1"), node("10.0.0.2", status="D")]
     assert problems([view("n1", *ring)], expected=2, down_ok=["10.0.0.2"]) == []
     assert problems([view("n1", *ring)], expected=2, down_ok=["10.0.0.9"]) == ["10.0.0.2 (r1) is DN, seen from n1"]
+    # (IPv6: nodetool prints it in full, the run's lists hold it compressed: the same node)
+    ring = [node("2001:db8:0:0:0:0:0:1"), node("2001:db8:0:0:0:0:0:5", status="D")]
+    assert problems([view("n1", *ring)], expected=2, down_ok=["2001:db8::5"]) == []
 
 
 def test_expected_joining_node_is_not_a_problem():
