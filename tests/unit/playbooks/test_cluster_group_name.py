@@ -36,6 +36,7 @@ SITES = [
     ("apply_config.yml", "_cluster"),  # (the head of the files' diffs, the .diff file)
     ("apply_config.yml", "_cluster"), ("package_unfinished.yml", "_cluster"),  # (a package left half done)
     ("cleanup_batch.yml", "_cluster"), ("clocks_check.yml", "_cluster"),
+    ("log_dirs_check.yml", "_cluster"),  # (upgrade's and update_java's stop before any node is stopped)
     ("decommission_node.yml", "_cluster_name"), ("decommission_node.yml", "_cluster_name"),
     ("node_operation.yml", "_cluster"), ("node_operation.yml", "_cluster"),  # (the stop, its report)
     ("node_operation.yml", "_cluster"),  # (the stop at the pause between nodes)

@@ -614,6 +614,13 @@ def test_the_check_runs_before_any_node_is_stopped():
     guard = find_task(TASKS, "Refuse a storage_compatibility_mode before the one Cassandra runs, or two steps after it")
     assert "not _cassandra_config_storage_mode_checked | default(false) | bool" in guard["when"]
     assert plan["vars"]["_cassandra_config_no_newsize_warning"] is True  # (said once by the run)
+    # the nodes of the run only; upgrade's target series (its read refuses another series' templates without it)
+    assert plan["when"] == "inventory_hostname in _cassandra_log_dirs_hosts"
+    assert plan["vars"]["_cassandra_config_target_preview"] == "{{ _cassandra_log_dirs_target | default(false) }}"
+    assert plan["vars"]["_cassandra_compare"] is True
+    for name in ("Refuse log dirs Cassandra cannot write in",
+                 "Warn of log dirs Cassandra cannot write in, logback.xml left as it is"):
+        assert find_task(CHECK, name)["run_once"] is True, name  # (once for the cluster)
     # upgrade: the canary and rolling phases, on the nodes not upgraded yet, in the play before the first drain
     with open(os.path.join(TOP, "playbooks", "upgrade.yml"), encoding="utf-8") as f:
         plays = yaml.safe_load(f)
@@ -638,6 +645,7 @@ def test_the_check_runs_before_any_node_is_stopped():
     assert names.index("Check the dirs logback.xml writes in") < names.index("Show the plan and confirm the run")
     task = find_task(tasks, "Check the dirs logback.xml writes in")
     assert task["vars"]["_cassandra_log_dirs_hosts"] == "{{ groups['cassandra_update_java_True'] | default([]) }}"
+    assert task["when"] == "groups['cassandra_update_java_True'] | default([]) | length > 0"
 
 
 def test_create_cluster_stops_every_node_on_a_refused_one():
