@@ -249,6 +249,10 @@ def test_who_only_notes_it():
     java = find_task(load_tasks(os.path.join(TOP, "roles", "cassandra_operation", "tasks", "action_update_java.yml")),
                      "Write the config")
     assert java["vars"]["_cassandra_config_log_dirs_refuse"] is False
+    # apply_config's write, node by node: its compare refused or warned before (audit: the WARNING said again)
+    write = find_task(load_tasks(os.path.join(TOP, "roles", "cassandra_operation", "tasks", "action_apply_config.yml")),
+                      "Write the config")
+    assert write["vars"]["_cassandra_config_log_dirs_refuse"] is False
 
 
 def test_drift_says_it_worth_a_look():

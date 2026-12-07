@@ -103,6 +103,7 @@
     # shown before the run was confirmed, and in its recap at the end
     _cassandra_config_quiet: true
     _cassandra_change_report_quiet: true
+    _cassandra_config_log_dirs_refuse: false  # (refused or warned by the run's compare)
     # (apply_full: the users' ~/.cassandra files not compared, written as before the plan compared them)
     _cassandra_config_user_files_compare: "{{ not _cassandra_apply_full | default(false) | bool }}"
   when:

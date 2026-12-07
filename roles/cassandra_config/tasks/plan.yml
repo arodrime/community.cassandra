@@ -70,11 +70,11 @@
       ansible.builtin.import_tasks: changes.yml
 
     # (logback creates a missing one as the account Cassandra runs as; when it cannot, the file's events are lost
-    # and Cassandra starts all the same). Refused where the run changes logback.xml, or on a blank node (its first start), --check too,
-    # before the run writes; else a WARNING (the file stays as it is). _cassandra_config_log_dirs_refuse false: noted
-    # only (apply_config's compare: refused once for the cluster after it, or warned in its plan, drift says it;
-    # change_seeds' look, its seeds applied; upgrade's node, stopped, its preflight phase refusing it; apply_config's
-    # window and update_java's node, after their change)
+    # and Cassandra starts all the same). Refused where the run changes logback.xml, or on a blank node (its first
+    # start), --check too, before the run writes; else a WARNING (the file stays as it is).
+    # _cassandra_config_log_dirs_refuse false: noted only (apply_config's compare: refused once for the cluster after
+    # it, or warned in its plan, drift says it; apply_config's write; change_seeds' look, its seeds applied; upgrade's
+    # node, stopped, its preflight phase refusing it; apply_config's window and update_java's node, after their change)
     - name: Refuse log dirs Cassandra cannot write in
       ansible.builtin.fail:
         msg: "{{ ('cassandra_config  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
