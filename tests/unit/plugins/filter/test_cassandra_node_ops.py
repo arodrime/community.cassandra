@@ -151,6 +151,7 @@ def test_a_node_down_outside_the_inventory_named_in_the_step():
     the_ring["dc1"]["nodes"].append({"address": "10.0.0.9", "rack": "r1", "status": "D", "state": "N"})
     lines = down_plan([["node1"]], the_ring=the_ring)["refusal"]
     assert "start the nodes down before this run first (10.0.0.9), then run again:" in said(lines)
+    width_ok(lines)
     assert "community.cassandra.start_nodes" not in said(lines)
 
 
@@ -169,10 +170,39 @@ def test_no_start_first_when_the_run_fails_without_them():
 
 
 def test_start_first_and_fewer_nodes_said_as_alternatives():
-    lines = down_plan([["node1"], ["node3"]], parallel="rack", the_ring=ring(node2="DN"))["refusal"]
+    # (RF 5 of 6 nodes, 2 may be down: a rack of 2 with node4 down is 3; one node at a time passes, so does the
+    # run with node4 up)
+    lines = down_plan([["node1", "node2"]], parallel="rack", the_ring=ring(node4="DN"),
+                      keyspaces={"app": {"class": "SimpleStrategy", "rf": {"*": 5}}})["refusal"]
     text = said(lines)
-    assert "1. start the nodes down before this run first:" in text and "2. then run again:" in text
+    assert "1. start the nodes down before this run first:" in text and "--limit node4" in text
+    assert "2. then run again:" in text
     assert "3. or fewer nodes at once:" in text and "4. or go on at the risk" in text
+    width_ok(lines)
+
+
+def test_no_fewer_nodes_when_one_node_alone_is_refused():
+    lines = down_plan([["node1"], ["node3"]], parallel="rack", the_ring=ring(node2="DN"))["refusal"]
+    assert lines and "fewer nodes at once" not in said(lines)
+
+
+def test_no_start_first_when_the_replication_is_not_read():
+    lines = down_plan([["node3"]], the_ring=ring(node2="DN"), keyspaces={}, keyspaces_read=False)["refusal"]
+    assert "the keyspaces' replication is not read" in said(lines) and "start the nodes down" not in said(lines)
+
+
+def test_stop_never_starts_its_own_target_first():
+    # (node1, a target already down, left out of the start; node6 started first)
+    lines = down_plan([["node1", "node5"]], operation="stop_nodes", the_ring=ring(node1="DN", node6="DN"),
+                      limit="node1,node5")["refusal"]
+    assert "community.cassandra.start_nodes -e cassandra_hosts=prod --limit node6" in said(lines)
+
+
+def test_the_impact_of_every_batch_said():
+    lines = down_plan([["node1", "node2"], ["node5", "node6"], ["node3", "node4"]], parallel="rack")["refusal"]
+    assert "(datacenter dc2 is unavailable):" in said(lines)
+    lines = down_plan([["node1", "node2", "node3", "node4"], ["node5", "node6"]], parallel="dc")["refusal"]
+    assert "(datacenters dc1, dc2 are unavailable, one at a time):" in said(lines)
     width_ok(lines)
 
 

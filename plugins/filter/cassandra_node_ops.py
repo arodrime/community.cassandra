@@ -202,20 +202,25 @@ def cassandra_node_ops_given(given, operation="start_nodes", cluster="", command
 # --- can they go down (stop_nodes, restart_nodes) ------------------------------------------------------------
 
 
-def _impact(batch, by_address, ring_addresses, hosts, down=()):
-    """What a batch down at once takes out, with the nodes down already (down: their addresses): the cluster, its
-    whole datacenters, else ""."""
+def _impact(batches, by_address, ring_addresses, hosts, down=()):
+    """What the batches take out, each down in turn with the nodes down already (down: their addresses): the
+    cluster, the datacenters left with no node up (", one at a time" when several batches do it), else ""."""
     gone = set(_ip(str(a)) for a in down)
-    mine = set(_ip(str(ring_addresses.get(h) or "")) for h in batch) | gone
-    if hosts and set(hosts) <= set(batch) | set(h for h, a in ring_addresses.items() if _ip(str(a or "")) in gone):
-        return "the whole cluster is unavailable"
+    down_hosts = set(h for h, a in ring_addresses.items() if _ip(str(a or "")) in gone)
     dcs = {}
     for address, entry in by_address.items():
         dcs.setdefault(str(entry.get("dc", "")), set()).add(address)
-    whole = sorted(dc for dc, addresses in dcs.items() if addresses and addresses <= mine)
+    whole, by = [], 0
+    for batch in batches:
+        if hosts and set(hosts) <= set(batch) | down_hosts:
+            return "the whole cluster is unavailable"
+        mine = set(_ip(str(ring_addresses.get(h) or "")) for h in batch) | gone
+        found = [dc for dc, addresses in sorted(dcs.items()) if addresses and addresses <= mine and dc not in whole]
+        whole, by = whole + found, by + (1 if found else 0)
     if whole:
-        return "%s %s unavailable" % ("datacenter " + whole[0] if len(whole) == 1 else "datacenters "
-                                      + ", ".join(whole), "is" if len(whole) == 1 else "are")
+        return "%s %s unavailable%s" % ("datacenter " + whole[0] if len(whole) == 1 else "datacenters "
+                                        + ", ".join(sorted(whole)), "is" if len(whole) == 1 else "are",
+                                        ", one at a time" if by > 1 else "")
     return ""
 
 
@@ -339,18 +344,23 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
             # (the nodes down before the run, not its own targets: brought back first, the safe way, when the run
             # would pass without them; start_nodes' command when the inventory has them all)
             targets_down = [addresses.get(h) for h in skipped]
-            passes = all(not _can_go_down(keyspaces or {}, ring, [addresses[h] for h in batch if h in addresses],
-                                          down=targets_down, names=names)["problems"] for batch in judged)
+            passes = keyspaces_read and all(
+                not _can_go_down(keyspaces or {}, ring, [addresses[h] for h in batch if h in addresses],
+                                 down=targets_down, names=names)["problems"] for batch in judged)
+            # (one node at a time offered only when each node alone may go down)
+            alone = keyspaces_read and all(
+                not _can_go_down(keyspaces or {}, ring, [addresses[h]], down=down_before, names=names)["problems"]
+                for batch in judged for h in batch if h in addresses)
             before = [names.get(a, a) for a in down_before if a not in targets_down] if passes else []
             back = [("start the nodes down before this run first:",
                      _command("start_nodes", dict(args, limit=",".join(before)), {})),
                     ("then run again:", _command(operation, run, again))] if before and set(before) <= set(hosts) else [
                 ("start the nodes down before this run first (%s), then run again:" % ", ".join(before),
                  _command(operation, run, again))] if before else []
-            smaller = [] if stop or parallel == "one" else [
+            smaller = [] if stop or parallel == "one" or not alone else [
                 ("%sfewer nodes at once:" % ("or " if back else ""),
                  _command(operation, run, dict(again, cassandra_parallel="one")))]
-            whole = _impact(max(judged, key=len), entries, addresses, hosts, down_before) if judged else ""
+            whole = _impact(judged, entries, addresses, hosts, down_before)
             way_out += back + smaller + [("%sgo on at the risk of failed reads and writes%s:" % (
                 "or " if back or smaller else "", " (%s)" % whole if whole else ""), _command(operation, run, forced))]
         result["refusal"] = _refusal(operation, cluster, why, _way_out_lines(way_out))
@@ -362,7 +372,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
         shown.append({"label": "cassandra_force", "text": ["goes on although:"] + problems})
     shown += [{"label": "replicas", "each": warnings}] if warnings else []
     if parallel == "all" and batches:
-        whole = _impact(batches[0], entries, addresses, hosts, down_before)
+        whole = _impact(batches[:1], entries, addresses, hosts, down_before)
         shown.append({"label": "every node at once", "text": "%d node(s) %s at the same time%s" % (
             len(batches[0]), "stop" if stop else "go down", (": " + whole) if whole else "")})
         result["question"] = "%s %s, every node at once?" % (
