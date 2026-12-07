@@ -344,20 +344,21 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
             # (the nodes down before the run, not its own targets: brought back first, the safe way, when the run
             # would pass without them; start_nodes' command when the inventory has them all)
             targets_down = [addresses.get(h) for h in skipped]
-            passes = keyspaces_read and all(
+            others = [a for a in down_before if a not in targets_down]
+            passes = keyspaces_read and others and all(
                 not _can_go_down(keyspaces or {}, ring, [addresses[h] for h in batch if h in addresses],
                                  down=targets_down, names=names)["problems"] for batch in judged)
             # (one node at a time offered only when each node alone may go down)
-            alone = keyspaces_read and all(
+            alone = not stop and parallel != "one" and keyspaces_read and all(
                 not _can_go_down(keyspaces or {}, ring, [addresses[h]], down=down_before, names=names)["problems"]
                 for batch in judged for h in batch if h in addresses)
-            before = [names.get(a, a) for a in down_before if a not in targets_down] if passes else []
+            before = [names.get(a, a) for a in others] if passes else []
             back = [("start the nodes down before this run first:",
                      _command("start_nodes", dict(args, limit=",".join(before)), {})),
                     ("then run again:", _command(operation, run, again))] if before and set(before) <= set(hosts) else [
                 ("start the nodes down before this run first (%s), then run again:" % ", ".join(before),
                  _command(operation, run, again))] if before else []
-            smaller = [] if stop or parallel == "one" or not alone else [
+            smaller = [] if not alone else [
                 ("%sfewer nodes at once:" % ("or " if back else ""),
                  _command(operation, run, dict(again, cassandra_parallel="one")))]
             whole = _impact(judged, entries, addresses, hosts, down_before)
