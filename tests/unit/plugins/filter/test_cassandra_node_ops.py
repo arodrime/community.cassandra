@@ -193,6 +193,14 @@ def test_a_resume_is_one_node_at_a_time_and_keeps_its_limit():
     assert "leave it out" not in text and "!node5" not in text
 
 
+def test_a_resume_puts_its_node_first():
+    # (a rack run stopped with node6 down: resumed one at a time, node6 first, the one the runtime resumes)
+    p = down_plan([["node1"], ["node5"], ["node2"], ["node3"], ["node4"], ["node6"]], the_ring=ring(node6="DN"),
+                  resume=True, limit="")
+    assert p["refusal"] == [] and p["batches"][0] == ["node6"] and p["down"] == []
+    assert [b[0] for b in p["batches"][1:]] == ["node1", "node5", "node2", "node3", "node4"]
+
+
 def test_every_run_again_keeps_the_run_s_options():
     text = said(down_plan([["node3", "node4"]], the_ring=ring(node3="UL"), parallel="rack", reboot=True,
                           limit="node3,node4")["refusal"])

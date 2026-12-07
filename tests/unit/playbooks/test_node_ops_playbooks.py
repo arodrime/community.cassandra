@@ -244,4 +244,5 @@ def test_nothing_to_do_says_each_node_on_its_line():
 def test_restart_nodes_resumes_one_node_at_a_time():
     extra = plays("restart_nodes")[2]["vars"]["cassandra_service_resume_extra"]
     got = render(extra, _cassandra_node_ops_extra={"cassandra_parallel": "rack", "cassandra_reboot": "true"})
-    assert got == {"cassandra_reboot": "true"}
+    assert got == {"cassandra_parallel": "one", "cassandra_reboot": "true"}
+    assert render(extra, _cassandra_node_ops_extra={}) == {}

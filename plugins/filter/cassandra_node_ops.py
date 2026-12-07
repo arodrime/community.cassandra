@@ -307,7 +307,8 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
             hard.append("%s is %s: an operation runs on it (joining, leaving or moving)" % (host, state))
             way_out.append(("%s: wait until it ends, then run again:" % host, _command(operation, run, again)))
     batches = [[h for h in b if h not in skipped] for b in batches or []]
-    batches = [b for b in batches if b]
+    # (a resume: its node first, the one the runtime resumes, node_operation.yml)
+    batches = [[h] for h in resumed] + [b for b in ([h for h in b if h not in resumed] for b in batches) if b]
     acted = [addresses.get(h) for b in batches for h in b]
     # the nodes down before the run that it does not act on: counted by each batch's judgement, expected down by
     # the health checks (a resume's own down nodes are acted on: restarted first, not counted for the later batches)
