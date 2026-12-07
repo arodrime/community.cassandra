@@ -166,13 +166,34 @@ def test_a_refusal_said_whole_with_its_own_way_out():
                  "result": {"msg": "\n".join(cassandra_refused("cassandra_axonops  " + h, facts, left=left))}}
                 for h in ("node4", "node5")]
     lines = cassandra_failure_report(failures, operation="add_node", cluster="prod", rerun=RERUN)
-    assert lines[:6] == [
+    # (the refusal as it laid itself out, its own WAY OUT included; what the run left not repeated)
+    assert lines == [
         "FAILED  add_node  prod  node4, node5 could not be prepared: nothing was started",
         "  node4, node5  refused by cassandra_axonops:",
-        "    cassandra_axonops_server_host is empty: set the AxonOps server's host name",
-        "      or address.",
-        "    cassandra_axonops_org is empty: set the organisation name the AxonOps",
-        "      server knows."]
-    assert lines[7:9] == ["WAY OUT", "  1. set these variables (cassandra_axonops role)"]
-    assert "  2. run it again once fixed (nothing was started):" in lines and left not in "\n".join(lines)
+        "  cassandra_axonops_server_host is empty: set the AxonOps server's host name or",
+        "    address.",
+        "  cassandra_axonops_org is empty: set the organisation name the AxonOps server",
+        "    knows.",
+        "  WAY OUT  set these variables (cassandra_axonops role), then run again.",
+        "",
+        "WAY OUT  run it again once fixed (nothing was started):",
+        "  ansible-playbook -i inventories community.cassandra.add_node \\",
+        "    -e cassandra_target_nodes=node5,node6"]
+    assert max(len(line) for line in lines) <= 79
+
+
+def test_a_refusal_s_numbered_way_out_and_commands_kept_as_lines():
+    # (audit: a WAY OUT of several lines was joined into one step, its commands glued together)
+    facts = ["cassandra_log_audit_dir: /srv/audit is missing",
+             "WAY OUT  Choose one:",
+             ["  1. Make it a dir of cassandra on node4, then run again:",
+              "     (umask 022 && install -d -o cassandra -g cassandra -m 0750 /srv/audit)",
+              "  2. Or set cassandra_log_audit_dir to a dir cassandra can write in, then run again."]]
+    left = "packages and OS settings applied, no config written, no node started"
+    block = cassandra_refused("cassandra_config  node4", facts, left=left)
+    lines = cassandra_failure_report([{"host": "node4", "task": "Refuse log dirs Cassandra cannot write in",
+                                       "result": {"msg": "\n".join(block)}}], operation="add_node", cluster="c",
+                                     rerun=RERUN)
+    assert lines[1:3] == ["  node4  refused by cassandra_config:", "  cassandra_log_audit_dir: /srv/audit is missing"]
+    assert "       (umask 022 && install -d -o cassandra -g cassandra -m 0750 /srv/audit)" in lines
     assert max(len(line) for line in lines) <= 79

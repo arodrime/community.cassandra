@@ -76,28 +76,29 @@ def cassandra_failure_cause(result, task=""):
             "repository" if len(repos) == 1 else "repositories", ", ".join("'%s'" % r for r in repos))
         return "%s: %s" % (task, cause) if task else cause
     refusal = _refusal(result)
-    lines = refusal[1] if refusal else [line.strip() for line in _text(result).splitlines() if line.strip()]
+    lines = [refusal[2]] if refusal and refusal[2] else [line.strip() for line in _text(result).splitlines()
+                                                          if line.strip()]
     line = "%s: %s" % (task, lines[0] if lines else "failed") if task else (lines[0] if lines else "failed")
     return line if len(line) <= _WIDTH else line[:_WIDTH - 3].rstrip() + "..."
 
 
 def _refusal(result):
     """A role's refusal (cassandra_refused's block: "REFUSED  <role>  <node>  ...", its facts, its WAY OUT) ->
-    (role, [fact], way out text), its lines joined again where it wrapped them; None when it is no refusal. What
-    the run left (create_cluster's and add_node's prepare: "..., no node started") is not a fact of it."""
+    (role, its lines under the head as they are, its first fact joined again where the block wrapped it); None when
+    it is no refusal. What the run left (create_cluster's and add_node's prepare: "..., no node started", on the
+    line under a long head) is not one of its lines."""
     raw = [line.rstrip() for line in _text(result).splitlines() if line.strip()]
     if not raw or not raw[0].startswith("REFUSED  "):
         return None
-    facts, way = [], []
-    for i, line in enumerate(raw[1:]):
-        text = line.strip()
-        if way or text.startswith("WAY OUT"):
-            way.append(text[len("WAY OUT"):].strip() if not way else text)
-        elif facts and len(line) - len(line.lstrip()) > 2:  # (a fact's next line, indented under it)
-            facts[-1] += " " + text
-        elif not (i == 0 and len(raw[0].split("  ")) == 3 and "no node started" in text):  # (what it left)
-            facts.append(text)
-    return raw[0].split("  ")[1], facts, " ".join(way)
+    body = raw[1:]
+    if body and len(raw[0].split("  ")) == 3 and "no node started" in body[0]:
+        body = body[1:]
+    first = ""
+    for line in body:
+        if first and len(line) - len(line.lstrip()) <= 2 or line.strip().startswith("WAY OUT"):
+            break
+        first += (" " if first else "") + line.strip()
+    return raw[0].split("  ")[1], body, first
 
 
 def cassandra_nodetool_failure(result, host, what, again=""):
@@ -138,9 +139,9 @@ def cassandra_failure_report(failures, operation="", cluster="", what="could not
     groups = []
     for failure in failures or []:
         refusal = _refusal(failure.get("result"))
-        # (a role's refusal: its facts, under "refused by <role>:", its way out a step of the WAY OUT)
-        cause = ("refused by %s:" % refusal[0], tuple(refusal[1]), refusal[2]) if refusal else (
-            cassandra_failure_cause(failure.get("result"), failure.get("task", "")), (), "")
+        # (a role's refusal: its lines as it laid them out, its way out included, under "refused by <role>:")
+        cause = ("refused by %s:" % refusal[0], tuple(refusal[1])) if refusal else (
+            cassandra_failure_cause(failure.get("result"), failure.get("task", "")), ())
         for group in groups:
             if group["cause"] == cause:
                 group["hosts"].append(failure["host"])
@@ -155,10 +156,9 @@ def cassandra_failure_report(failures, operation="", cluster="", what="could not
     # (too wide: what it left on a line of its own)
     lines = ["%s: %s" % (head, nothing)] if len(head) + 2 + len(nothing) <= out.PHASE_WIDTH else [head, "  " + nothing]
     for g in groups:
-        lines += ["  %s  %s" % (out.nodes(g["hosts"], keep_order=True), g["cause"][0])]
-        lines += ["    " + fact for fact in g["cause"][1]]
-    # (a refusal's own way out, its "then run again" said by the last step)
-    items = [re.sub(r",? then run (it )?again\.?$", "", g["cause"][2]).rstrip(".") for g in groups if g["cause"][2]]
+        lines += out.fit(["  %s  %s" % (out.nodes(g["hosts"], keep_order=True), g["cause"][0])], out.PHASE_WIDTH)
+        lines += list(g["cause"][1])  # (as the refusal laid them out, within 79 columns already)
+    items = []
     # the repository check, one command per OS family
     by_family = {}
     for group in groups:
@@ -177,7 +177,7 @@ def cassandra_failure_report(failures, operation="", cluster="", what="could not
                      " cqlsh on a node of the cluster)")
     if rerun:
         items.append({"text": "run it again once fixed (%s)" % nothing, "command": rerun})
-    return out.fit(lines + [""] + out.todo(items, title="WAY OUT") if items else lines, out.PHASE_WIDTH)
+    return lines + [""] + out.fit(out.todo(items, title="WAY OUT"), out.PHASE_WIDTH) if items else lines
 
 
 # the lines of dnf's rpm log (/var/log/dnf.rpm.log): "2026-11-20T03:54:30+0100 INFO error: unpacking of archive ..."
