@@ -131,12 +131,13 @@ def log_dir_what(entry, user):
 
 def log_dir_lost(found, now=False):
     """What it does to the log files of those dirs, in a line: "Cassandra would not write audit.log there: its events
-    would be lost"; now: with the logback.xml the node has ("Cassandra cannot open audit.log there: its events are
-    lost")."""
+    would be lost"; now: with the logback.xml the node has ("Cassandra cannot create or roll audit.log there: its
+    events can be lost": an open file is still written, what the check cannot see)."""
     files = _files(found)
     named = " and ".join([", ".join(files[:-1]), files[-1]] if len(files) > 1 else files)
     if now:
-        return "Cassandra cannot open %s there: %s events are lost" % (named, "its" if len(files) == 1 else "their")
+        return "Cassandra cannot create or roll %s there: %s events can be lost" % (
+            named, "its" if len(files) == 1 else "their")
     return "Cassandra would not write %s there: %s events would be lost" % (
         named, "its" if len(files) == 1 else "their")
 

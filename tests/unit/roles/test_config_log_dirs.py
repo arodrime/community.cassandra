@@ -214,7 +214,8 @@ def test_the_role_s_warning_says_the_way_out():
         "WARNING  node1: a dir of logback.xml Cassandra cannot write in",
         "  cassandra_log_audit_dir: /srv/audit is missing",
         "  cassandra cannot create it: it cannot write in /srv",
-        "  Cassandra cannot open audit.log there: its events are lost.",
+        "  Cassandra cannot create or roll audit.log there: its events can be",
+        "    lost.",
         "  Not refused: this run leaves logback.xml as it is.",
         "  WAY OUT  Choose one:",
         "    1. Make it a dir of cassandra on node1:",
@@ -526,9 +527,10 @@ def test_apply_config_warns_where_logback_stays():
     warnings = cassandra_apply_config_warnings([{"name": "node1", "notes": [text]}, {"name": "node2", "notes": [text]}],
                                                blocks=True)
     lines = screen_warning(warnings[0])
-    assert lines[:4] == ["WARNING  node1, node2: a dir of logback.xml Cassandra cannot write in",
+    assert lines[:5] == ["WARNING  node1, node2: a dir of logback.xml Cassandra cannot write in",
                          "           cassandra_log_system_dir: cassandra cannot write in /data/logs",
-                         "           Cassandra cannot open system.log there: its events are lost.",
+                         "           Cassandra cannot create or roll system.log there: its events can be",
+                         "             lost.",
                          "           Not refused: this run leaves logback.xml as it is."]
     assert "                chown cassandra:cassandra /data/logs" in lines
     assert all(len(line) <= 79 for line in lines)
