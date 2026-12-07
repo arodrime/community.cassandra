@@ -37,7 +37,9 @@ def _text(result):
     """The error's text: msg, a package module's failures, stderr, a loop's
     failed items (their msg, or the messages themselves); secrets masked."""
     if isinstance(result, dict):
-        parts = [result.get("msg")] + list(result.get("failures") or []) + [result.get("stderr")]
+        msg = result.get("msg")
+        msg = "\n".join(str(m) for m in msg) if isinstance(msg, (list, tuple)) else msg  # (a fail's msg list: its lines)
+        parts = [msg] + list(result.get("failures") or []) + [result.get("stderr")]
         for item in result.get("results") or []:  # a loop: its failed items
             parts.append(item.get("msg") if isinstance(item, dict) and item.get("failed") else
                          item if not isinstance(item, dict) else None)

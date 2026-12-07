@@ -126,3 +126,10 @@ def test_the_package_managers_own_errors_its_log_first():
         "E: Failed to fetch https://zorglub:****@10.0.0.9/x.deb", "E: Sub-process /usr/bin/dpkg returned an error code (1)",
         "dpkg: error processing archive /var/cache/x.deb (--unpack):"]
     assert len(cassandra_package_errors({"stderr": "\n".join("error %d" % i for i in range(9))})) == 5
+
+
+def test_a_fail_s_msg_list_is_its_lines():
+    # (a fail task with a msg list: its first line, never the list's repr)
+    result = {"msg": ["cassandra on n3 is failed (failed, signal): it stopped instead of joining.", "Dec 07 n3 x"]}
+    assert cassandra_failure_cause(result, "Cassandra is not running") == (
+        "Cassandra is not running: cassandra on n3 is failed (failed, signal): it stopped instead of joining.")
