@@ -202,10 +202,12 @@ def cassandra_node_ops_given(given, operation="start_nodes", cluster="", command
 # --- can they go down (stop_nodes, restart_nodes) ------------------------------------------------------------
 
 
-def _impact(batch, by_address, ring_addresses, hosts):
-    """What a batch down at once takes out: the cluster, its whole datacenters, else ""."""
-    mine = set(_ip(str(ring_addresses.get(h) or "")) for h in batch)
-    if hosts and set(hosts) <= set(batch):
+def _impact(batch, by_address, ring_addresses, hosts, down=()):
+    """What a batch down at once takes out, with the nodes down already (down: their addresses): the cluster, its
+    whole datacenters, else ""."""
+    gone = set(_ip(str(a)) for a in down)
+    mine = set(_ip(str(ring_addresses.get(h) or "")) for h in batch) | gone
+    if hosts and set(hosts) <= set(batch) | set(h for h, a in ring_addresses.items() if _ip(str(a or "")) in gone):
         return "the whole cluster is unavailable"
     dcs = {}
     for address, entry in by_address.items():
@@ -332,19 +334,23 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     if hard or (problems and not force):
         why = hard + (problems if not hard else [])
         if problems and not hard:
-            smaller = [] if stop or parallel == "one" else [
-                ("fewer nodes at once:", _command(operation, run, dict(again, cassandra_parallel="one")))]
             forced = dict({"cassandra_parallel": parallel} if parallel != "one" else {}, cassandra_force="true")
             forced.update(again)
-            # (the nodes down before the run: brought back first, the safe way; start_nodes' command when the
-            # inventory has them all)
-            before = [names.get(a, a) for a in down_before]
+            # (the nodes down before the run, not its own targets: brought back first, the safe way, when the run
+            # would pass without them; start_nodes' command when the inventory has them all)
+            targets_down = [addresses.get(h) for h in skipped]
+            passes = all(not _can_go_down(keyspaces or {}, ring, [addresses[h] for h in batch if h in addresses],
+                                          down=targets_down, names=names)["problems"] for batch in judged)
+            before = [names.get(a, a) for a in down_before if a not in targets_down] if passes else []
             back = [("start the nodes down before this run first:",
                      _command("start_nodes", dict(args, limit=",".join(before)), {})),
                     ("then run again:", _command(operation, run, again))] if before and set(before) <= set(hosts) else [
                 ("start the nodes down before this run first (%s), then run again:" % ", ".join(before),
                  _command(operation, run, again))] if before else []
-            whole = _impact(max(judged, key=len), entries, addresses, hosts) if judged else ""
+            smaller = [] if stop or parallel == "one" else [
+                ("%sfewer nodes at once:" % ("or " if back else ""),
+                 _command(operation, run, dict(again, cassandra_parallel="one")))]
+            whole = _impact(max(judged, key=len), entries, addresses, hosts, down_before) if judged else ""
             way_out += back + smaller + [("%sgo on at the risk of failed reads and writes%s:" % (
                 "or " if back or smaller else "", " (%s)" % whole if whole else ""), _command(operation, run, forced))]
         result["refusal"] = _refusal(operation, cluster, why, _way_out_lines(way_out))
@@ -356,7 +362,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
         shown.append({"label": "cassandra_force", "text": ["goes on although:"] + problems})
     shown += [{"label": "replicas", "each": warnings}] if warnings else []
     if parallel == "all" and batches:
-        whole = _impact(batches[0], entries, addresses, hosts)
+        whole = _impact(batches[0], entries, addresses, hosts, down_before)
         shown.append({"label": "every node at once", "text": "%d node(s) %s at the same time%s" % (
             len(batches[0]), "stop" if stop else "go down", (": " + whole) if whole else "")})
         result["question"] = "%s %s, every node at once?" % (

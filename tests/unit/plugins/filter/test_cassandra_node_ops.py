@@ -154,6 +154,35 @@ def test_a_node_down_outside_the_inventory_named_in_the_step():
     assert "community.cassandra.start_nodes" not in said(lines)
 
 
+def test_no_start_first_for_a_node_being_stopped():
+    # (stop_nodes' own target already down: never "start it first", the run would stop it again)
+    lines = down_plan([["node1", "node3"]], operation="stop_nodes", the_ring=ring(node1="DN"),
+                      limit="node1,node3")["refusal"]
+    assert lines and "start the nodes down" not in said(lines) and "community.cassandra.start_nodes" not in said(lines)
+
+
+def test_no_start_first_when_the_run_fails_without_them():
+    # (node6 down in dc2; the rack batch of dc1 is refused on its own: starting node6 would not help)
+    lines = down_plan([["node1", "node2"]], parallel="rack", the_ring=ring(node6="DN"))["refusal"]
+    assert "system_auth: RF 3 in dc1" in said(lines) and "start the nodes down" not in said(lines)
+    assert "    1. fewer nodes at once:" in lines
+
+
+def test_start_first_and_fewer_nodes_said_as_alternatives():
+    lines = down_plan([["node1"], ["node3"]], parallel="rack", the_ring=ring(node2="DN"))["refusal"]
+    text = said(lines)
+    assert "1. start the nodes down before this run first:" in text and "2. then run again:" in text
+    assert "3. or fewer nodes at once:" in text and "4. or go on at the risk" in text
+    width_ok(lines)
+
+
+def test_the_impact_counts_the_nodes_down_already():
+    # (stopping dc1 with node6 down: dc2 is left with node5 only, then down too: the whole cluster)
+    lines = down_plan([["node1", "node2", "node3", "node4", "node5"]], operation="stop_nodes",
+                      the_ring=ring(node6="DN"))["refusal"]
+    assert "(the whole cluster is unavailable):" in said(lines)
+
+
 def test_the_forced_way_out_says_the_impact():
     lines = down_plan([HOSTS], parallel="all")["refusal"]
     assert "or go on at the risk of failed reads and writes (the whole cluster is unavailable):" in said(lines)
