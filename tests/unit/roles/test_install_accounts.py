@@ -16,7 +16,7 @@ import yaml
 from ansible_collections.community.cassandra.plugins.filter.cassandra_accounts import cassandra_accounts_lookups
 from ansible_collections.community.cassandra.tests.unit.helpers import (
     LOCAL, fake_command, path_with, render_as_given, render_with, run_playbook, trusted)
-from ansible_collections.community.cassandra.tests.unit.task_files import load_tasks
+from ansible_collections.community.cassandra.tests.unit.task_files import find_task, load_tasks
 
 TOP = os.path.join(os.path.dirname(__file__), "..", "..", "..")
 TASKS = os.path.join(TOP, "roles", "cassandra_install", "tasks")
@@ -558,3 +558,21 @@ def test_the_playbooks_say_whether_they_install_and_what_they_write_as_the_accou
     for name in ("rolling_restart", "rolling_reboot", "decommission_node", "cleanup", "stop_rack", "sync_clocks",
                  "reset_node", "move_node", "remove_dead_node", "remove_datacenter"):
         assert not set(preflight_vars(name)) & {"_cassandra_preflight_installs", "_cassandra_preflight_writes"}, name
+
+
+@pytest.mark.playbook
+def test_the_agent_off_skips_its_role_and_its_account_read(tmp_path):
+    # create_cluster's `role: cassandra_axonops, when: cassandra_axonops_enabled`, the agent off: every task skipped,
+    # the read of the memberships too (a task var cassandra_axonops_enabled: true on it turned the role's when on:
+    # '_cassandra_axonops_compare' is undefined, create_cluster failed)
+    play = [{"hosts": "localhost", "gather_facts": False,
+             "roles": [{"role": "community.cassandra.cassandra_axonops",
+                        "when": "cassandra_axonops_enabled | default(false) | bool"}]}]
+    (tmp_path / "play.yml").write_text(yaml.safe_dump(play))
+    rc, out = run_playbook(["-i", "localhost,"] + LOCAL + [str(tmp_path / "play.yml"),
+                                                           "-e", "cassandra_axonops_enabled=false"], cwd=tmp_path)
+    assert rc == 0, out
+    assert "undefined" not in out
+    task = find_task(load_tasks(os.path.join(TOP, "roles", "cassandra_axonops", "tasks", "main.yml")),
+                     "Read the users and groups the agent joins")
+    assert "cassandra_axonops_enabled" not in task.get("vars", {})

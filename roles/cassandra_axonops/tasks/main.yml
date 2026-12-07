@@ -221,7 +221,9 @@
         name: community.cassandra.cassandra_install
         tasks_from: accounts_read.yml
       vars:
-        cassandra_axonops_enabled: true
+        # (not cassandra_axonops_enabled: as a task var it would also turn on the role's own when of its caller,
+        # `role: cassandra_axonops, when: cassandra_axonops_enabled`, and run this block with the agent off)
+        _cassandra_accounts_axonops: true
 
     - name: Stop on a group usermod cannot change
       ansible.builtin.fail:

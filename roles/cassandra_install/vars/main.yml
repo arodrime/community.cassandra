@@ -67,7 +67,7 @@ _cassandra_install_python_least: >-
 _cassandra_install_accounts:
   uid: "{{ cassandra_user_uid }}"
   gid: "{{ cassandra_group_gid }}"
-  axonops: "{{ cassandra_axonops_enabled | default(false) | bool }}"
+  axonops: "{{ cassandra_axonops_enabled | default(false) | bool or _cassandra_accounts_axonops | default(false) | bool }}"
   medusa: "{{ cassandra_medusa_enabled | default(false) | bool }}"
   users:
     - [cassandra_user, "{{ cassandra_user | default('cassandra') }}"]
