@@ -42,7 +42,7 @@ def cassandra_log_dirs(audit, system, debug, log_dir="", not_written=None):
     cassandra_log_debug_dir; log_dir: the dir ${cassandra.logdir} is ('': not known); not_written: the config files
     the role does not write (kept, or your own template) -> [[variable, path]]: the absolute paths, ${cassandra.logdir}
     replaced when known (not when cassandra-env.sh, which sets it, is not the role's), normalized ("/srv/audit/" ->
-    "/srv/audit"). None when logback.xml is not the role's. A value left with a ${...} is not checked (another
+    "/srv/audit"). [] when logback.xml is not the role's. A value left with a ${...} is not checked (another
     property, or a log dir not known), nor a relative one."""
     not_written = list(not_written or [])
     if "logback.xml" in not_written:

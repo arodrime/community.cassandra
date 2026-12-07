@@ -521,3 +521,13 @@ def test_apply_config_warns_where_logback_stays():
     # the recap's (no plan shown): the same lines under the nodes
     assert cassandra_apply_config_warnings([{"name": "node1", "notes": [text]}]) == [{"label": "node1",
                                                                                       "text": text[9:]}]
+
+
+def test_a_long_note_of_several_lines_fits_the_plan():
+    # (round 1 audit: the CQL warning's lines, trimmed, went past 79 columns once laid out under the warning)
+    note = ("WARNING  storage_compatibility_mode not read over CQL\n"
+            + "cqlsh failed (rc 1): " + "word " * 15 + "\n"
+            + "WAY OUT  check the CQL login and that cqlsh starts on the node as the user Ansible logs in as")
+    lines = screen_warning(cassandra_apply_config_warnings([{"name": "node1", "notes": [note]}], blocks=True)[0])
+    assert all(len(line) <= 79 for line in lines), lines
+    assert lines[1].startswith("         cqlsh failed (rc 1): ")

@@ -63,7 +63,9 @@ NEXT
   one value per setting, in the inventory:
   1. import again: most nodes' value in group_vars, the others in host_vars
      (its report says a tie and a setting it kept per node)
+     first what it would write, then the same without --check --diff:
     ansible-playbook -i inventories/prod.yml community.cassandra.import_cluster -e cassandra_hosts=uat -e import_force=true --check --diff
+    ansible-playbook -i inventories/prod.yml community.cassandra.import_cluster -e cassandra_hosts=uat -e import_force=true
   2. remove by hand the host_vars lines of the nodes to align
      (keep a node's own: sized for its machine, its data dir, a version)
   3. what apply_config would change on the nodes:

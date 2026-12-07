@@ -726,6 +726,9 @@ def _view_width(width, margin=0):
     return min(_width(width, margin), VIEW_WIDTH - margin) if str(width) == "terminal" else _width(width, margin)
 
 
+PLAN_WIDTH = 79  # the plan's lines at most (cassandra_screen's)
+
+
 def cassandra_apply_config_warnings(nodes, blocks=False):
     """The WARNING notes of the nodes, for the plan's warnings (said there
     only, not under each node): [{label: the nodes, text}], one per text,
@@ -744,9 +747,11 @@ def cassandra_apply_config_warnings(nodes, blocks=False):
                     order.append(text)
                 if str(node["name"]) not in by_text[text]:
                     by_text[text].append(str(node["name"]))
-    if blocks:
-        return [dict({"label": out.nodes(by_text[t]), "text": t.split("\n")[:1] + [{"pre": t.split("\n")[1:]}],
-                      "block": True} if "\n" in t else {"label": out.nodes(by_text[t]), "text": t}) for t in order]
+    if blocks:  # (the next lines as they are, under the warning's text: fitted to its room)
+        room = PLAN_WIDTH - len(out.WARNING)
+        return [dict({"label": out.nodes(by_text[t]),
+                      "text": t.split("\n")[:1] + [{"pre": out.fit(t.split("\n")[1:], room)}], "block": True}
+                     if "\n" in t else {"label": out.nodes(by_text[t]), "text": t}) for t in order]
     return [{"label": out.nodes(by_text[t]), "text": t} for t in order]
 
 

@@ -322,7 +322,7 @@ def main():
     )
 
     words = [os.path.expandvars(word) for word in shlex.split(module.params['cqlsh_cmd'])]
-    if words == ["cqlsh"]:  # (/usr/local/bin first: the PATH of root under sudo may leave it out)
+    if words == ["cqlsh"]:  # (/usr/local/bin first: a PATH under sudo may leave it out)
         words = [module.get_bin_path("cqlsh", opt_dirs=["/usr/local/bin"]) or "cqlsh"]
     args = words + [
         module.params['cqlsh_host'],

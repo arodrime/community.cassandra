@@ -577,5 +577,6 @@ cassandra_prometheus_exporter_username: ""
 cassandra_prometheus_exporter_password: ""
 
 # cqlsh set up for OS users (~/.cassandra/cqlshrc, pointing at this node, and
-# the credentials file), mode 0600: [{os_user: root, username: ..., password: ...}]
+# the credentials file), mode 0600: [{os_user: <user>, username: ..., password: ...}].
+# The playbooks' cqlsh runs as the user Ansible logs in as: give that one.
 cassandra_cqlsh_credentials: []

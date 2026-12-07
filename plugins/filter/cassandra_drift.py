@@ -624,16 +624,19 @@ def _command(commands, name, extra=None):
 
 def _align(items, commands, cluster=""):
     """NEXT's way to one value per setting when a setting differs: a re-import (it reads the nodes: the most nodes'
-    value in group_vars, the others in host_vars), the host_vars lines removed by hand, apply_config's --check
+    value in group_vars, the others in host_vars), its --check --diff first, then its real run, the host_vars lines
+    removed by hand, apply_config's --check
     --diff."""
     if not items:
         return []
     named = dict(commands, hosts=cluster or commands["hosts"])  # (the cluster named: the import reads no other host)
+    imported = [e for e in (commands["import_dir"], "-e import_force=true") if e]
     return ["  one value per setting, in the inventory:",
             "  1. import again: most nodes' value in group_vars, the others in host_vars",
             "     (its report says a tie and a setting it kept per node)",
-            _command(named, "import_cluster", [e for e in (commands["import_dir"], "-e import_force=true", "--check",
-                                                           "--diff") if e]),
+            "     first what it would write, then the same without --check --diff:",
+            _command(named, "import_cluster", imported + ["--check", "--diff"]),
+            _command(named, "import_cluster", imported),
             "  2. remove by hand the host_vars lines of the nodes to align",
             "     (keep a node's own: sized for its machine, its data dir, a version)",
             "  3. what apply_config would change on the nodes:",

@@ -162,8 +162,12 @@ def test_a_node_on_the_default_differs_from_the_others():
         "  one value per setting, in the inventory:",
         "  1. import again: most nodes' value in group_vars, the others in host_vars",
         "     (its report says a tie and a setting it kept per node)",
+        "     first what it would write, then the same without --check --diff:"]
+    assert result["screen"]["align"][4:6] == [
         "    ansible-playbook -i inventories/prod.yml community.cassandra.import_cluster -e cassandra_hosts=prod"
-        " -e import_force=true --check --diff"]
+        " -e import_force=true --check --diff",
+        "    ansible-playbook -i inventories/prod.yml community.cassandra.import_cluster -e cassandra_hosts=prod"
+        " -e import_force=true"]
 
 
 def test_dict_settings_by_key():
@@ -478,6 +482,10 @@ def test_the_import_named_only_when_the_nodes_were_read_and_in_sync(monkeypatch)
     assert not any("community.cassandra.import_cluster" in line for line in stopped)
     refused = cassandra_drift_screen(shown, sync, [], COMMAND, "uat", refused=["a package file not given"])
     assert not any("community.cassandra.import_cluster" in line for line in refused)
+    # a log dir apply_config only warns of (logback.xml left as it is): not in sync either
+    warned = cassandra_drift_screen(shown, sync, [], COMMAND, "uat", warned=["a log dir Cassandra cannot write in"])
+    assert cassandra_drift.ALIGN_LATER[0] in warned
+    assert not any("community.cassandra.import_cluster" in line for line in warned)
     # (one node that differs alone, one node not compared alone)
     for state in ({"todo": True, "files": ["cassandra.yaml"]}, {"compared": False}):
         one = [dict(sync[0], **state)] + sync[1:]
@@ -487,6 +495,8 @@ def test_the_import_named_only_when_the_nodes_were_read_and_in_sync(monkeypatch)
     # (the cluster named: the import reads its hosts alone)
     assert any(line.endswith("import_cluster -e cassandra_hosts=uat -e import_force=true --check --diff")
                for line in synced), synced
+    # (its real run next: --check --diff writes nothing)
+    assert any(line.endswith("import_cluster -e cassandra_hosts=uat -e import_force=true") for line in synced), synced
 
 
 def test_between_nodes_on_the_screen_a_row_per_value_beyond_a_few_groups():
@@ -827,18 +837,18 @@ def test_the_re_import_writes_where_drift_read_the_inventory(tmp_path):
     values = every(cassandra_concurrent_reads=64)
     values["db3"]["cassandra_concurrent_reads"] = 128
     align = sections(values, inventory=["inv/prod.yml"], cwd=str(tmp_path))["screen"]["align"]
-    assert align[3] == "    ansible-playbook -i inv/prod.yml community.cassandra.import_cluster" \
+    assert align[4] == "    ansible-playbook -i inv/prod.yml community.cassandra.import_cluster" \
         " -e cassandra_hosts=prod -e import_dir=inv -e import_force=true --check --diff", align
     # (ansible.cfg's inventory, a list as lookup('config') gives it: the import writes there without -e import_dir)
     (tmp_path / "cfg").mkdir()
     align = sections(values, inventory=["inv/prod.yml"], default_inventory=[str(tmp_path / "cfg")],
                      cwd=str(tmp_path))["screen"]["align"]
-    assert " -e import_dir=inv " in align[3], align
+    assert " -e import_dir=inv " in align[4], align
     # (no -i: ansible.cfg's inventory, a list naming one file: its dir)
     align = sections(values, inventory=None, default_inventory=[str(tmp_path / "inv" / "prod.yml")],
                      cwd=str(tmp_path))["screen"]["align"]
-    assert " -e import_dir=inv " in align[3], align
+    assert " -e import_dir=inv " in align[4], align
     (tmp_path / "inventories").mkdir()
     (tmp_path / "inventories" / "prod.yml").write_text("all: {}\n")
     align = sections(values, inventory=["inventories/prod.yml"], cwd=str(tmp_path))["screen"]["align"]
-    assert align[3].endswith("import_cluster -e cassandra_hosts=prod -e import_force=true --check --diff"), align
+    assert align[4].endswith("import_cluster -e cassandra_hosts=prod -e import_force=true --check --diff"), align
