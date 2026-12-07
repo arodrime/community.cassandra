@@ -83,7 +83,7 @@
       ansible.builtin.fail:
         msg: >-
           {{ ('cassandra_config  ' ~ inventory_hostname)
-             | community.cassandra.cassandra_refused(_said, left=_cassandra_config_refused_left | default(''))
+             | community.cassandra.cassandra_refused(_said, left=_cassandra_refused_left | default(''))
              | join(_nl) }}
       when:
         - _cassandra_config_log_dirs_unwritable | length > 0

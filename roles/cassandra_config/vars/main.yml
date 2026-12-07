@@ -383,6 +383,7 @@ _cassandra_config_check_vars:
   - _cassandra_config_stock_appenders
   - _cassandra_config_templates
   - _cassandra_config_unwritable_text
+  - _cassandra_refused_left
   - cassandra_audit_excluded_keyspaces
   - cassandra_audit_excluded_users
   - cassandra_audit_included_categories

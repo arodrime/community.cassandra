@@ -118,7 +118,10 @@
     # (before they are rendered, in a task that hides its values: a missing field would only say "censored")
     - name: Refuse cqlsh credentials without an OS user, a username or a password
       ansible.builtin.fail:
-        msg: "{{ ('cassandra_config  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+        msg: >-
+          {{ ('cassandra_config  ' ~ inventory_hostname)
+             | community.cassandra.cassandra_refused(_said, left=_cassandra_refused_left | default(''))
+             | join(_nl) }}
       when: _wrong | length > 0
       vars:
         cassandra_output: true  # a verdict: its msg as is (ops callback)
@@ -157,7 +160,10 @@
 
     - name: Stop when the users' files could not be compared
       ansible.builtin.fail:
-        msg: "{{ ('cassandra_config  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+        msg: >-
+          {{ ('cassandra_config  ' ~ inventory_hostname)
+             | community.cassandra.cassandra_refused(_said, left=_cassandra_refused_left | default(''))
+             | join(_nl) }}
       vars:
         cassandra_output: true  # a verdict: its msg as is (ops callback)
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)

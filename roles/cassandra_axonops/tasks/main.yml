@@ -41,7 +41,10 @@
 
 - name: Refuse settings the agent cannot work with
   ansible.builtin.fail:
-    msg: "{{ ('cassandra_axonops  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+    msg: >-
+      {{ ('cassandra_axonops  ' ~ inventory_hostname)
+         | community.cassandra.cassandra_refused(_said, left=_cassandra_refused_left | default(''))
+         | join(_nl) }}
   when: _problems | length > 0
   vars:
     cassandra_output: true  # a verdict: its msg as is (ops callback)
@@ -61,7 +64,10 @@
 
 - name: Refuse package files that do not fit
   ansible.builtin.fail:
-    msg: "{{ ('cassandra_axonops  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+    msg: >-
+      {{ ('cassandra_axonops  ' ~ inventory_hostname)
+         | community.cassandra.cassandra_refused(_said, left=_cassandra_refused_left | default(''))
+         | join(_nl) }}
   when: _cassandra_axonops_files.problems | default([]) | length > 0
   vars:
     cassandra_output: true  # a verdict: its msg as is (ops callback)
@@ -83,7 +89,10 @@
 # missing; this one not under --check, which installs no Cassandra on a blank host)
 - name: Refuse what the node holds
   ansible.builtin.fail:
-    msg: "{{ ('cassandra_axonops  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+    msg: >-
+      {{ ('cassandra_axonops  ' ~ inventory_hostname)
+         | community.cassandra.cassandra_refused(_said, left=_cassandra_refused_left | default(''))
+         | join(_nl) }}
   when: _said | length > 0
   vars:
     cassandra_output: true  # a verdict: its msg as is (ops callback)
@@ -163,7 +172,10 @@
 
 - name: Refuse packages the repositories do not have
   ansible.builtin.fail:
-    msg: "{{ ('cassandra_axonops  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+    msg: >-
+      {{ ('cassandra_axonops  ' ~ inventory_hostname)
+         | community.cassandra.cassandra_refused(_said, left=_cassandra_refused_left | default(''))
+         | join(_nl) }}
   when: _missing | length > 0
   vars:
     cassandra_output: true  # a verdict: its msg as is (ops callback)

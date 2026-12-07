@@ -76,6 +76,10 @@ def cassandra_failure_cause(result, task=""):
             "repository" if len(repos) == 1 else "repositories", ", ".join("'%s'" % r for r in repos))
         return "%s: %s" % (task, cause) if task else cause
     lines = [line.strip() for line in _text(result).splitlines() if line.strip()]
+    if lines and lines[0].startswith("REFUSED  ") and len(lines) > 1:
+        # a refusal (cassandra_refused): its first fact, not its head nor what the run left (create_cluster's and
+        # add_node's prepare: "..., no node started", on the line under a long head)
+        lines = lines[1 + ("no node started" in lines[1] and len(lines) > 2):]
     line = "%s: %s" % (task, lines[0] if lines else "failed") if task else (lines[0] if lines else "failed")
     return line if len(line) <= _WIDTH else line[:_WIDTH - 3].rstrip() + "..."
 

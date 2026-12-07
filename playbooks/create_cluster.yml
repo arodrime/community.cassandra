@@ -399,8 +399,9 @@
   vars:
     _cassandra_change_report_quiet: "{{ ansible_verbosity | int == 0 }}"
     _cassandra_prepare_lines: true
-    # (the roles before the config's: their changes made when it refuses, its log dirs refusal says what holds)
-    _cassandra_config_refused_left: no config written, no node started
+    # (the packages and the OS settings applied before the AxonOps and config roles: their refusals say what
+    # the run did, not "nothing was changed")
+    _cassandra_refused_left: packages and OS settings applied, no config written, no node started
   pre_tasks:
     # first: each node its own facts before any run_once task (ansible/ansible#87148)
     - name: Give each node its own facts

@@ -434,7 +434,10 @@
 # JVM_EXTRA_OPTS), and a cassandra-env.sh kept by hand would not get the line
 - name: Refuse a second AxonOps Java agent loader
   ansible.builtin.fail:
-    msg: "{{ ('cassandra_config  ' ~ _cassandra_config_checked_names) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+    msg: >-
+      {{ ('cassandra_config  ' ~ _cassandra_config_checked_names)
+         | community.cassandra.cassandra_refused(_said, left=_cassandra_refused_left | default(''))
+         | join(_nl) }}
   when:
     - cassandra_axonops_enabled | default(false) | bool
     - _wrong | length > 0

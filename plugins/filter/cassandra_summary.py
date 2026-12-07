@@ -461,9 +461,18 @@ def _way_out_head(first, command, again_said, progress_file, cwd):
         lines += _wrapped(command, 4, 6) if command else []
         indent = 4
     if command and progress_file:  # (under the command it is for, before the other ways out)
-        lines += _wrapped("progress: %s" % (out.path_from(str(progress_file), cwd) if cwd else progress_file),
-                          indent, indent + 2)
+        lines += _progress_lines(out.path_from(str(progress_file), cwd) if cwd else str(progress_file), indent)
     return lines
+
+
+def _progress_lines(path, indent):
+    """The progress file under its command: "progress: <path>", else (wider than 79 columns) its directory and
+    its name on the line under it, each whole (a path is copied as one word)."""
+    line = " " * indent + "progress: " + path
+    if len(line) <= STOP_WIDTH or "/" not in path:
+        return [line]
+    folder, name = path.rsplit("/", 1)
+    return [" " * indent + "progress file, in %s/:" % folder, " " * (indent + 2) + name]
 
 
 def cassandra_reset_recap(nodes, check=False, cluster="", add_command=""):

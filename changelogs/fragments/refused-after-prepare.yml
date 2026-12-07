@@ -1,0 +1,5 @@
+minor_changes:
+  - >-
+    create_cluster and add_node - a refusal of the cassandra_axonops or cassandra_config role, reached once the packages and the OS settings are applied, says so ("packages and OS settings applied, no config written, no node started") instead of "nothing was changed"; add_node's prepare failure gives the refusal's first fact as its cause.
+  - >-
+    Node operation recaps and stop blocks stay within 79 columns - a DONE or FAILED line too wide has its counts on the lines under it (a resume's "1 done in the interrupted run, 2 restarted"), and a long progress file path is said as its directory, then its name.

@@ -27,7 +27,10 @@
 
     - name: Refuse to load an AxonOps Java agent not installed
       ansible.builtin.fail:
-        msg: "{{ ('cassandra_config  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+        msg: >-
+          {{ ('cassandra_config  ' ~ inventory_hostname)
+             | community.cassandra.cassandra_refused(_said, left=_cassandra_refused_left | default(''))
+             | join(_nl) }}
       when:
         - cassandra_axonops_enabled | default(false) | bool
         - cassandra_config_axonops_options is not skipped

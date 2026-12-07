@@ -654,12 +654,33 @@ def test_create_cluster_stops_every_node_on_a_refused_one():
     with open(os.path.join(TOP, "playbooks", "create_cluster.yml"), encoding="utf-8") as f:
         prepare = [play for play in yaml.safe_load(f) if play["name"] == "Prepare the nodes"][0]
     assert prepare["any_errors_fatal"] is True
-    left = prepare["vars"]["_cassandra_config_refused_left"]
-    assert refusal(UNWRITABLE[:1], _cassandra_config_refused_left=left)[0] == (
-        "REFUSED  cassandra_config  node1  no config written, no node started")
+    left = prepare["vars"]["_cassandra_refused_left"]
+    assert left == "packages and OS settings applied, no config written, no node started"
+    assert refusal(UNWRITABLE[:1], _cassandra_refused_left=left)[:2] == [
+        "REFUSED  cassandra_config  node1", "  " + left]
     assert refusal(UNWRITABLE[:1])[0] == "REFUSED  cassandra_config  node1  nothing was changed"
     # a long host name: what it left on a line of its own, within 79 columns (audit)
     long_name = "cass-prod-dc1-n01.example.internal"
-    lines = refusal(UNWRITABLE[:1], inventory_hostname=long_name, _cassandra_config_refused_left=left)
-    assert lines[:2] == ["REFUSED  cassandra_config  " + long_name, "  no config written, no node started"]
+    lines = refusal(UNWRITABLE[:1], inventory_hostname=long_name, _cassandra_refused_left=left)
+    assert lines[:2] == ["REFUSED  cassandra_config  " + long_name, "  " + left]
     assert all(len(line) <= 79 for line in lines)
+
+
+def test_every_prepare_refusal_says_what_the_run_did():
+    # (owner, 2026-12-07: create_cluster and add_node install first, then may refuse: a refusal reached after the
+    # packages and the OS settings says so, never "nothing was changed")
+    sites = {"cassandra_config": ["plan.yml", "apply_plan.yml", "access_plan.yml", "checks.yml"],
+             "cassandra_axonops": ["main.yml"]}
+    for role, files in sites.items():
+        for name in files:
+            with open(os.path.join(TOP, "roles", role, "tasks", name), encoding="utf-8") as f:
+                text = f.read()
+            calls = text.count("community.cassandra.cassandra_refused(")
+            assert calls and text.count("left=_cassandra_refused_left | default('')") == calls, (role, name)
+    with open(os.path.join(TOP, "playbooks", "add_node.yml"), encoding="utf-8") as f:
+        plays = [play for play in yaml.safe_load(f) if play["name"] == "Prepare the new nodes, all at once"]
+    block = [t for t in plays[0]["tasks"] if t["name"] == "Prepare this node"][0]["block"]
+    include = [t for t in block if t["name"] == "Prepare this node"][0]
+    with open(os.path.join(TOP, "playbooks", "create_cluster.yml"), encoding="utf-8") as f:
+        prepare = [play for play in yaml.safe_load(f) if play["name"] == "Prepare the nodes"][0]
+    assert include["vars"]["_cassandra_refused_left"] == prepare["vars"]["_cassandra_refused_left"]

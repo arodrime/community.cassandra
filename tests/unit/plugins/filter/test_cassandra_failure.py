@@ -8,6 +8,7 @@ __metaclass__ = type
 from ansible_collections.community.cassandra.plugins.filter.cassandra_failure import (
     cassandra_failure_cause, cassandra_failure_repos, cassandra_failure_report, cassandra_package_errors,
     cassandra_package_verify)
+from ansible_collections.community.cassandra.plugins.filter.cassandra_output import cassandra_refused
 from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import PARAGRAPH as P
 
 # what the dnf module says when a repository's mirror can't be reached (EL 8)
@@ -133,3 +134,12 @@ def test_a_fail_s_msg_list_is_its_lines():
     result = {"msg": ["cassandra on n3 is failed (failed, signal): it stopped instead of joining.", "Dec 07 n3 x"]}
     assert cassandra_failure_cause(result, "Cassandra is not running") == (
         "Cassandra is not running: cassandra on n3 is failed (failed, signal): it stopped instead of joining.")
+
+
+def test_a_refusal_s_cause_is_its_first_fact():
+    # (add_node's prepare: a role's REFUSED block, its head and what the run left are not the cause)
+    facts = ["axon_agent_customer_name is empty: the agent cannot register", "WAY OUT  set it, then run again"]
+    task = "Refuse settings the agent cannot work with"
+    for left in ("packages and OS settings applied, no config written, no node started", ""):
+        block = cassandra_refused("cassandra_axonops  node4", facts, left=left)
+        assert cassandra_failure_cause({"msg": "\n".join(block)}, task) == task + ": " + facts[0]

@@ -1299,7 +1299,7 @@ def recap(operation, cluster, outcomes, check=False, seconds=None, extra=None, f
         groups.setdefault(said(o), []).append(o)
     # every failure a refusal (a check before any change) and no node done: REFUSED, nothing was changed
     refused = bool(failed) and not done and all(str(o.get("reason") or "").startswith("refused: ") for o in failed)
-    lines = [_recap_verdict(operation, cluster, groups, failed, skipped, check, seconds, refused)] if head else []
+    lines = _recap_verdict(operation, cluster, groups, failed, skipped, check, seconds, refused) if head else []
     rows = []
     for word, members in groups.items():
         rows += _recap_done_rows(word, members, check, full, slow_factor)
@@ -1315,11 +1315,12 @@ def recap(operation, cluster, outcomes, check=False, seconds=None, extra=None, f
 
 
 def _recap_verdict(operation, cluster, groups, failed, skipped, check, seconds, refused=False):
-    """The recap's first line: verdict, operation, cluster, the counts by outcome (groups: {outcome as said:
-    [outcomes]}), the run's duration; under check, that nothing was changed. refused: every failure a refusal,
-    nothing done: "REFUSED  op  cluster  nothing was changed"."""
+    """The recap's first line(s): verdict, operation, cluster, the counts by outcome (groups: {outcome as said:
+    [outcomes]}), the run's duration; under check, that nothing was changed. Wider than 79 columns: the counts on
+    the lines under it. refused: every failure a refusal, nothing done: "REFUSED  op  cluster  nothing was
+    changed"."""
     if refused:
-        return "  ".join(x for x in ["REFUSED", operation, cluster, "nothing was changed"] if x)
+        return ["  ".join(x for x in ["REFUSED", operation, cluster, "nothing was changed"] if x)]
     if check:
         counts = [("%s on %s" if len(word.split()) > 2 and word != "would clean up" else "%s %s") % (word, plural(len(members), "node"))
                   for word, members in groups.items()]
@@ -1328,12 +1329,15 @@ def _recap_verdict(operation, cluster, groups, failed, skipped, check, seconds, 
     counts += ["%d failed" % len(failed)] if failed else []
     counts += ["%d not touched" % len(skipped)] if skipped else []
     verdict = "FAILED" if failed else ("CHECK" if check else ("DONE" if groups else "NOTHING TO DO"))
-    head = "  ".join(x for x in [verdict, operation, cluster, ", ".join(counts) or "nothing to do"] if x)
-    if seconds is not None and not check:
-        head += "  %s" % duration(seconds)
-    if check:
-        head += "   nothing was changed"
-    return head
+    said = ", ".join(counts) or "nothing to do"
+    tail = ("  %s" % duration(seconds) if seconds is not None and not check else "") + (
+        "   nothing was changed" if check else "")
+    head = "  ".join(x for x in [verdict, operation, cluster, said] if x) + tail
+    if len(head) <= PHASE_WIDTH or check:  # (under check: one line, "nothing was changed" on it)
+        return [head]
+    # (e.g. a resume's "1 done in the interrupted run, 2 restarted": the counts under the verdict)
+    return (["  ".join(x for x in [verdict, operation, cluster] if x) + tail]
+            + textwrap.wrap(said, PHASE_WIDTH, initial_indent="  ", subsequent_indent="  ", break_long_words=False))
 
 
 def _recap_failed_rows(failed, rows, refused, causes):
