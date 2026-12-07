@@ -383,6 +383,16 @@ def test_drift_not_in_sync_where_apply_config_only_warns():
     assert cassandra_drift_sync(nodes, screen=True)[0] == "IN SYNC"
 
 
+def test_drift_does_not_say_in_sync_of_the_warned_node():
+    # e2e: "d13l-n1, d13l-n2  in sync" under NOT IN SYNC, which d13l-n2's log dir caused (operator-eye review)
+    warned = cassandra_drift_log_dirs_stop({"n2": UNWRITABLE[1:]}, {"n2": {}}, warned=True)
+    nodes = [{"name": "n1", "compared": True}, {"name": "n2", "compared": True}]
+    lines = cassandra_drift_sync(nodes, warned=warned, screen=True, warned_nodes={"n2": UNWRITABLE[1:]})
+    assert lines[1:3] == ["  n2  config files in sync; a log dir Cassandra cannot write in", "  n1  in sync"]
+    with open(os.path.join(TOP, "playbooks", "drift.yml"), encoding="utf-8") as f:
+        assert "warned_nodes=_logs.warned" in f.read()
+
+
 def test_a_cassandra_env_the_role_does_not_write_leaves_the_log_dir_unknown():
     for kept in ({"cassandra_config_keep_files": ["cassandra-env.sh"]},
                  {"cassandra_config_template_overrides": {"cassandra-env.sh": "/x/env.j2"}}):

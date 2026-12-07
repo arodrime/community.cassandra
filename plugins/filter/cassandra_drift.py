@@ -48,6 +48,7 @@ KEEP_FILES = "cassandra_config_keep_files"
 EMPTY = "(empty)"  # a value set to nothing (YAML's null, ~), on every screen and in the report
 UNKNOWN = "not known here"  # a default made of the node's facts, or of a filter the import does not render
 ELLIPSIS = u"…"
+LOG_DIR_WARNED = "a log dir Cassandra cannot write in"  # (apply_config warns of it: drift's verdict, its row)
 
 
 def _plain(value):
@@ -453,9 +454,10 @@ def _look_block(found, everyone, reads, who, cluster=""):
     return [line.rstrip() or " " for line in lines + look.lines(found, who, SCREEN_WIDTH)]
 
 
-def _sync_rows(nodes, stops):
+def _sync_rows(nodes, stops, warned_nodes=None):
     """apply_config's compare of each node (cassandra_drift_sync's nodes) -> ([(what, [nodes])] the nodes not in sync
-    first, how many nodes differ from the inventory, how many were not compared)."""
+    first, how many nodes differ from the inventory, how many were not compared). warned_nodes: the nodes whose
+    files are in sync but a log dir is not (never said "in sync" alone)."""
     order, rows = [], {}
     off = unseen = 0
     for node in nodes or []:
@@ -487,6 +489,8 @@ def _sync_rows(nodes, stops):
             off += 1
             then = THEN.get(str(node.get("then") or "none"), ("no restart",))[0]
             text = "%s; %s" % ("; ".join(parts) or "its config files", then)
+        elif str(node.get("name")) in (warned_nodes or ()):  # (NOT IN SYNC because of it: not "in sync")
+            text = "config files in sync; %s" % LOG_DIR_WARNED
         else:  # (a node not running: its files compared, said so)
             text = "in sync" + (", " + NOT_RUNNING if not_running(node) else "")
         if text not in rows:
@@ -497,7 +501,7 @@ def _sync_rows(nodes, stops):
     return said, off, unseen
 
 
-def cassandra_drift_sync(nodes, stops=None, command="", screen=False, refused=None, warned=None):
+def cassandra_drift_sync(nodes, stops=None, command="", screen=False, refused=None, warned=None, warned_nodes=None):
     """nodes: [{name, compared (false: the compare left it no facts, unreachable or failed there: "not compared",
     never in sync), todo, then, files: [the config files that differ], os: [the OS settings], medusa: [Medusa's],
     extras: [{section}] (the repository, packages, firewall), restart: [{section}] (its Java, Cassandra's package,
@@ -505,12 +509,13 @@ def cassandra_drift_sync(nodes, stops=None, command="", screen=False, refused=No
     stops: apply_config's stops before any change (a procedure of
     its own: its lines); refused: its refusals once compared (a package file its source does not give: their
     lines, the way out last); warned: its warnings once compared that keep the nodes from being in sync (a log dir
-    Cassandra cannot write in, logback.xml unchanged: their lines, the way out last); command: apply_config --check
+    Cassandra cannot write in, logback.xml unchanged: their lines, the way out last); warned_nodes: those nodes
+    (their row says so, not "in sync"); command: apply_config --check
     --diff's; screen: the screen's block (IN SYNC, or NOT IN SYNC
     and how many nodes differ; the nodes in sync not listed when every node is) -> IN SYNC's lines.
     e.g. ([{name: db1, todo: True, then: restart, files: [cassandra.yaml]}, {name: db2}]) -> ["IN SYNC — ...",
     "  db1  cassandra.yaml; then restart", "  db2  in sync", ...]."""
-    rows, off, unseen = _sync_rows(nodes, stops)
+    rows, off, unseen = _sync_rows(nodes, stops, warned_nodes)
     alike = not off and not unseen and not stops and not refused and not warned
     state = _state(off, unseen, stops or refused or warned, len(nodes or [])).upper()
     if not screen:  # (the report's section: its state, then the same rows)
@@ -581,7 +586,7 @@ def cassandra_drift_verdict(nodes, stops=None, compared=True, refused=None, warn
     elif stops or refused:  # (its stop said under the title, once)
         said.append("apply_config would stop before any change")
     elif warned:
-        said.append("a log dir Cassandra cannot write in")
+        said.append(LOG_DIR_WARNED)
     if unseen:
         said.append("%s not compared" % out.plural(unseen, "node"))
     return ", ".join(said) or "in sync"

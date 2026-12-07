@@ -201,7 +201,8 @@
           {{ _cassandra_drift_values | community.cassandra.cassandra_drift_sections(
                _info, _cluster, _facts, reads=_reads if _compared | bool else none, logs=_logs.all, **_args) }}
         _cassandra_drift_in_sync: >-
-          {{ _sync | community.cassandra.cassandra_drift_sync(_stops, _command, refused=_refused, warned=_warned)
+          {{ _sync | community.cassandra.cassandra_drift_sync(_stops, _command, refused=_refused, warned=_warned,
+                                                          warned_nodes=_logs.warned)
              if _compared | bool
              else ['NOT CHECKED ' ~ _dash ~ ' the nodes (-e drift_nodes=false: the inventory alone, no node contacted)'] }}
       no_log: true  # (its inputs hold secrets; its lines mask them, shown next)
