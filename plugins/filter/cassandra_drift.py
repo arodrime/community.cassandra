@@ -489,10 +489,10 @@ def _sync_rows(nodes, stops, warned_nodes=None):
             off += 1
             then = THEN.get(str(node.get("then") or "none"), ("no restart",))[0]
             text = "%s; %s" % ("; ".join(parts) or "its config files", then)
-        elif str(node.get("name")) in (warned_nodes or ()):  # (NOT IN SYNC because of it: not "in sync")
-            text = "config files in sync; %s" % LOG_DIR_WARNED
-        else:  # (a node not running: its files compared, said so)
-            text = "in sync" + (", " + NOT_RUNNING if not_running(node) else "")
+        else:  # (a node not running: its files compared, said so; a log dir warned: not "in sync" alone)
+            warned_here = str(node.get("name")) in (warned_nodes or ())
+            text = ("config files in sync; " + LOG_DIR_WARNED if warned_here else "in sync") + (
+                ", " + NOT_RUNNING if not_running(node) else "")
         if text not in rows:
             order.append(text)
         rows.setdefault(text, []).append(str(node.get("name")))
@@ -751,8 +751,8 @@ def _care(item):
 
 
 def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster="", compared=True, details=False,
-                           refused=None, warned=None):
-    """sections: cassandra_drift_sections' at the screen's width; nodes, stops, command, refused, warned:
+                           refused=None, warned=None, warned_nodes=None):
+    """sections: cassandra_drift_sections' at the screen's width; nodes, stops, command, refused, warned, warned_nodes:
     cassandra_drift_sync's; compared: false when no node was read (-e drift_nodes=false); details: BETWEEN NODES with
     what changing costs and OFF STOCK's table (the report's sections), else OFF STOCK in a line -> the screen's lines:
     DRIFT, the cluster, its nodes and the verdict; IN SYNC (or NOT IN SYNC); BETWEEN NODES; WORTH A LOOK; OFF STOCK;
@@ -765,7 +765,8 @@ def cassandra_drift_screen(sections, nodes=None, stops=None, command="", cluster
     lines = ["DRIFT  %s  %s  %s" % (cluster, out.plural(screen["nodes"], "node"), state),
              "  made by:  %s" % cassandra_build.label(), ""]
     if compared:
-        lines += cassandra_drift_sync(nodes, stops, command, screen=True, refused=refused, warned=warned)
+        lines += cassandra_drift_sync(nodes, stops, command, screen=True, refused=refused, warned=warned,
+                                      warned_nodes=warned_nodes)
     else:
         lines += ["NOT CHECKED  the nodes", "  -e drift_nodes=false: the inventory alone, no node contacted"]
     # (the screen's sections, or the report's with details; what deserves a look: health_check's; a rule last,

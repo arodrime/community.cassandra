@@ -213,7 +213,7 @@
         msg: >-
           {{ _cassandra_drift_screen | community.cassandra.cassandra_drift_screen(
                _sync, _stops, _command, _cluster, compared=_compared, details=drift_details | default(false),
-               refused=_refused, warned=_warned) }}
+               refused=_refused, warned=_warned, warned_nodes=_logs.warned) }}
       vars:
         cassandra_output: true  # its lines as they are (ops callback)
 

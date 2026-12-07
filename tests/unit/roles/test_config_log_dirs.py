@@ -21,6 +21,7 @@ from ansible_collections.community.cassandra.plugins.filter.cassandra_log_dirs i
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_worth_a_look as look
 from ansible_collections.community.cassandra.tests.unit.collection_filters import load_collection_filters
 from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (cassandra_drift_log_dirs_stop,
+                                                                                    cassandra_drift_screen,
                                                                                     cassandra_drift_sync)
 from ansible_collections.community.cassandra.tests.unit.helpers import TOP, fake_command, path_with, render_with
 from ansible_collections.community.cassandra.tests.unit.roles.config_reader import config_read
@@ -390,8 +391,17 @@ def test_drift_does_not_say_in_sync_of_the_warned_node():
     nodes = [{"name": "n1", "compared": True}, {"name": "n2", "compared": True}]
     lines = cassandra_drift_sync(nodes, warned=warned, screen=True, warned_nodes={"n2": UNWRITABLE[1:]})
     assert lines[1:3] == ["  n2  config files in sync; a log dir Cassandra cannot write in", "  n1  in sync"]
+    # the screen too (audit: only the report's section had it), a stopped node said so
+    sections = {"screen": {"nodes": 2, "between": [], "stock": [], "align": [], "health": []}, "look": []}
+    nodes[1]["then"] = "write"  # (left stopped)
+    screen = cassandra_drift_screen(sections, nodes, warned=warned, cluster="c1", warned_nodes={"n2": []})
+    at = screen.index("  n2  config files in sync; a log dir Cassandra cannot write in, Cassandra not")
+    assert screen[at + 1] == "      running"
     with open(os.path.join(TOP, "playbooks", "drift.yml"), encoding="utf-8") as f:
-        assert "warned_nodes=_logs.warned" in f.read()
+        play = yaml.safe_load(f)
+    for name in ("Show the drift", "Work out the drift"):
+        task = find_task(play, name)
+        assert "warned_nodes=_logs.warned" in yaml.safe_dump(task), name
 
 
 def test_a_cassandra_env_the_role_does_not_write_leaves_the_log_dir_unknown():
