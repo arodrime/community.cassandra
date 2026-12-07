@@ -1,0 +1,428 @@
+---
+# Start the nodes that are down.
+#
+#   ansible-playbook community.cassandra.start_nodes --limit node3
+#
+# The cluster's nodes --limit keeps (every node without --limit).
+# -e cassandra_parallel=one (the default), rack, dc, all, node_per_dc or
+# rack_per_dc: how many start at once. Each node's unit, logs and disks say
+# first why it went down: a cause that would come back refuses it until read
+# (cassandra_crash_checked), down past gc_grace_seconds refuses it
+# (cassandra_gc_grace_checked). Each node started once, waited for until UN;
+# another node down is only reported. A question only with
+# cassandra_parallel=all. The rules: plugins/filter/cassandra_node_ops.py.
+#
+# Options and defaults: ansible-playbook community.cassandra.help -e help_topic=start_nodes
+- name: Check the cluster's group
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false  # an inventory ansible_become beats the become keyword
+    # its nodes are --limit's: another playbook's target variables refused (target_nodes_check.yml)
+    _cassandra_preflight_target: limit
+    _cassandra_node_ops_operation: start_nodes
+    _cassandra_preflight_refused: "{{ _cassandra_node_ops_refused }}"
+  tasks:
+    - name: Check the cluster's group
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: hosts_check.yml
+      tags: [always]  # its variables check under --tags too
+
+- name: Find the nodes to start and why they are down
+  hosts: "{{ query('community.cassandra.cassandra_nodes') }}"
+  gather_facts: false
+  become: true
+  vars:
+    # its nodes are --limit's: another playbook's target variables refused (target_nodes_check.yml)
+    _cassandra_preflight_target: limit
+    _cassandra_node_ops_operation: start_nodes
+    _cassandra_preflight_refused: "{{ _cassandra_node_ops_refused }}"
+  tasks:
+    # first: each node its own facts before any run_once task (ansible/ansible#87148)
+    - name: Give each node its own facts
+      ansible.builtin.set_fact:
+        _cassandra_own_facts: "{{ inventory_hostname }}"
+        cacheable: true  # its first facts (ansible/ansible#87148); the first node plays check them
+      tags: [always]  # under --tags too
+
+    - name: Check each node has its own facts
+      ansible.builtin.import_tasks: tasks/own_facts_check.yml
+
+    # also run by the first play, which --limit skips
+    - name: No unknown variable, no other playbook's target
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: target_nodes_check.yml
+      tags: [always]  # under --tags too
+
+    - name: Say which cluster the run is on
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: cluster_banner.yml
+      tags: [always]  # under --tags too
+
+    # the run's command (its inventory and cluster: _cassandra_run_command_args), for the way outs said
+    - name: Load the cassandra_operation defaults
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: defaults.yml
+        public: true
+
+    # a host not reached is not an error here (a target not reached: refused by the plan); without root
+    - name: Reach each node over ssh
+      ansible.builtin.ping:
+      register: _cassandra_start_ssh
+      become: false
+      ignore_unreachable: true
+      vars:
+        ansible_become: false  # an inventory ansible_become beats the become keyword
+
+    - name: Gather the network facts
+      ansible.builtin.setup:
+        gather_subset: [network]
+      become: false  # (no root needed)
+      when: not _cassandra_start_ssh.unreachable | default(false)
+      vars:
+        ansible_become: false  # an inventory ansible_become beats the become keyword
+
+    # its dc, rack, seed role and the address the ring knows it by
+    - name: Read what the other nodes see of it
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: node_facts.yml
+      when: not _cassandra_start_ssh.unreachable | default(false)
+
+    # the targets: the cluster's nodes of this play (--limit; none: every node), the seeds first
+    - name: Work out the targets and their batches
+      ansible.builtin.set_fact:
+        _cassandra_start_targets: >-
+          {{ _targets | community.cassandra.cassandra_node_batches(_targets | community.cassandra.cassandra_host_racks(hostvars),
+                                                                   **_given) }}
+      run_once: true
+      vars:
+        _targets: "{{ query('community.cassandra.cassandra_nodes') | select('in', ansible_play_hosts_all) | list }}"
+        _given:
+          parallel: "{{ cassandra_parallel | default('one') }}"
+          seeds: >-
+            {{ _targets | map('extract', hostvars) | selectattr('_cassandra_service_is_seed', 'defined')
+               | selectattr('_cassandra_service_is_seed') | map(attribute='inventory_hostname') | list }}
+          hosts: "{{ query('community.cassandra.cassandra_nodes') }}"
+          cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default('') }}"
+          command_args: "{{ _cassandra_run_command_args }}"
+          limit: "{{ ansible_limit | default('') }}"
+
+    # before the question, on the nodes to start (a run without root there: refused before any change)
+    - name: Check the run has root on the nodes to start
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: root_check.yml
+      vars:
+        # (a target not reached over ssh: refused by the plan)
+        _cassandra_root_check_hosts: >-
+          {%- set out = [] -%}
+          {%- for h in _cassandra_start_targets.targets if h in ansible_play_hosts
+                and not (hostvars[h]._cassandra_start_ssh | default({})).unreachable | default(false) -%}
+          {%-   set _ = out.append(h) -%}
+          {%- endfor -%}
+          {{ out }}
+      when: _cassandra_start_targets.refusal | length == 0
+
+    - name: Refuse a target that is not one
+      ansible.builtin.fail:
+        msg: "{{ _cassandra_start_targets.refusal | join(_nl) }}"
+      run_once: true
+      when: _cassandra_start_targets.refusal | length > 0
+      vars:
+        cassandra_output: true  # a verdict: its msg as is (ops callback)
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+
+    # before anything is read or started: an inventory not loaded has the role defaults; read from a node outside
+    # the targets (none answering, the default 'Test Cluster' refused)
+    - name: Check the running nodes belong to this cluster
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: cluster_name.yml
+      vars:
+        cassandra_service_cluster_candidates: "{{ _cassandra_start_others }}"
+        cassandra_service_cluster_required: "{{ _cassandra_start_others | length == 0 }}"
+        # the nodes outside the targets, those of the play first
+        _cassandra_start_others: >-
+          {{ ansible_play_hosts | reject('in', _cassandra_start_targets.targets) | list
+             + query('community.cassandra.cassandra_nodes') | reject('in', _cassandra_start_targets.targets)
+               | reject('in', ansible_play_hosts) | list }}
+
+    - name: Read why each node to start is down
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: start_check.yml
+      when:
+        - inventory_hostname in _cassandra_start_targets.targets
+        - not _cassandra_start_ssh.unreachable | default(false)
+
+    # the nodes asked, until one answers: outside the targets first (the one the cluster name came from first),
+    # then the targets where a Cassandra JVM runs; none answering (a cold start): each target judged on its own reads
+    - name: Start the ring read
+      ansible.builtin.set_fact:
+        _cassandra_ring_found: {}
+        _cassandra_ring_asked: >-
+          {{ (([_from] if _from else []) + _others | reject('equalto', _from) | list
+              + _cassandra_start_targets.targets | select('in', _running) | list) | unique }}
+      run_once: true
+      vars:
+        _from: "{{ (hostvars[ansible_play_hosts | first]._cassandra_cluster_found | default({})).from | default('') }}"
+        _others: >-
+          {{ ansible_play_hosts | reject('in', _cassandra_start_targets.targets) | list
+             + query('community.cassandra.cassandra_nodes') | reject('in', _cassandra_start_targets.targets)
+               | reject('in', ansible_play_hosts) | list }}
+        _running: >-
+          {%- set out = [] -%}
+          {%- for h in _cassandra_start_targets.targets if (hostvars[h]._cassandra_start_diagnosis | default({})).running -%}
+          {%-   set _ = out.append(h) -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Read the ring and the tables' gc_grace_seconds
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: ring_read.yml
+      loop: "{{ _cassandra_ring_asked }}"
+      loop_control:
+        loop_var: _cassandra_ring_candidate
+      when: inventory_hostname == ansible_play_hosts | first
+
+    # a Cassandra package left half done (an interrupted rpm or dpkg run): refused before the question (its start
+    # would run Cassandra on those files); a target where a Cassandra JVM runs is not started
+    - name: Refuse to start a node whose Cassandra package is left half done
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: package_unfinished.yml
+      vars:
+        _cassandra_package_unfinished_hosts: >-
+          {{ _cassandra_start_targets.targets | select('in', ansible_play_hosts) | map('extract', hostvars)
+             | selectattr('_cassandra_start_diagnosis', 'defined') | rejectattr('_cassandra_start_diagnosis.running')
+             | map(attribute='inventory_hostname') | list }}
+        _cassandra_package_unfinished_run: start_nodes
+        _cassandra_package_unfinished_what: start
+
+    - name: Work out the plan
+      ansible.builtin.set_fact:
+        _cassandra_start_plan: >-
+          {{ _t.targets | community.cassandra.cassandra_start_plan(
+               _diagnoses, _ring.status | default({}), _t.targets | community.cassandra.cassandra_ring_addresses(hostvars),
+               **_context) }}
+      run_once: true
+      vars:
+        _t: "{{ _cassandra_start_targets }}"
+        _ring: "{{ hostvars[ansible_play_hosts | first]._cassandra_ring_found | default({}) }}"
+        _gc: "{{ _ring.gc_grace | default('' | community.cassandra.cassandra_gc_grace) }}"
+        # each target's (a target not reached: none)
+        _diagnoses: >-
+          {%- set out = {} -%}
+          {%- for h in _t.targets -%}
+          {%-   set _ = out.update({h: hostvars[h]._cassandra_start_diagnosis | default({})}) -%}
+          {%- endfor -%}
+          {{ out }}
+        # what the plan is judged with (cassandra_start_plan's arguments)
+        _context:
+          # 4.0 names it with its unit (max_hint_window_in_ms)
+          hint_window: >-
+            {{ ((cassandra_max_hint_window_in_ms ~ 'ms') if cassandra_version | default('') | string is match('4\.?0($|\D)')
+                else cassandra_max_hint_window) | community.cassandra.cassandra_duration_seconds }}
+          gc_grace: "{{ _gc.seconds }}"
+          gc_grace_said: "{{ _gc.said }}"
+          gc_grace_tables: "{{ _gc.tables }}"
+          gc_grace_read: "{{ _gc.read }}"
+          gc_grace_zero: "{{ _gc.zero | default([]) }}"
+          hosts: "{{ query('community.cassandra.cassandra_nodes') }}"
+          # (a seed past gc_grace: out of cassandra_seeds before its replacement)
+          seeds: >-
+            {{ query('community.cassandra.cassandra_nodes') | select('in', ansible_play_hosts) | map('extract', hostvars)
+               | selectattr('_cassandra_service_is_seed', 'defined') | selectattr('_cassandra_service_is_seed')
+               | map(attribute='inventory_hostname') | list }}
+          gc_grace_checked: "{{ cassandra_gc_grace_checked | default('') }}"
+          crash_checked: "{{ cassandra_crash_checked | default('') }}"
+          unreached: >-
+            {%- set out = [] -%}
+            {%- for h in _t.targets if (hostvars[h]._cassandra_start_ssh | default({})).unreachable | default(false) -%}
+            {%-   set _ = out.append(h) -%}
+            {%- endfor -%}
+            {{ out }}
+          batches: "{{ _t.batches }}"
+          parallel: "{{ cassandra_parallel | default('one') }}"
+          how: "{{ _t.how }}"
+          cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default('') }}"
+          scope: "{{ _t.scope }}"
+          extra: "{{ _t.extra }}"
+          command_args: "{{ _cassandra_run_command_args }}"
+          limit: "{{ ansible_limit | default('') }}"
+          seen_from: "{{ _ring.from | default('') }}"
+          ring_text: "{{ _ring.text | default('') }}"
+          asked: "{{ _cassandra_ring_asked }}"
+          all_addresses: >-
+            {{ query('community.cassandra.cassandra_nodes') | community.cassandra.cassandra_ring_addresses(hostvars)
+               | dict2items | map(attribute='value') | list }}
+          names: "{{ query('community.cassandra.cassandra_nodes') | community.cassandra.cassandra_host_addresses(hostvars) }}"
+
+    - name: Refuse the start
+      ansible.builtin.fail:
+        msg: "{{ _cassandra_start_plan.refusal | join(_nl) }}"
+      run_once: true
+      when: _cassandra_start_plan.refusal | length > 0
+      vars:
+        cassandra_output: true  # a verdict: its msg as is (ops callback)
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+
+    - name: Say there is nothing to start
+      ansible.builtin.debug:
+        msg: "{{ _cassandra_start_plan.nothing | join(_nl) }}"
+      run_once: true
+      when: _cassandra_start_plan.start | length == 0
+      vars:
+        cassandra_output: true
+        cassandra_output_gap: true  # a block of its own (ops callback)
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+
+    # asks once (cassandra_operation_confirm: false, or --check, asks nothing)
+    - name: Show the plan and confirm the run
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: screen.yml
+      when: _cassandra_start_plan.start | length > 0
+      vars:
+        cassandra_screen: "{{ _cassandra_start_plan.screen }}"
+        cassandra_screen_question: "{{ _cassandra_start_plan.question }}"
+
+    # -e cassandra_rolling_resume=true: an interrupted run of the same --limit resumes, its started nodes skipped
+    - name: Set up the progress file
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: progress.yml
+      when: _cassandra_start_plan.start | length > 0
+      vars:
+        cassandra_service_node_action: start
+        _cassandra_progress_key: "{{ (ansible_limit | default('') | to_json | hash('sha1'))[:8] }}"
+
+    # what the next plays run on: the nodes to start, in their order (each batch's size: the serial below)
+    - name: Note the nodes to start
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: cassandra_start_order
+      loop: "{{ _cassandra_start_plan.batches | flatten }}"
+      run_once: true
+      changed_when: false
+
+# Each batch in turn (a node, by default): started, waited for until it has
+# joined, the cluster checked from it; the nodes outside the batch are not
+# judged (another node down: said at the end). The run stops at the first
+# problem, before the next batch.
+- name: Start the nodes
+  hosts: cassandra_start_order
+  serial: "{{ (_first._cassandra_start_plan | default({'batches': [[1]]})).batches | map('length') | list }}"
+  any_errors_fatal: true
+  become: true
+  vars:
+    # (the plan, set on every node of the plan's play; nothing to start: no group, no host)
+    _first: "{{ hostvars[(groups['cassandra_start_order'] | default(['localhost'])) | first] }}"
+    cassandra_service_node_action: start
+    cassandra_service_summary_operation: start_nodes
+    cassandra_service_node_batch: "{{ cassandra_parallel | default('one') != 'one' }}"
+    # the resume's command names the parallelism again, the nodes whose crash or gc_grace was read, and a node whose
+    # start failed (its startup error read: the stop said it)
+    cassandra_service_resume_extra: >-
+      {{ _cassandra_start_targets.extra | combine(_checked | community.cassandra.cassandra_checked_extra(
+           failed=inventory_hostname if _cassandra_stop_word | default('') == 'start failed' else '')) }}
+    _checked:
+      cassandra_crash_checked: "{{ cassandra_crash_checked | default('') }}"
+      # (and the nodes a whole-cluster outage forgave: once some are up, the resume would judge them on their down time)
+      cassandra_gc_grace_checked: >-
+        {{ ([cassandra_gc_grace_checked | default('')] + _cassandra_start_plan.forgiven | default([])) | join(',') }}
+    # the ring's nodes, judged only for this batch (any other state is no stop: said at the end)
+    cassandra_service_health_any_ok: >-
+      {{ _cassandra_start_plan.addresses
+         | reject('in', ansible_play_batch | community.cassandra.cassandra_ring_addresses(hostvars) | dict2items
+                        | map(attribute='value') | list) | list }}
+    # not read from: the nodes the plan saw not UN, the targets not started yet
+    _cassandra_health_not_peers: "{{ (_cassandra_start_plan.down_hosts + _later) | join(',') }}"
+    _later: >-
+      {{ groups['cassandra_start_order'] | reject('in', ansible_play_batch)
+         | map('extract', hostvars) | rejectattr('cassandra_op_done', 'defined') | map(attribute='inventory_hostname') | list }}
+  tasks:
+    # first: each node its own facts before any run_once task (ansible/ansible#87148)
+    - name: Give each node its own facts
+      ansible.builtin.set_fact:
+        _cassandra_own_facts: "{{ inventory_hostname }}"
+        cacheable: true  # its first facts (ansible/ansible#87148); the first node plays check them
+      tags: [always]  # under --tags too
+
+    - name: Start this node
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: node_operation.yml
+
+- name: Summary
+  hosts: cassandra_start_order
+  gather_facts: false
+  become: true
+  tasks:
+    # first: each node its own facts before any run_once task (ansible/ansible#87148)
+    - name: Give each node its own facts
+      ansible.builtin.set_fact:
+        _cassandra_own_facts: "{{ inventory_hostname }}"
+        cacheable: true  # its first facts (ansible/ansible#87148); the first node plays check them
+      tags: [always]  # under --tags too
+
+    # the run's command (its inventory and cluster: _cassandra_run_command_args), for the lines said after the summary
+    - name: Load the cassandra_operation defaults
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: defaults.yml
+        public: true
+
+    - name: Print the summary
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: summary.yml
+      vars:
+        cassandra_service_node_action: start
+        cassandra_service_summary_operation: start_nodes
+        cassandra_service_summary_hosts: "{{ groups['cassandra_start_order'] }}"
+
+    - name: Start the ring read again
+      ansible.builtin.set_fact:
+        _cassandra_ring_found: {}
+      when: inventory_hostname == ansible_play_hosts | first
+
+    # the rest of the cluster as a node started sees it now: each node not UN once, with its start
+    - name: Read the ring from a node started
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: ring_read.yml
+      loop: "{{ ansible_play_hosts }}"
+      loop_control:
+        loop_var: _cassandra_ring_candidate
+      when:
+        - inventory_hostname == ansible_play_hosts | first
+        - not ansible_check_mode
+
+    - name: Say the other nodes not UN, and what is left to do
+      ansible.builtin.debug:
+        msg: "{{ _lines | join(_nl) }}"
+      run_once: true
+      when:
+        - not ansible_check_mode
+        - _lines | length > 0
+      vars:
+        cassandra_output: true
+        cassandra_output_gap: true  # a block of its own (ops callback)
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+        _after: "{{ hostvars[ansible_play_hosts | first]._cassandra_ring_found | default({}) }}"
+        _lines: >-
+          {{ _after.status | default({}) | community.cassandra.cassandra_start_done(
+               ansible_play_hosts, ansible_play_hosts | community.cassandra.cassandra_ring_addresses(hostvars), **_context) }}
+        _context:
+          names: "{{ query('community.cassandra.cassandra_nodes') | community.cassandra.cassandra_host_addresses(hostvars) }}"
+          command: "{{ 'start_nodes' | community.cassandra.cassandra_command(**_cassandra_run_command_args) }}"
+          repairs: "{{ _cassandra_start_plan.next }}"
+          left: "{{ _cassandra_start_plan.lagging | default([]) }}"

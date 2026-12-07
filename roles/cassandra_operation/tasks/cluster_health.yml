@@ -87,9 +87,9 @@
     # read once for the nodes of a batch, on the same node
     _batch: "{{ cassandra_service_health_batch | default(false) | bool }}"
     # the nodes whose findings are waited for: this one, or every node of a batch (all wait together; not those an
-    # interrupted run did, skipped)
+    # interrupted run did, skipped; a play with serial: those of this batch)
     _cassandra_health_hosts: >-
-      {{ ansible_play_hosts | reject('in', cassandra_progress_done | default([])) | list if _batch | bool
+      {{ ansible_play_batch | default(ansible_play_hosts) | reject('in', cassandra_progress_done | default([])) | list if _batch | bool
          else [inventory_hostname] }}
     # (a nodetool failed on a node: waited for only while another node sees it down, its address from its variables)
     _cassandra_health_waiting: >-

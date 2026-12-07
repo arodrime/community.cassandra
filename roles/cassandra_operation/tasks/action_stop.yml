@@ -1,0 +1,52 @@
+---
+# stop_nodes: the node drained (best effort: a node that does not answer is stopped all the same, SIGTERM runs
+# Cassandra's own drain), Cassandra stopped; cassandra_reboot: kept from starting at boot, then its host rebooted
+# (start_nodes enables it again).
+- name: Drain the node
+  ansible.builtin.import_tasks: drain.yml
+  # a kept unit, or the package's init script, may not drain
+  when: >-
+    cassandra_operation_drain | bool or not cassandra_service_unit_manage | default(true) | bool
+    or cassandra_service_start | default('unit') != 'unit'
+  vars:
+    _cassandra_service_drain_then: stopped
+
+- name: Stop Cassandra
+  ansible.builtin.include_role:
+    name: community.cassandra.cassandra_service
+    tasks_from: main.yml
+    rolespec_validate: false  # as the include it was: no argument check
+  vars:
+    _cassandra_change_report_quiet: "{{ ansible_verbosity | int == 0 }}"  # the recap says it (-v shows it)
+    cassandra_service_state: stopped
+    # (rebooted: not started again at boot, until start_nodes)
+    cassandra_service_enabled: "{{ not cassandra_reboot | default(false) | bool }}"
+
+- name: Reboot the host
+  ansible.builtin.reboot:
+    msg: "stop_nodes of the Cassandra cluster ({{ lookup('community.cassandra.cassandra_hosts') }})"
+    reboot_timeout: "{{ cassandra_reboot_timeout | default(1800) }}"
+    reboot_command: "{{ cassandra_reboot_command | default(omit) }}"
+    boot_time_command: "{{ cassandra_reboot_boot_time_command | default(omit) }}"
+  when: cassandra_reboot | default(false) | bool
+
+# (something else starts it at boot, an init script: said, not hidden)
+- name: Look for a Cassandra JVM after the reboot
+  ansible.builtin.command:
+    argv: [pgrep, -f, org.apache.cassandra.service.CassandraDaemon]
+  register: _cassandra_stop_after_boot
+  changed_when: false
+  failed_when: false
+  check_mode: false  # a read
+  when: cassandra_reboot | default(false) | bool and not ansible_check_mode
+
+- name: Stop when Cassandra runs again after the reboot
+  ansible.builtin.fail:
+    msg:
+      - "{{ inventory_hostname }}: Cassandra runs again after the reboot (pid {{ _cassandra_stop_after_boot.stdout_lines | join(', ') }}):"
+      - "though this run kept its unit from starting at boot"
+      - "WAY OUT  find what starts it, then stop it again:"
+      - "  {{ 'stop_nodes' | community.cassandra.cassandra_command(limit=inventory_hostname, **_cassandra_run_command_args) }}"
+  when:
+    - cassandra_reboot | default(false) | bool and not ansible_check_mode
+    - _cassandra_stop_after_boot.rc | default(1) == 0

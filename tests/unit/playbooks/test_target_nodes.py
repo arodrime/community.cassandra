@@ -35,7 +35,8 @@ def play(playbook, name):
 
 
 KINDS = {"add_node": "add", "add_datacenter": "add", "replace_node": "add", "decommission_node": "leave",
-         "reset_node": "reset", "remove_dead_node": "dead", "upgrade": "canary"}
+         "reset_node": "reset", "remove_dead_node": "dead", "upgrade": "canary", "stop_nodes": "limit",
+         "restart_nodes": "limit"}
 IMPORTERS = sorted(os.path.basename(p)[:-4] for p in glob.glob(os.path.join(TOP, "playbooks", "*.yml"))
                    if load("playbooks", os.path.basename(p))[0].get("ansible.builtin.import_playbook") == "community.cassandra.preflight")
 

@@ -316,6 +316,8 @@ checked this way: the ones set in the inventory get the ``preflight`` warning ab
     $ ansible-playbook -i inventory community.cassandra.create_cluster
     $ ansible-playbook -i inventory community.cassandra.add_node -e cassandra_target_nodes=node7
     $ ansible-playbook -i inventory community.cassandra.rolling_restart
+    $ ansible-playbook -i inventory community.cassandra.start_nodes --limit node3
+    $ ansible-playbook -i inventory community.cassandra.restart_nodes --limit node3
     $ ansible-playbook -i inventory community.cassandra.apply_config
     $ ansible-playbook -i inventory community.cassandra.health_check
     $ ansible-playbook -i inventory community.cassandra.status
@@ -775,6 +777,116 @@ of the new datacenter a seed afterwards.
 ``remove_datacenter`` (``-e cassandra_target_dc=dc3``) alters the keyspaces so they keep no replica there, then
 removes its nodes one at a time. Move that region's clients first, and take its seeds out of ``cassandra_seeds``.
 
+
+Starting nodes
+--------------
+
+``start_nodes`` starts nodes that are down: one after an OOM or a crash, one stopped by hand for maintenance, a rack,
+a datacenter, or every node. Its nodes are the cluster's nodes ``--limit`` keeps (Ansible's patterns: names, groups,
+lists, exclusions such as ``'!node9'``); without ``--limit``, every node of the cluster, and the plan says so
+(``target: every node of the cluster (no --limit)``). A node already up is said and left as it is.
+
+The seeds start first. ``-e cassandra_parallel`` says how many start at once: ``one`` (the default), ``rack`` (the
+nodes of a rack together, rack by rack), ``dc`` (the nodes of a datacenter), ``all`` (every node at once),
+``node_per_dc`` (one node of each datacenter together) or ``rack_per_dc`` (one rack of each datacenter). One node of
+each rack together is not offered: with RF 3 on three racks, two replicas of a range down. The run asks a question
+only with ``all``, its plan saying how many nodes start at once; with any other parallelism the checks below decide.
+
+Before the plan, each target is read, nothing changed: its unit as systemd last saw it (how it ended: stopped,
+killed by a signal, the OOM killer, an exit status), whether a Cassandra JVM still runs (its pid and uptime), and its
+``system.log`` (in ``cassandra_log_system_dir`` when that is a path, else ``cassandra_log_dir``), read after its two
+newest rotated files as one stream: when it last served (the last line of its last run that listened for CQL
+clients or went NORMAL itself; any start line ends that run, a start failing on its yaml too, so a later failed
+start never resets it; no such run read but a start: the last line before the first start read, else, the stream
+starting with a start, at least since its first line), its last line, and its lines since its last start. Also the kernel's OOM kill of its JVM,
+the JVM crash files (``hs_err_pid*.log``) and heap dumps, and the free space of its data, commitlog, hints and saved
+caches directories. The ring is read from a node outside the targets, else from a target whose JVM runs, with the
+``gc_grace_seconds`` of the tables and views (cqlsh, ``cassandra_cql_username``). The tables of
+``plugins/filter/cassandra_node_ops.py`` give the whole rule; in short, a target is refused (nothing started):
+
+- not reached over ssh, without the result of its checks (a task failed on it), not in the ring (way out: empty it
+  with ``reset_node``, then ``add_node``) or in a state ``nodetool status`` does not know (``?``), a JVM that runs
+  while the ring sees it down (just started: wait; else stop it first) or joining, leaving or moving (wait), its unit
+  active with no JVM, no JVM while the ring sees its address up (the inventory's address is wrong);
+- past ``gc_grace_seconds``: its data may hold deletes whose tombstones the other replicas have purged, starting it
+  would bring the deleted data back. While a node is up, judged on its down time: since it last served; no run of
+  it that served read, at least since its last line before a start, or since the first line read (a lower bound,
+  which still refuses past ``gc_grace_seconds`` and gets the repair caveat below); no start read either, since its
+  last ``system.log`` line. After an outage of the whole cluster (no node up, every node a target), judged on how
+  long before the last node to serve it last served: nodes stopped together start; one that crashed weeks before,
+  or whose last served time is not read, is left down with a warning and a TODO for once the others are UN
+  (``gc_grace_seconds`` not read, nothing being up to run cqlsh: the limit is ``max_hint_window``, and the TODO is
+  ``start_nodes`` for it, which then reads them). The tables concerned are named. The ways out, in this order:
+  ``replace_node`` of the node by itself, emptied first (``cassandra_replace_node_reset``: its data streamed again
+  from the other replicas, RF 2 or more in its datacenter, no delete comes back; a seed out of ``cassandra_seeds``
+  first, with ``change_seeds``), by another host, or ``-e cassandra_gc_grace_checked=node3`` when those deletes may
+  come back. Several such nodes: each command once, the nodes listed. A resume after a stop keeps the nodes an
+  outage forgave in its ``cassandra_gc_grace_checked``;
+- the tables' ``gc_grace_seconds`` not read (cqlsh) while it was down longer than ``max_hint_window``, or since a time
+  not known (way out: the same);
+- a data, commitlog, hints or saved caches directory under 1 GiB (or 1%) free, or mounted read-only;
+- its ``system.log`` not found, or a cause found since its last start that would come back: out of memory
+  (system.log, the kernel, a heap dump), a JVM crash file, a corrupt SSTable, a disk error, a commitlog replay error,
+  a startup error. Read it, fix it, then ``-e cassandra_crash_checked=node3`` starts it once (the cause is then a
+  warning of the plan; names or addresses, only targets). A crash file of a time not known (no start time read) is a
+  warning. After a start that failed, "since its last start" is that start: its startup error, not the first crash
+  (read the older lines too); the resume command of that stop names the node in ``cassandra_crash_checked``.
+
+A target already UN with its JVM running is said (``UN: nothing to start``); with every target so, the run ends with
+``NOTHING TO DO`` and the warnings about the other nodes. A node down longer than ``max_hint_window``
+(``max_hint_window_in_ms`` on 4.0), or since a time not read, is a warning in the plan and, once the run is done, a
+``NEXT`` with the repair to run on it (``nodetool repair --full``) and how long is left before ``gc_grace_seconds``:
+the run never repairs. Another node of the cluster down is only a warning (in the plan, and with the ``start_nodes``
+command for it at the end): it is not this run's business. The same warning for several nodes is said once.
+
+The plan names each node with its address, datacenter and rack, how long it has been down and how it ended, after
+the run's root on the nodes to start was checked. Each batch is started once (a failed start is never tried again:
+the run stops with what failed, the state it left and the resume), waited for until it has joined, then the cluster
+is checked from it, the nodes outside the batch not judged. ``-e cassandra_rolling_resume=true`` resumes a run with
+the same ``--limit`` (its progress file is named after it); ``--check`` shows the plan and the checks. The times are
+the node's own (its clock, its time zone).
+
+.. code-block:: console
+
+    $ ansible-playbook -i inventory community.cassandra.start_nodes --limit node3
+    $ ansible-playbook -i inventory community.cassandra.start_nodes --limit node3,node4 -e cassandra_parallel=rack
+
+
+Stopping and restarting nodes
+-----------------------------
+
+``stop_nodes`` drains and stops nodes for maintenance; ``start_nodes`` starts them again. ``restart_nodes`` drains
+and restarts them, each batch waited for until UN before the next, the cluster checked before and after each batch;
+it does what ``rolling_restart`` does, with the same targets and parallelism as ``start_nodes``: the cluster's nodes
+``--limit`` keeps (every node without ``--limit``, said on the plan), ``-e cassandra_parallel`` ``one`` (the default),
+``rack``, ``dc``, ``all``, ``node_per_dc`` or ``rack_per_dc``.
+
+Before anything changes, the ring and the keyspaces' replication are read once (cqlsh as the login user,
+``cassandra_cql_username``), and each batch is judged with ``cassandra_can_go_down``
+(``plugins/filter/cassandra_can_go_down.py``): per keyspace and datacenter, the batch plus the nodes already down
+against what ``LOCAL_QUORUM`` can lose (``min(RF, nodes) - (RF // 2 + 1)``). ``stop_nodes`` judges its whole target
+at once, as its nodes stay down. More replicas of a range down than that is refused, with the way out: fewer nodes
+at once (``-e cassandra_parallel=one``), or ``-e cassandra_force=true`` at the risk of failed reads and writes
+(``cassandra_rack_force``, ``rolling_restart``'s name, is read the same). One replica down with RF 1 or 2 is a
+warning. Refused whatever ``cassandra_force``: the ring not read, a node of the run not in the ring, or joining,
+leaving or moving; a node down is left out by ``stop_nodes`` (nothing to stop) and refused by ``restart_nodes``
+(``start_nodes`` for it, or leave it out with ``--limit``).
+
+The run asks a question only with ``-e cassandra_parallel=all``, its plan warning how many nodes go down at once and
+what that takes out (the whole cluster, or a datacenter); ``-e cassandra_operation_confirm=false`` skips it. With
+any other parallelism, a run the checks let through asks nothing.
+
+``-e cassandra_reboot=true`` reboots the hosts: ``restart_nodes`` drains each node and reboots its host (as
+``rolling_reboot``), ``stop_nodes`` stops Cassandra, keeps it from starting at boot, then reboots the host and checks
+Cassandra stayed down (``start_nodes`` enables it at boot again). A stop of ``restart_nodes`` resumes with
+``-e cassandra_rolling_resume=true``; ``stop_nodes`` runs again, the nodes already down left out.
+
+.. code-block:: console
+
+    $ ansible-playbook -i inventory community.cassandra.restart_nodes --limit node3
+    $ ansible-playbook -i inventory community.cassandra.restart_nodes -e cassandra_parallel=rack
+    $ ansible-playbook -i inventory community.cassandra.stop_nodes --limit node3,node4
+    $ ansible-playbook -i inventory community.cassandra.stop_nodes --limit node3 -e cassandra_reboot=true
 
 Rack maintenance
 ----------------

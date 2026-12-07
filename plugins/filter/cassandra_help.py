@@ -48,6 +48,8 @@ THEMES = (("read-only", "Read-only (change nothing)"), ("nodes", "Nodes"), ("clu
 # needed ones of the same name). cql: reads the replication with cassandra_cql_username/_password when
 # authentication is on ("plan": plans without it, as if every keyspace had replicas everywhere);
 # single_token: only for num_tokens 1. confirm False: asks no question (no cassandra_operation_confirm).
+# the parallelism of start_nodes, stop_nodes and restart_nodes
+PARALLEL = ("-e cassandra_parallel=rack", "at once: one/rack/dc/all/...", "one")
 RESUME = ("-e cassandra_rolling_resume=true", "resumes an interrupted run", "false")
 CHECK = ("changing nothing", ["--check"])
 # the words of a cleanup's batches (cassandra_cleanup_mode)
@@ -170,6 +172,31 @@ OPERATIONS = [
                  ("-e cassandra_target_rack=<rack>", "the rack to start", None),
                  ("-e cassandra_accept_default_identity=true", "accepts the name 'Test Cluster'", "false")],
      "example": CHECK},
+    {"name": "start_nodes", "theme": "nodes", "guide": "Starting nodes",
+     "summary": "Starts the nodes that are down (--limit; none: every node), each once, after reading why it went"
+                " down; waits until it is UN, then checks the cluster; another node down is only reported.",
+     "options": [PARALLEL,
+                 ("-e cassandra_crash_checked=NODE", "starts it once its crash is read", "no node"),
+                 ("-e cassandra_gc_grace_checked=NODE", "starts it past gc_grace_seconds", "no node"),
+                 RESUME],
+     "example": CHECK},
+    {"name": "stop_nodes", "theme": "nodes", "cql": True, "guide": "Stopping and restarting nodes",
+     "summary": "Drains and stops nodes (--limit; none: every node) for maintenance; refused when the nodes down"
+                " together would take more replicas of some data down than LOCAL_QUORUM can lose. start_nodes"
+                " starts them again.",
+     "options": [PARALLEL,
+                 ("-e cassandra_reboot=true", "reboots the hosts too", "false"),
+                 ("-e cassandra_force=true", "goes on with too many replicas down", "false")],
+     "example": CHECK},
+    {"name": "restart_nodes", "theme": "nodes", "cql": True, "guide": "Stopping and restarting nodes",
+     "summary": "Drains and restarts nodes (--limit; none: every node), a batch at a time, each batch UN before the"
+                " next, the cluster checked before and after each; refused when a batch would take more replicas"
+                " of some data down than LOCAL_QUORUM can lose.",
+     "options": [PARALLEL,
+                 ("-e cassandra_reboot=true", "reboots the hosts instead", "false"),
+                 ("-e cassandra_force=true", "goes on with too many replicas down", "false"),
+                 RESUME],
+     "example": ("a rack at a time", ["-e cassandra_parallel=rack"])},
     {"name": "apply_config", "theme": "cluster", "guide": "Changing the configuration",
      "summary": "Applies the inventory's config: shows the settings that differ (the inventory's value, then each"
                 " other value with its nodes) and the files' diffs, asks once, then writes the nodes that need it,"

@@ -41,11 +41,12 @@
       {{ _cassandra_resume_candidate | bool
          and (cassandra_service_resume_state.mode | default('') == 'DRAINED'
               or 'Connection refused' in cassandra_service_resume_state.stderr | default('') ~ cassandra_service_resume_state.msg | default('')) }}
-    # down before its action: that node, or apply_config's on a node not running (started if its unit
-    # failed, e.g. it could not read its config; else left stopped, down after its action too)
+    # down before its action: that node, apply_config's on a node not running (started if its unit
+    # failed, e.g. it could not read its config; else left stopped, down after its action too), start_nodes' node
     _cassandra_down_node: >-
       {{ _cassandra_resumed_node | bool
-         or (cassandra_service_node_action == 'apply_config' and cassandra_apply_config_then | default('') in ['start', 'write']) }}
+         or (cassandra_service_node_action == 'apply_config' and cassandra_apply_config_then | default('') in ['start', 'write'])
+         or cassandra_service_node_action == 'start' }}
     _cassandra_left_down: >-
       {{ cassandra_service_node_action == 'apply_config' and cassandra_apply_config_then | default('') == 'write' }}
   block:
@@ -106,7 +107,7 @@
              if cassandra_service_node_action == 'decommission'
              else {'apply_config': 'write_config'}.get(cassandra_service_node_action, cassandra_service_node_action) }}
         _names: >-
-          {{ ansible_play_hosts | reject('in', cassandra_progress_done | default([])) | list
+          {{ ansible_play_batch | default(ansible_play_hosts) | reject('in', cassandra_progress_done | default([])) | list
              if cassandra_service_node_batch | default(false) | bool else inventory_hostname }}
 
     - name: Read the state of the node the interrupted run stopped at
@@ -118,8 +119,10 @@
       check_mode: false  # read-only
       when: _cassandra_resume_candidate | bool
 
+    # (start_nodes: its plan read the ring, and a start takes no node down)
     - name: Check the cluster before touching this node
       ansible.builtin.include_tasks: cluster_health.yml
+      when: cassandra_service_node_action != 'start'
       vars:
         cassandra_service_health_batch: "{{ cassandra_service_node_batch | default(false) }}"
         cassandra_service_health_node_checks: >-

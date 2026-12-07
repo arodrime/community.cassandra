@@ -167,7 +167,7 @@ def test_empty_group():
     assert msg.endswith("\nAdd its hosts to the inventory, or name the cluster's group: -e cassandra_hosts=<group>")
 
 
-@pytest.mark.parametrize("playbook", ["preflight.yml", "health_check.yml", "start_rack.yml", "status.yml"])
+@pytest.mark.parametrize("playbook", ["preflight.yml", "health_check.yml", "start_nodes.yml", "start_rack.yml", "status.yml"])
 def test_first_play_checks_the_group(playbook):
     first = load("playbooks", playbook)[0]
     assert first["hosts"] == "localhost"
@@ -209,7 +209,7 @@ def _checking():
 
 
 def test_the_checking_playbooks():
-    assert _checking() == ["drift.yml", "health_check.yml", "preflight.yml", "start_rack.yml", "status.yml"]
+    assert _checking() == ["drift.yml", "health_check.yml", "preflight.yml", "start_nodes.yml", "start_rack.yml", "status.yml"]
 
 
 @pytest.mark.parametrize("playbook", _checking())

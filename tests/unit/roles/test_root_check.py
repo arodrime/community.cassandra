@@ -47,10 +47,18 @@ def test_the_root_check_comes_before_any_node_action():
         "root_check.yml"
     start = [p for p in load("playbooks", "start_rack.yml") if p["name"] == "Start the rack"][0]["tasks"]
     assert start[1]["ansible.builtin.include_role"]["tasks_from"] == "root_check.yml"  # (after the facts task)
-    # every playbook that changes nodes goes through preflight (or is start_rack)
+    # (audit: per batch, a later batch's refusal said "nothing was changed" after the first ones started)
+    find = [p for p in load("playbooks", "start_nodes.yml") if p["name"] == "Find the nodes to start and why they are down"][0]
+    names = [t["name"] for t in find["tasks"]]
+    check = find["tasks"][names.index("Check the run has root on the nodes to start")]
+    assert check["ansible.builtin.include_role"]["tasks_from"] == "root_check.yml"
+    assert names.index("Check the run has root on the nodes to start") < names.index("Show the plan and confirm the run")
+    start = [p for p in load("playbooks", "start_nodes.yml") if p["name"] == "Start the nodes"][0]["tasks"]
+    assert "root_check.yml" not in str(start)
+    # every playbook that changes nodes goes through preflight (or is start_rack, start_nodes: their nodes are down)
     # (drift: read only, its nodes' part apply_config's compare, which goes through preflight)
-    readonly = {"drift.yml", "health_check.yml", "help.yml", "import_cluster.yml", "preflight.yml",
-                "start_rack.yml", "status.yml"}
+    readonly = {"drift.yml", "health_check.yml", "help.yml", "import_cluster.yml", "preflight.yml", "start_rack.yml",
+                "start_nodes.yml", "status.yml"}
     for name in sorted(n for n in os.listdir(os.path.join(TOP, "playbooks")) if n.endswith(".yml")):
         if name.endswith(".yml") and name not in readonly:
             plays = load("playbooks", name)
@@ -83,3 +91,19 @@ def test_every_node_without_root_is_named():
     assert templar.template(trust_as_template(check["vars"]["_not_root"])) == ["n2", "n4"]
     templar = templar_for({"hostvars": hostvars, "ansible_play_hosts": ["n1", "n3"]})
     assert templar.template(trust_as_template(check["vars"]["_not_root"])) == []
+
+
+def test_a_play_with_serial_checks_the_nodes_of_its_batch():
+    # (e2e: start_nodes' cold start, serial 1: the next nodes had no root check read yet, the check failed on them)
+    from ansible_collections.community.cassandra.tests.unit.helpers import render
+    tasks = load_tasks(os.path.join(TOP, "roles", "cassandra_operation", "tasks", "root_check.yml"))
+    check = tasks[1]
+    hostvars = {"n1": {"cassandra_root_check": {"stdout": "0"}}, "n2": {}, "n3": {}}
+    variables = dict(check["vars"], hostvars=hostvars, ansible_play_hosts=["n1", "n2", "n3"], ansible_play_batch=["n1"])
+    assert render(check["vars"]["_not_root"], **variables) == []
+    hostvars["n1"]["cassandra_root_check"]["stdout"] = "1000"
+    assert render(check["vars"]["_not_root"], **variables) == ["n1"]
+    # the hosts named (start_nodes: its targets), whatever the play
+    variables["_cassandra_root_check_hosts"] = ["n1"]
+    variables["ansible_play_batch"] = ["n1", "n2", "n3"]
+    assert render(check["vars"]["_not_root"], **variables) == ["n1"]

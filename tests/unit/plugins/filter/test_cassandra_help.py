@@ -379,7 +379,7 @@ def test_password_authenticator_without_cql_user():
     text = advice(help_(model(hosts=hosts), PLAYBOOKS, cwd=CWD))
     assert ("- Authentication is on (PasswordAuthenticator) but cassandra_cql_username is not set: topology (to\n"
             "  remove nodes), decommission_node, remove_dead_node, rolling_restart (rack mode), stop_rack,\n"
-            "  add_datacenter, remove_datacenter read the replication over CQL") in text
+            "  stop_nodes, restart_nodes, add_datacenter, remove_datacenter read the replication over CQL and") in text
 
 
 def test_close_variable_name():

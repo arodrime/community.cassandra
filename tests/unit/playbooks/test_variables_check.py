@@ -131,12 +131,14 @@ def test_every_playbook_checks_first(playbook):
     assert "always" in first["tags"], playbook
 
 
-@pytest.mark.parametrize("playbook", ["status", "health_check", "start_rack"])
+@pytest.mark.parametrize("playbook", ["status", "health_check", "start_rack", "start_nodes"])
 def test_checked_again_where_limit_skips_localhost(playbook):
     # their first play is localhost only: the first node play checks too, after the nodes' own facts
     nodes_play = load("playbooks", playbook + ".yml")[1]
     names = [t.get("ansible.builtin.include_role", {}).get("tasks_from") for t in nodes_play["tasks"]]
-    assert names.index("variables_check.yml") == 2, playbook
+    # (start_nodes: with its refusal of another playbook's target, target_nodes_check.yml, which runs it first)
+    check = "target_nodes_check.yml" if playbook == "start_nodes" else "variables_check.yml"
+    assert names.index(check) == 2, playbook
     assert "always" in nodes_play["tasks"][2]["tags"]
 
 

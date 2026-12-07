@@ -1,0 +1,125 @@
+---
+# Restart nodes, a batch at a time, each one UN before the next.
+#
+#   ansible-playbook community.cassandra.restart_nodes --limit node3
+#
+# The cluster's nodes --limit keeps (every node without --limit).
+# -e cassandra_parallel=one (the default), rack, dc, all, node_per_dc or
+# rack_per_dc: how many go down at once. Refused before any change when a
+# batch would take down more replicas of some data than LOCAL_QUORUM can lose
+# (cassandra_force goes on). Each batch drained, restarted (cassandra_reboot:
+# its hosts rebooted), waited for until UN, the cluster checked before and
+# after it; the run stops at the first problem. A question only with
+# cassandra_parallel=all. -e cassandra_rolling_resume=true resumes an
+# interrupted run. The rules: plugins/filter/cassandra_node_ops.py.
+#
+# Options and defaults: ansible-playbook community.cassandra.help -e help_topic=restart_nodes
+- name: Preflight
+  ansible.builtin.import_playbook: community.cassandra.preflight
+  vars:
+    _cassandra_notes_in_plan: true  # the checks' WARNING lines in the plan, before the question
+    # its nodes are --limit's: another playbook's target variables refused (preflight's first plays)
+    _cassandra_preflight_target: limit
+    _cassandra_node_ops_operation: restart_nodes
+    _cassandra_preflight_refused: "{{ _cassandra_node_ops_refused }}"
+
+- name: Plan the restart
+  hosts: "{{ query('community.cassandra.cassandra_nodes') }}"
+  gather_facts: false
+  become: true
+  vars:
+    cassandra_service_node_action: "{{ 'reboot' if cassandra_reboot | default(false) | bool else 'restart' }}"
+    _cassandra_node_ops_operation: restart_nodes
+  tasks:
+    # first: each node its own facts before any run_once task (ansible/ansible#87148)
+    - name: Give each node its own facts
+      ansible.builtin.set_fact:
+        _cassandra_own_facts: "{{ inventory_hostname }}"
+        cacheable: true  # its first facts (ansible/ansible#87148); the first node plays check them
+      tags: [always]  # under --tags too
+
+    # a node whose cassandra.yaml has another storage_compatibility_mode than the one it runs, back or more than one
+    # step ahead: refused before the question (its restart would take it there)
+    - name: Refuse a restart into another storage_compatibility_mode than one step from the one it runs
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: storage_mode_guard.yml
+      vars:
+        _cassandra_storage_mode_starts: "{{ ansible_play_hosts }}"  # (the stopped ones among them)
+
+    # a Cassandra package left half done (an interrupted rpm or dpkg run): refused before the question (its restart
+    # would run Cassandra on those files)
+    - name: Refuse to restart a node whose Cassandra package is left half done
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: package_unfinished.yml
+      vars:
+        _cassandra_package_unfinished_hosts: "{{ ansible_play_hosts }}"
+        _cassandra_package_unfinished_run: restart_nodes
+        _cassandra_package_unfinished_what: "{{ cassandra_service_node_action }}"
+
+    - name: Work out the plan, show it
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: node_ops_plan.yml
+
+    # -e cassandra_rolling_resume=true: an interrupted run of the same --limit resumes, its nodes done skipped
+    - name: Set up the progress file
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: progress.yml
+      when: _cassandra_node_ops_plan.batches | length > 0
+      vars:
+        _cassandra_progress_key: "{{ (ansible_limit | default('') | to_json | hash('sha1'))[:8] }}"
+
+# Each batch in turn (a node, by default): the cluster checked, the batch
+# drained, restarted (or its hosts rebooted), waited for until it has joined,
+# the cluster checked again; the run stops at the first problem, before the
+# next batch.
+- name: Restart the nodes
+  hosts: cassandra_node_ops_order
+  serial: "{{ (_first._cassandra_node_ops_plan | default({'batches': [[1]]})).batches | map('length') | list }}"
+  gather_facts: false  # gathered by the preflight
+  any_errors_fatal: true
+  become: true
+  vars:
+    # (the plan, set on every node of the plan's play)
+    _first: "{{ hostvars[(groups['cassandra_node_ops_order'] | default(['localhost'])) | first] }}"
+    cassandra_service_node_action: "{{ 'reboot' if cassandra_reboot | default(false) | bool else 'restart' }}"
+    cassandra_service_summary_operation: restart_nodes
+    cassandra_service_node_batch: "{{ cassandra_parallel | default('one') != 'one' }}"
+    # the resume's command: the run's options again
+    cassandra_service_resume_extra: "{{ _cassandra_node_ops_extra }}"
+  tasks:
+    # first: each node its own facts before any run_once task (ansible/ansible#87148)
+    - name: Give each node its own facts
+      ansible.builtin.set_fact:
+        _cassandra_own_facts: "{{ inventory_hostname }}"
+        cacheable: true  # its first facts (ansible/ansible#87148); the first node plays check them
+      tags: [always]  # under --tags too
+
+    - name: Restart this node
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: node_operation.yml
+
+- name: Summary
+  hosts: cassandra_node_ops_order
+  gather_facts: false
+  become: true
+  tasks:
+    # first: each node its own facts before any run_once task (ansible/ansible#87148)
+    - name: Give each node its own facts
+      ansible.builtin.set_fact:
+        _cassandra_own_facts: "{{ inventory_hostname }}"
+        cacheable: true  # its first facts (ansible/ansible#87148); the first node plays check them
+      tags: [always]  # under --tags too
+
+    - name: Print the summary
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: summary.yml
+      vars:
+        cassandra_service_node_action: "{{ 'reboot' if cassandra_reboot | default(false) | bool else 'restart' }}"
+        cassandra_service_summary_operation: restart_nodes
+        cassandra_service_summary_hosts: "{{ groups['cassandra_node_ops_order'] }}"

@@ -477,3 +477,9 @@ def test_every_resume_says_it_with_the_filter():
         tasks = [t for b in yaml.safe_load(f) for t in b.get("block", [b])]
     say = next(t for t in tasks if t.get("name") == "Say what is resumed")
     assert "cassandra_resuming(cassandra_progress_done)" in say["ansible.builtin.debug"]["msg"]
+
+
+def test_a_start_failed_midway_says_cassandra_start():
+    # (audit: "start started, not finished")
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_summary import _failed_row
+    assert _failed_row("start", "during", "start failed") == "Cassandra started, not seen NORMAL; start failed"

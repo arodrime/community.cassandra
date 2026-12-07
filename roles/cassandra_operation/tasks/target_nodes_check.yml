@@ -2,7 +2,9 @@
 # cassandra_target_nodes, the nodes an operation targets, checked before
 # anything is done (hosts_check.yml, preflight). _cassandra_preflight_target
 # says what the playbook does with them: add, leave, reset, dead
-# (remove_dead_node), canary (upgrade) or status; unset, it takes none.
+# (remove_dead_node), canary (upgrade) or status; unset, it takes none; limit
+# (start_nodes, stop_nodes, restart_nodes: their nodes are --limit's, their own
+# refusal names it: _cassandra_preflight_refused).
 # A string (an inventory pattern), required by add, leave, reset and dead.
 # Their own checks come later (a dead node is an address, a host ID or an
 # inventory name: remove_dead_node checks it once the ring is read).
@@ -33,7 +35,10 @@
   vars:
     cassandra_output: true  # a verdict: its msg as is (ops callback)
     # topology's steps: its own list, checked by its plan
-    _given: "{{ cassandra_target_nodes | default('', true) | string | length > 0 and not _cassandra_preflight_skip | default(false) | bool }}"
+    # (limit: given, refused by the playbook's own refusal below, which names --limit)
+    _given: >-
+      {{ cassandra_target_nodes | default('', true) | string | length > 0 and not _cassandra_preflight_skip | default(false) | bool
+         and _kind != 'limit' }}
     _kind: "{{ _cassandra_preflight_target | default('') }}"
     _required: [add, leave, reset, dead]  # the others pick a default (the canary, the node status reads from)
     _hosts: >-

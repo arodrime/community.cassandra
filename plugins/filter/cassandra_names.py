@@ -99,9 +99,12 @@ NOT_VARIABLES = frozenset((
     "cassandra_too_few_nodes", "cassandra_topology_done", "cassandra_topology_nothing_to_do",
     "cassandra_topology_refusals", "cassandra_unknown_note", "cassandra_unknown_recap",
     "cassandra_confirm_stop", "cassandra_path_lines", "cassandra_resuming", "cassandra_upgrade_copy_refusal",
+    "cassandra_start_diagnosis", "cassandra_start_plan", "cassandra_ring_addresses", "cassandra_start_done",
+    "cassandra_gc_grace", "cassandra_duration_seconds", "cassandra_checked_extra", "cassandra_node_batches",
+    "cassandra_node_ops_given", "cassandra_down_plan",
     # other words: a file the roles read (plugin_utils/cassandra_config_record.py), a module a template's comment
-    # names (cassandra_os.py)
-    "cassandra_config_record", "cassandra_os"))
+    # names (cassandra_os.py), the group of the nodes in their order (node_ops_plan.yml)
+    "cassandra_config_record", "cassandra_os", "cassandra_node_ops", "cassandra_node_ops_order"))
 # former names of the variables: every node an operation targets is cassandra_target_nodes; the others, renamed
 # since the 2.1.0 release candidates (an inventory written for one is refused, not silently ignored)
 RENAMED = dict([(name, "cassandra_target_nodes") for name in (

@@ -329,6 +329,7 @@ cassandra_cqlsh_words	both
 cassandra_cqlsh_wrapper	both
 cassandra_cqlshlib_links	both
 cassandra_cqlshlib_src	both
+cassandra_crash_checked	both
 cassandra_create_cluster_reset	both
 cassandra_create_cluster_reset_confirm	both
 cassandra_create_reset_rings	both
@@ -459,8 +460,10 @@ cassandra_firewall_snapshot	both
 cassandra_firewall_stopped	both
 cassandra_fit	both
 cassandra_flush	both
+cassandra_force	both
 cassandra_former_name_text	both
 cassandra_fs_ownership	help
+cassandra_gc_grace_checked	both
 cassandra_gc_log_threshold	both
 cassandra_gc_log_threshold_in_ms	both
 cassandra_gc_warn_threshold	both
@@ -1011,6 +1014,7 @@ cassandra_package_unfinished_refusal	both
 cassandra_package_verify	both
 cassandra_package_version	both
 cassandra_packages	both
+cassandra_parallel	both
 cassandra_partition_size_fail_threshold	both
 cassandra_partition_size_warn_threshold	both
 cassandra_partitioner	both
@@ -1089,6 +1093,7 @@ cassandra_range_request_timeout	both
 cassandra_range_request_timeout_in_ms	both
 cassandra_read_request_timeout	both
 cassandra_read_request_timeout_in_ms	both
+cassandra_reboot	both
 cassandra_reboot_boot_time_command	both
 cassandra_reboot_command	both
 cassandra_reboot_timeout	both
@@ -1255,6 +1260,7 @@ cassandra_service_node_checks_before	both
 cassandra_service_record_updated	both
 cassandra_service_restart	both
 cassandra_service_restart_on_change	both
+cassandra_service_resume_extra	both
 cassandra_service_resume_hint	both
 cassandra_service_resume_state	both
 cassandra_service_seeds_up	both

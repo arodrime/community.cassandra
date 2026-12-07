@@ -38,7 +38,8 @@ from ansible_collections.community.cassandra.plugins.plugin_utils import cassand
 WAY_OUT = "WAY OUT  "  # the mark of the way out of a stop, once, last
 
 # cassandra_service_node_action (the first word of a result) -> its playbook
-PLAYBOOKS = {"add": "add_node", "decommission": "decommission_node", "restart": "rolling_restart",
+PLAYBOOKS = {"add": "add_node", "decommission": "decommission_node", "restart": "rolling_restart", "start": "start_nodes",
+             "stop": "stop_nodes",
              "reboot": "rolling_reboot", "replace": "replace_node", "move": "move_node", "update_java": "update_java",
              "upgrade": "upgrade", "upgradesstables": "upgrade", "cleanup": "cleanup", "clean": "cleanup",
              "apply_config": "apply_config", "update": "update_java", "apply": "apply_config",  # (the last two: would ...)
@@ -46,7 +47,8 @@ PLAYBOOKS = {"add": "add_node", "decommission": "decommission_node", "restart": 
              "clock_start_step": "sync_clocks", "clock_slew": "sync_clocks", "clock_slewing": "sync_clocks",
              "clock_start_slewing": "sync_clocks", "clock_step_slewing": "sync_clocks", "clock_start_step_slewing": "sync_clocks"}
 # the same action, done
-DONE = {"add": "added", "decommission": "decommissioned", "restart": "restarted", "reboot": "rebooted",
+DONE = {"add": "added", "decommission": "decommissioned", "restart": "restarted", "start": "started", "reboot": "rebooted",
+        "stop": "stopped",
         "replace": "replaced", "move": "moved", "update_java": "Java updated", "upgrade": "upgraded",
         "upgradesstables": "SSTables upgraded", "cleanup": "cleaned up", "apply_config": "applied",
         "sync_clock": "clock set in a restart window", "clock_start": "time sync started", "clock_step": "clock stepped",
@@ -71,7 +73,9 @@ STARTED = {"add": "bootstrap", "decommission": "decommission", "replace": "repla
 # an action that notes how far it went itself (_cassandra_op_stage): what each stage observed. apply_config
 # (action_apply_config.yml, apply_config_window.yml): its config not written yet, its write started, its config written
 OWN_STAGES = {"apply_config": {"during": "config not written", "writing": "config write started, not finished",
-                               "written": "config written"}}
+                               "written": "config written"},
+              # start_nodes: its unit started, the node not seen NORMAL
+              "start": {"during": "Cassandra started, not seen NORMAL"}}
 # the stages of a node touched by its action (a resume does it again)
 TOUCHED = ("during", "writing", "written", "after", "unconfirmed")
 
@@ -375,13 +379,14 @@ def _way_out_lines(lines, indent):
 
 def cassandra_stop_block(results, node, failure, operation="", action="", cluster="", check=False, hint="",
                          resume=True, progress_file="", inventory=None, default_inventory=None, hosts="", cwd=None,
-                         batch=False, task="", stderr="", limit="", targets=None):
+                         batch=False, task="", stderr="", limit="", targets=None, resume_extra=None):
     """The end of a run that stopped at node: results, the nodes' results (cassandra_op_result, as cassandra_op_recap,
     with stage: how far each node's action went); failure, the failed task's msg: its cause, and its way out from its
     WAY OUT line on when it has one (one of our stops: the block says STOPPED), else FAILED, and the way out is hint
     (cassandra_service_resume_hint) or, with resume, the run's command plus -e cassandra_rolling_resume=true
     (inventory, default_inventory, hosts, cwd: see cassandra_command), the progress file's path under it; batch: the
-    nodes done at the same time; task, stderr: the failed task's name and stderr, said in a FAILED cause when it is
+    nodes done at the same time; resume_extra: {name: value} the resume command takes too (start_nodes: its
+    target); task, stderr: the failed task's name and stderr, said in a FAILED cause when it is
     Ansible's generic one ("non-zero return code"); a hint stays under the failure's own WAY OUT (add_node has no
     resume: "run add_node again"); limit, targets ({name: value}, the run's target variables, a list as its
     comma-separated hosts): kept in the resume's command. The verdict first, the cause on its own lines under it (Why:), the nodes' table,
@@ -405,7 +410,8 @@ def cassandra_stop_block(results, node, failure, operation="", action="", cluste
                  for k, v in sorted((targets or {}).items()) if v not in ("", None, [])]
         command = cassandra_command(operation, inventory=inventory, hosts=hosts, cwd=cwd, default_inventory=default_inventory,
                                     limit=limit or None,
-                                    extra=given + (["--check"] if check else ["-e cassandra_rolling_resume=true"]))
+                                    extra=given + [out.extra_var(k, v) for k, v in (resume_extra or {}).items()]
+                                    + (["--check"] if check else ["-e cassandra_rolling_resume=true"]))
     way_out = _stop_way_out(way_out, hint, command, check)
     # the nodes a resume does again (not in the progress file: node_operation.yml adds a node once the cluster
     # check after its action passed, restart_batch.yml a rack once back NORMAL): said when that is a restart

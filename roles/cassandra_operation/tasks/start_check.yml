@@ -1,0 +1,46 @@
+---
+# start_nodes, on each node to start, before its plan: why it is down, read only (cassandra_start_diagnosis, the
+# rules in plugins/filter/cassandra_node_ops.py): its unit as systemd last saw it (how it ended, since when),
+# whether a Cassandra JVM still runs, then start_probe.sh: the system.log lines since its last start, the kernel's
+# OOM lines, the JVM crash files and heap dumps, the free space and read-only mounts of its dirs.
+- name: Read the cassandra unit as systemd last saw it
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - cassandra.service
+      - --property=LoadState,ActiveState,Result,ExecMainStatus,ExecMainPID,ExecMainStartTimestampMonotonic,InactiveEnterTimestampMonotonic
+  register: _cassandra_start_unit
+  changed_when: false
+  failed_when: false  # no systemd: nothing said of the unit
+  check_mode: false  # a read
+
+# (pgrep: no shell, whose own command line would match; rc 0: one runs, 1: none, another: not read)
+- name: Look for a Cassandra JVM
+  ansible.builtin.command:
+    argv: [pgrep, -f, org.apache.cassandra.service.CassandraDaemon]
+  register: _cassandra_start_jvm
+  changed_when: false
+  failed_when: false
+  check_mode: false  # a read
+
+- name: Read its logs, crash files and disks
+  ansible.builtin.shell: "{{ lookup('ansible.builtin.file', 'start_probe.sh', rstrip=false) }}"
+  environment:
+    LOG_DIR: "{{ _cassandra_system_log_dir }}"  # (system.log's own dir)
+    CRASH_DIRS: "{{ [cassandra_log_dir, '/var/lib/cassandra', cassandra_data_dir | dirname] | unique | join(_nl) }}"
+    DATA_DIRS: >-
+      {{ (cassandra_data_file_directories + [cassandra_commitlog_dir, cassandra_hints_dir, cassandra_saved_caches_dir])
+         | unique | join(_nl) }}
+  vars:
+    _nl: "\n"  # (one dir a line: a dir with a space in its name stays whole)
+  register: _cassandra_start_probe
+  changed_when: false
+  failed_when: false  # (what it read is judged; a read that failed says nothing)
+  check_mode: false  # reads only
+
+- name: Note why it is down
+  ansible.builtin.set_fact:
+    _cassandra_start_diagnosis: >-
+      {{ _cassandra_start_unit.stdout | default('') | community.cassandra.cassandra_start_diagnosis(
+           _cassandra_start_jvm.rc | default(2), _cassandra_start_probe.stdout | default('')) }}

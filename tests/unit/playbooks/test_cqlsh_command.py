@@ -169,7 +169,7 @@ def test_every_cqlsh_call_runs_as_the_login_user():
                 assert task.get("become") is False, path
                 assert (task.get("vars") or {}).get("ansible_become") is False, path
     assert sorted(found) == sorted(
-        ["roles/cassandra_operation/tasks/%s.yml" % n for n in ("storage_mode_read", "cql_login_try", "keyspaces")]
+        ["roles/cassandra_operation/tasks/%s.yml" % n for n in ("storage_mode_read", "cql_login_try", "keyspaces", "ring_read")]
         + ["playbooks/%s.yml" % n for n in ("decommission_node", "rolling_restart", "stop_rack", "add_datacenter",
                                             "remove_dead_node", "remove_datacenter")])
 

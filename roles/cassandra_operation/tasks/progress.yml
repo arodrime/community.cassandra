@@ -4,13 +4,17 @@
 #   include_role: name=community.cassandra.cassandra_operation tasks_from=progress.yml
 # A fresh run starts a new file; -e cassandra_rolling_resume=true reuses the
 # latest one of this operation and cluster and skips the nodes it lists.
+# _cassandra_progress_key: a word the file's name takes too (start_nodes: its
+# target's), so a resume only finds a run of the same target.
 - name: Set up the progress file
   run_once: true
   delegate_to: localhost
   become: false  # the controller: no sudo there
   vars:
     ansible_become: false  # an inventory ansible_become beats the become keyword
-    _prefix: "{{ lookup('community.cassandra.cassandra_hosts') }}-{{ cassandra_service_node_action }}-"
+    _prefix: >-
+      {{ lookup('community.cassandra.cassandra_hosts') }}-{{ cassandra_service_node_action }}-{{
+         (_cassandra_progress_key ~ '-') if _cassandra_progress_key | default('') else '' }}
     # a play that must start over whatever -e cassandra_rolling_resume says (extra vars beat the others)
     _progress_resuming: "{{ _cassandra_progress_resume | default(cassandra_rolling_resume) }}"
   block:

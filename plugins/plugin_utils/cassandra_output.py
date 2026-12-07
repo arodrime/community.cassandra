@@ -868,6 +868,8 @@ PHASES = {
     "write_config": "Writing the config ({nodes})...",
     "stage_config": "Staging the config of the nodes to restart ({count})...",
     "restart": "Restarting {node}...",
+    "start": "Starting {nodes}...",
+    "stop": "Stopping {nodes}...",
     "restart_rack": "Restarting {what} ({nodes})...",
     "cleanup": "Cleaning up {nodes}...",
     "read_reset": "Reading the data directories of {nodes}...",

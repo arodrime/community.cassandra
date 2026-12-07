@@ -44,7 +44,11 @@ def test_every_rolling_operation_asks_before_its_progress_file():
             continue
         steps = [tasks_from for play in load("playbooks", name) for tasks_from, dummy in includes(play.get("tasks"))]
         if "progress.yml" in steps:
-            assert "screen.yml" in steps[:steps.index("progress.yml")], name
+            # (stop_nodes, restart_nodes: their plan asks, node_ops_plan.yml)
+            before = ["screen.yml" if s == "node_ops_plan.yml" else s for s in steps[:steps.index("progress.yml")]]
+            assert "screen.yml" in before, name
+    plan = load("roles", "cassandra_operation", "tasks", "node_ops_plan.yml")
+    assert "screen.yml" in [t.get("ansible.builtin.include_tasks") for t in plan]
 
 
 SESSION = "this run is not inside tmux or screen"

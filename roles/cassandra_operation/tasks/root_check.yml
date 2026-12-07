@@ -5,12 +5,14 @@
 # root themselves (become: true); an inventory or ansible.cfg can still turn
 # it off (an ansible_become: false, another become user): that fails here. A
 # host where sudo is refused or wants a password (-K) fails at its first task.
-# Checked before any node is touched, for every node of the play at once.
+# Checked before any node is touched, for every node of the play at once (of its batch, in a play with serial),
+# or the hosts _cassandra_root_check_hosts names (start_nodes: its targets, before its question).
 - name: Read the user the run has on the nodes
   ansible.builtin.command: id -u
   register: cassandra_root_check
   changed_when: false
   check_mode: false  # read-only
+  when: inventory_hostname in _cassandra_root_check_hosts | default([inventory_hostname])
 
 - name: Refuse a run without root on the nodes
   ansible.builtin.assert:
@@ -22,6 +24,8 @@
     quiet: true
   run_once: true
   vars:
+    # (a play with serial, start_nodes': the nodes of this batch)
     _not_root: >-
-      {{ ansible_play_hosts | zip(ansible_play_hosts | map('extract', hostvars, ['cassandra_root_check', 'stdout']))
+      {%- set hosts = _cassandra_root_check_hosts | default(ansible_play_batch | default(ansible_play_hosts)) -%}
+      {{ hosts | zip(hosts | map('extract', hostvars, ['cassandra_root_check', 'stdout']))
          | rejectattr('1', 'equalto', '0') | map(attribute='0') | list }}

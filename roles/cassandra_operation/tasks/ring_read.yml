@@ -1,0 +1,66 @@
+---
+# One host of a node operation's candidates, until one answers: the ring as it sees it (nodetool status) and, by
+# cqlsh, start_nodes' gc_grace_seconds of the tables and views (not read: the default 10 days, said), or
+# (_cassandra_ring_replication: true) stop_nodes' and restart_nodes' keyspaces' replication (not read: refused
+# unless forced)
+- name: Read the ring from {{ _cassandra_ring_candidate }}
+  community.cassandra.cassandra_status:
+    poll: 1  # once
+    down: 100000  # (every state read, none judged here)
+    debug: true  # (its output too: a node in a state it does not parse, "?N")
+  module_defaults:
+    community.cassandra.cassandra_status: "{{ _cassandra_service_jmx }}"
+  register: _cassandra_ring_try
+  delegate_to: "{{ _cassandra_ring_candidate }}"
+  changed_when: false
+  failed_when: false  # not running there: the next one
+  ignore_unreachable: true
+  check_mode: false  # read-only; --check needs it too
+  no_log: "{{ cassandra_jmx_password | length > 0 }}"
+  when: not _cassandra_ring_found
+
+- name: Read the schema from {{ _cassandra_ring_candidate }}
+  community.cassandra.cassandra_cqlsh:
+    execute: "{{ _replication if _cassandra_ring_replication | default(false) | bool else _gc_grace }}"
+    transform: raw
+    cqlsh_host: "{{ hostvars[_cassandra_ring_candidate] | community.cassandra.cassandra_cql_host }}"
+    cqlsh_port: "{{ hostvars[_cassandra_ring_candidate].cassandra_native_transport_port | default(9042) }}"
+    username: "{{ cassandra_cql_username | default(omit, true) }}"
+    password: "{{ cassandra_cql_password | default(omit, true) }}"
+    cqlsh_cmd: "{{ cassandra_cqlsh_command | default(omit, true) }}"  # (a cqlsh outside the PATH, e.g. a virtualenv)
+    debug: true
+  become: false  # cqlsh as the login user (its PATH, its ~/.cassandra), not root
+  vars:
+    ansible_become: false  # an inventory ansible_become beats the become keyword
+    _replication: "SELECT JSON keyspace_name, replication FROM system_schema.keyspaces;"
+    _gc_grace: >-
+      SELECT JSON keyspace_name, table_name, gc_grace_seconds FROM system_schema.tables;
+      SELECT JSON keyspace_name, view_name, gc_grace_seconds FROM system_schema.views;
+  register: _cassandra_ring_tables
+  delegate_to: "{{ _cassandra_ring_candidate }}"
+  changed_when: false
+  failed_when: false  # not read: the default, said
+  ignore_unreachable: true
+  check_mode: false  # a read
+  when:
+    - not _cassandra_ring_found
+    - (_cassandra_ring_try.cluster_status | default({})) | length > 0
+
+- name: Keep it
+  ansible.builtin.set_fact:
+    _cassandra_ring_found:
+      from: "{{ _cassandra_ring_candidate }}"
+      status: "{{ _cassandra_ring_try.cluster_status }}"
+      text: "{{ _cassandra_ring_try.stdout_list | default([]) | join }}"
+      # (cqlsh failing: '' read, the default said)
+      gc_grace: >-
+        {{ (_cassandra_ring_tables.out | default('') if _cassandra_ring_tables.rc | default(1) == 0
+            and not _cassandra_ring_replication | default(false) | bool else '') | community.cassandra.cassandra_gc_grace }}
+      # (cqlsh failing: not read)
+      replication_read: "{{ _cassandra_ring_tables.rc | default(1) == 0 }}"
+      keyspaces: >-
+        {{ (_cassandra_ring_tables.out | default('') if _cassandra_ring_tables.rc | default(1) == 0 else '')
+           | community.cassandra.cassandra_keyspaces if _cassandra_ring_replication | default(false) | bool else {} }}
+  when:
+    - not _cassandra_ring_found
+    - (_cassandra_ring_try.cluster_status | default({})) | length > 0

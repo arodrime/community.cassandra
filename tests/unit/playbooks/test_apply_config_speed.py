@@ -26,7 +26,7 @@ FACTS_LEFT = {
 FACTS_MODULES = ("ansible.builtin.package_facts", "ansible.builtin.service_facts", "package_facts", "service_facts")
 # the tasks of the playbooks and roles (each task of a block, the block not counted): a task more costs every node
 # a build of its variables, run or skipped. Raise it with the reason in the commit, or lower it
-TASKS_MAX = 2106  # +34: apply_config gate (cassandra_config plan, checks once, users' files), apply_only; +1: plan.yml type check
+TASKS_MAX = 2181  # +34: apply_config gate (cassandra_config plan, checks once, users' files), apply_only; +1: plan.yml type check
 # +3: the package files the source does not give (noted and stopped in packages.yml, refused by apply_config)
 # +4: dsbulk, the exporter's jar, a Java tarball, a release the source does not give, noted by apply_config's compare
 # +6: what Cassandra needs besides Java (needs.yml: noted under check mode, the dnf module checked, its stop)
@@ -45,6 +45,8 @@ TASKS_MAX = 2106  # +34: apply_config gate (cassandra_config plan, checks once, 
 # +1 (rc6): cassandra_config's refusal of a log dir Cassandra cannot write in; -1: compare.yml's two stops on its
 # answer merged (apply_config's once for the cluster: in its refusal of what a source does not give, no task)
 # +1: import_cluster checks that cqlsh starts as the playbooks run it (as the login user)
+# +45: start_nodes (its plays, start_check, ring_read, action_start)
+# +30: stop_nodes and restart_nodes (their plays, node_ops_plan, action_stop)
 # +5: upgrade's and update_java's log dirs check before any node is stopped (log_dirs_check.yml, 3; its includes)
 
 

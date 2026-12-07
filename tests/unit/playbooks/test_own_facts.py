@@ -28,7 +28,7 @@ OWN = {"name": "Give each node its own facts", "tags": ["always"],
 # operator's) can have made the nodes share their facts already, which the task above does not undo
 FIRST_PLAYS = [("health_check.yml", "Cluster health"), ("import_cluster.yml", "Find the cluster from the given nodes"),
                ("preflight.yml", "Cassandra preflight checks"), ("start_rack.yml", "Find the rack's nodes"),
-               ("status.yml", "Cluster status")]
+               ("start_nodes.yml", "Find the nodes to start and why they are down"), ("status.yml", "Cluster status")]
 
 CALLBACK = '''
 from __future__ import (absolute_import, division, print_function)

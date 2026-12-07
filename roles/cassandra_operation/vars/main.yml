@@ -38,10 +38,33 @@ _cassandra_run_command_args:
 # the run's own target variables, for a command that runs it again (a stop's resume, a no to the question)
 _cassandra_run_target_names: [cassandra_target_dc, cassandra_target_rack, cassandra_target_nodes, cassandra_replace_address,
                               cassandra_upgrade_phase]
-# a stop's resume (cassandra_stop_block): the run's command, its --limit and target variables kept
+# a stop's resume (cassandra_stop_block): the run's command, its --limit and target variables kept, and the options a
+# node operation names again (cassandra_service_resume_extra: start_nodes' acknowledgements, stop_nodes' and
+# restart_nodes' parallelism, force, reboot)
 _cassandra_run_stop_args: >-
   {{ _cassandra_run_command_args | combine({'limit': ansible_limit | default(''), 'targets': dict(
-       _cassandra_run_target_names | zip(query('ansible.builtin.vars', *_cassandra_run_target_names, default='')))}) }}
+       _cassandra_run_target_names | zip(query('ansible.builtin.vars', *_cassandra_run_target_names, default=''))),
+       'resume_extra': cassandra_service_resume_extra | default({})}) }}
+
+# cassandra_force, or its former name cassandra_rack_force (rolling_restart's and stop_rack's): a node operation goes on
+# with too many replicas down
+_cassandra_node_ops_force: "{{ cassandra_force | default(false) | bool or cassandra_rack_force | default(false) | bool }}"
+# a node operation (_cassandra_node_ops_operation) given another playbook's target variables: refused, its nodes are
+# --limit's (preflight's first plays: _cassandra_preflight_refused)
+_cassandra_node_ops_refused: >-
+  {{ _cassandra_node_ops_foreign_given
+     | community.cassandra.cassandra_node_ops_given(_cassandra_node_ops_operation, cluster=_cassandra_node_ops_cluster,
+                                                    command_args=_cassandra_run_command_args, limit=ansible_limit | default('')) }}
+_cassandra_node_ops_foreign: [cassandra_target_nodes, cassandra_target_dc, cassandra_target_rack, cassandra_rolling_mode]
+_cassandra_node_ops_foreign_given: "{{ dict(_cassandra_node_ops_foreign | zip(query('ansible.builtin.vars', *_cassandra_node_ops_foreign, default=''))) }}"
+_cassandra_node_ops_cluster: "{{ lookup('community.cassandra.cassandra_hosts', errors='ignore') }}"
+
+# the options a node operation's command repeats (stop_nodes, restart_nodes: a resume, a no to the question): its
+# parallelism, cassandra_force, cassandra_reboot
+_cassandra_node_ops_extra: >-
+  {{ (_cassandra_node_ops_batches | default({})).extra | default({})
+     | combine({'cassandra_force': 'true'} if _cassandra_node_ops_force | bool else {})
+     | combine({'cassandra_reboot': 'true'} if cassandra_reboot | default(false) | bool else {}) }}
 
 # The screens of long operations (screen.yml: session=) warn when the
 # controller's shell is not inside tmux or screen (a lost SSH session would stop the run)
@@ -97,6 +120,9 @@ _cassandra_playbook_variables: [cassandra_hosts, cassandra_target_nodes, cassand
                                 cassandra_add_node_reset, cassandra_replace_node_reset, cassandra_create_cluster_reset,
                                 cassandra_create_cluster_reset_confirm, cassandra_allow_unknown_variables,
                                 cassandra_storage_mode_running,
+                                # start_nodes', stop_nodes' and restart_nodes' options (their header)
+                                cassandra_parallel, cassandra_force, cassandra_reboot, cassandra_crash_checked,
+                                cassandra_gc_grace_checked,
                                 # status's option (its header)
                                 status_resolve_ip,
                                 # import_cluster's and help's options (their header)
@@ -118,3 +144,9 @@ _cassandra_storage_mode_cql_host: >-
 _cassandra_storage_mode_cql_ssl: >-
   {{ cassandra_client_encryption_enabled | default(false) | bool
      and not cassandra_client_encryption_optional | default('') | string | lower == 'true' }}
+
+# system.log's dir: cassandra_log_system_dir when it is a path (logback.xml's, its XML escapes undone), else the
+# log dir (${cassandra.logdir}: cassandra_log_dir); as storage_mode_read.yml reads it
+_cassandra_system_log_dir: >-
+  {{ (cassandra_log_system_dir | replace('&lt;', '<') | replace('&amp;', '&'))
+     if cassandra_log_system_dir | default('') is match('/') else cassandra_log_dir | default('/var/log/cassandra', true) }}

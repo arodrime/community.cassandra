@@ -1,0 +1,122 @@
+---
+# The plan of stop_nodes and restart_nodes, on the play's nodes (the cluster's nodes --limit keeps), after the
+# preflight: the batches (cassandra_parallel), the ring and the keyspaces' replication read once, whether each batch
+# may go down (stop_nodes: the whole target, its nodes staying down), refused before anything changes unless
+# cassandra_force; then the screen, a question only with cassandra_parallel=all, and the group the next play runs on,
+# in the batches' order. _cassandra_node_ops_operation: stop_nodes or restart_nodes. The rules:
+# plugins/filter/cassandra_node_ops.py.
+- name: Work out the batches
+  ansible.builtin.set_fact:
+    _cassandra_node_ops_batches: >-
+      {{ _targets | community.cassandra.cassandra_node_batches(_targets | community.cassandra.cassandra_host_racks(hostvars),
+                                                               **_given) }}
+  run_once: true
+  vars:
+    _targets: "{{ query('community.cassandra.cassandra_nodes') | select('in', ansible_play_hosts_all) | list }}"
+    _given:
+      parallel: "{{ cassandra_parallel | default('one') }}"
+      operation: "{{ _cassandra_node_ops_operation }}"
+      cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
+      command_args: "{{ _cassandra_run_command_args }}"
+      hosts: "{{ query('community.cassandra.cassandra_nodes') }}"
+      limit: "{{ ansible_limit | default('') }}"
+
+- name: Refuse a parallelism not known
+  ansible.builtin.fail:
+    msg: "{{ _cassandra_node_ops_batches.refusal | join(_nl) }}"
+  run_once: true
+  when: _cassandra_node_ops_batches.refusal | length > 0
+  vars:
+    cassandra_output: true  # a verdict: its msg as is (ops callback)
+    _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+
+# the play's nodes first (they run Cassandra), then the others, until one answers
+- name: Start the ring read
+  ansible.builtin.set_fact:
+    _cassandra_ring_found: {}
+  run_once: true
+
+- name: Read the ring and the keyspaces' replication
+  ansible.builtin.include_tasks: ring_read.yml
+  loop: >-
+    {{ ansible_play_hosts + query('community.cassandra.cassandra_nodes') | reject('in', ansible_play_hosts) | list }}
+  loop_control:
+    loop_var: _cassandra_ring_candidate
+  when: inventory_hostname == ansible_play_hosts | first
+  vars:
+    _cassandra_ring_replication: true
+
+- name: Work out the plan
+  ansible.builtin.set_fact:
+    _cassandra_node_ops_plan: >-
+      {{ _b.batches | community.cassandra.cassandra_down_plan(
+           _ring.keyspaces | default({}), _ring.status | default({}),
+           query('community.cassandra.cassandra_nodes') | community.cassandra.cassandra_ring_addresses(hostvars),
+           **_context) }}
+  run_once: true
+  vars:
+    _b: "{{ _cassandra_node_ops_batches }}"
+    _ring: "{{ hostvars[ansible_play_hosts | first]._cassandra_ring_found | default({}) }}"
+    # what the plan is judged with (cassandra_down_plan's arguments)
+    _context:
+      operation: "{{ _cassandra_node_ops_operation }}"
+      parallel: "{{ cassandra_parallel | default('one') }}"
+      how: "{{ _b.how }}"
+      scope: "{{ _b.scope }}"
+      # (cassandra_rack_force: its former name, rolling_restart's and stop_rack's)
+      force: "{{ cassandra_force | default(false) | bool or cassandra_rack_force | default(false) | bool }}"
+      reboot: "{{ cassandra_reboot | default(false) }}"
+      resume: "{{ cassandra_rolling_resume | default(false) }}"
+      keyspaces_read: "{{ _ring.replication_read | default(false) }}"
+      seen_from: "{{ _ring.from | default('') }}"
+      asked: "{{ ansible_play_hosts + query('community.cassandra.cassandra_nodes') | reject('in', ansible_play_hosts) | list }}"
+      names: "{{ query('community.cassandra.cassandra_nodes') | community.cassandra.cassandra_host_addresses(hostvars) }}"
+      seeds: >-
+        {{ query('community.cassandra.cassandra_nodes') | select('in', ansible_play_hosts) | map('extract', hostvars)
+           | selectattr('_cassandra_service_is_seed', 'defined') | selectattr('_cassandra_service_is_seed')
+           | map(attribute='inventory_hostname') | list }}
+      hosts: "{{ query('community.cassandra.cassandra_nodes') }}"
+      cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
+      command_args: "{{ _cassandra_run_command_args }}"
+      limit: "{{ ansible_limit | default('') }}"
+
+- name: Refuse the run
+  ansible.builtin.fail:
+    msg: "{{ _cassandra_node_ops_plan.refusal | join(_nl) }}"
+  run_once: true
+  when: _cassandra_node_ops_plan.refusal | length > 0
+  vars:
+    cassandra_output: true  # a verdict: its msg as is (ops callback)
+    _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+
+- name: Say there is nothing to do
+  ansible.builtin.debug:
+    msg: "NOTHING TO DO  {{ _cassandra_node_ops_operation }}  {{ _cluster }}: every node of the run is already down"
+  run_once: true
+  when: _cassandra_node_ops_plan.batches | length == 0
+  vars:
+    cassandra_output: true
+    cassandra_output_gap: true  # a block of its own (ops callback)
+    _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
+
+# asks only with cassandra_parallel=all (cassandra_operation_confirm: false, or --check, asks nothing)
+- name: Show the plan and confirm the run
+  ansible.builtin.include_tasks: screen.yml
+  when: _cassandra_node_ops_plan.batches | length > 0
+  vars:
+    cassandra_screen: "{{ _cassandra_node_ops_plan.screen }}"
+    cassandra_screen_question: "{{ _cassandra_node_ops_plan.question }}"
+    cassandra_screen_session_warning: true
+    # the way out of a no: this run's command again
+    _cassandra_confirm_again: >-
+      {{ _cassandra_node_ops_operation | community.cassandra.cassandra_command(
+           extra=_cassandra_node_ops_extra, limit=ansible_limit | default(''), **_cassandra_run_command_args) }}
+
+# what the next play runs on: the nodes, in their batches' order (each batch's size: its serial)
+- name: Note the nodes in their order
+  ansible.builtin.add_host:
+    name: "{{ item }}"
+    groups: cassandra_node_ops_order
+  loop: "{{ _cassandra_node_ops_plan.batches | flatten }}"
+  run_once: true
+  changed_when: false

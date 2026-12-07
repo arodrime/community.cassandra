@@ -236,7 +236,8 @@ PROGRESS_COLOR = "cyan"  # the progress, phase and NOTE lines (option progress_c
 # - the operations with a plan: its title is the operation in capitals ("ADD NODE  node4 into dc1 of my_cluster");
 _OPERATIONS = ("add_node", "replace_node", "decommission_node", "remove_dead_node", "reset_node", "move_node", "stop_rack",
                "start_rack", "change_seeds", "apply_config", "update_java", "sync_clocks", "add_datacenter",
-               "remove_datacenter", "create_cluster", "upgrade", "cleanup", "topology", "rolling_restart", "rolling_reboot")
+               "remove_datacenter", "create_cluster", "upgrade", "cleanup", "topology", "rolling_restart", "rolling_reboot",
+               "start_nodes", "stop_nodes", "restart_nodes")
 # - the other first words of a plan or a screen ("REFUSED  topology ..."; import_cluster's "IMPORT prod ..." apart;
 #   drift's "DRIFT  prod  24 nodes  in sync");
 _SCREEN_HEADS = ("PLAN", "REFUSED", "READY", "NOTHING TO DO", "DRIFT")
