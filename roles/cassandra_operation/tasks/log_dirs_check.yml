@@ -19,10 +19,13 @@
     cassandra_config_reload_seeds: false
     cassandra_change_report_dir: ""
     _cassandra_config_no_restart_warning: true
+    _cassandra_config_no_newsize_warning: true  # (said by the run's write, or the preflight phase's preview)
     _cassandra_config_quiet: true
     _cassandra_change_report_quiet: true
     _cassandra_config_log_dirs_refuse: false  # (refused or warned below, once for the cluster)
     _cassandra_config_target_preview: "{{ _cassandra_log_dirs_target | default(false) }}"
+    # (the playbook's own guard checked the nodes it restarts; the plan's would check every node of the play)
+    _cassandra_config_storage_mode_checked: true
   when: inventory_hostname in _cassandra_log_dirs_hosts
 
 - name: Refuse log dirs Cassandra cannot write in

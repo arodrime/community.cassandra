@@ -57,14 +57,17 @@
       ansible.builtin.import_tasks: compare.yml
 
     # (its restart, by the run or later, would take it back: Cassandra starts with the earlier mode, or not at all;
-    # or more than one step ahead, CASSANDRA_4 to NONE)
+    # or more than one step ahead, CASSANDRA_4 to NONE). _cassandra_config_storage_mode_checked: the playbook's own
+    # guard checked the nodes it restarts (log_dirs_check.yml's look: not every node of the play)
     - name: Refuse a storage_compatibility_mode before the one Cassandra runs, or two steps after it
       ansible.builtin.include_role:
         name: community.cassandra.cassandra_operation
         tasks_from: storage_mode_guard.yml
       vars:
         _cassandra_storage_mode_written: true  # the inventory's mode, written then restarted with
-      when: cassandra_version == '50x'
+      when:
+        - cassandra_version == '50x'
+        - not _cassandra_config_storage_mode_checked | default(false) | bool
 
     - name: List what to change
       ansible.builtin.import_tasks: changes.yml
