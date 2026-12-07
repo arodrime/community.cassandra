@@ -76,8 +76,8 @@ def cassandra_failure_cause(result, task=""):
             "repository" if len(repos) == 1 else "repositories", ", ".join("'%s'" % r for r in repos))
         return "%s: %s" % (task, cause) if task else cause
     refusal = _refusal(result)
-    lines = [refusal[2]] if refusal and refusal[2] else [line.strip() for line in _text(result).splitlines()
-                                                          if line.strip()]
+    said = [line.strip() for line in _text(result).splitlines() if line.strip()]
+    lines = [refusal[2]] if refusal and refusal[2] else said
     line = "%s: %s" % (task, lines[0] if lines else "failed") if task else (lines[0] if lines else "failed")
     return line if len(line) <= _WIDTH else line[:_WIDTH - 3].rstrip() + "..."
 

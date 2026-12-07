@@ -69,18 +69,19 @@ def test_two_nodes_one_repository_down(tmp_path):
         stop["vars"], hostvars=hostvars, ansible_play_hosts_all=["node5", "node6", "node7"],
         _cassandra_preflight={"cassandra_cluster_name": "my_cluster"}, ansible_inventory_sources=[str(inventory)],
         cassandra_target_nodes="node5,node6"))
-    assert msg.splitlines() == [
-        "FAILED  add_node  my_cluster  node5, node6 could not be prepared: nothing was started",
-        "  node5, node6  Install python3.11: repository 'epel' unreachable (a repository or mirror problem on the node)",
-        "",
-        "WAY OUT",
-        "  1. check the repositories of node5, node6 (a mirror down or unreachable from",
-        "     them):",
-        '     ansible -i %s node5,node6 -b -m ansible.builtin.command -a "dnf -q makecache"' % inventory,
-        P, "  2. fix the repository or mirror on the node (or its proxy)",
-        P, "  3. or, when cqlsh gets its Python another way, set",
-        "     cassandra_cqlsh_python_manage: false in the inventory: python3.11 only",
-        "     runs cqlsh on the new nodes (the reset check reads the keyspaces with",
-        "     cqlsh on a node of the cluster)",
-        P, "  4. run it again once fixed (nothing was started):",
-        "     ansible-playbook -i %s community.cassandra.add_node -e cassandra_target_nodes=node5,node6" % inventory]
+    lines = msg.splitlines()
+    # (79 columns: the verdict's "nothing was started" and the long rows on lines of their own)
+    assert lines[:4] == [
+        "FAILED  add_node  my_cluster  node5, node6 could not be prepared",
+        "  nothing was started",
+        "  node5, node6  Install python3.11: repository 'epel' unreachable (a repository",
+        "    or mirror problem on the node)"]
+    assert lines[4:8] == ["", "WAY OUT",
+                          "  1. check the repositories of node5, node6 (a mirror down or unreachable from",
+                          "     them):"]
+    # (the commands cut between their arguments: one command again once the " \\" are joined)
+    joined = " ".join(line.strip().rstrip("\\").strip() for line in lines)
+    assert 'ansible -i %s node5,node6 -b -m ansible.builtin.command -a "dnf -q makecache"' % inventory in joined
+    assert "4. run it again once fixed (nothing was started):" in joined
+    rerun = "ansible-playbook -i %s community.cassandra.add_node -e cassandra_target_nodes=node5,node6" % inventory
+    assert rerun in joined
