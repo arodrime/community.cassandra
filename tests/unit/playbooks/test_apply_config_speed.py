@@ -40,6 +40,7 @@ TASKS_MAX = 2100  # +34: apply_config gate (cassandra_config plan, checks once, 
 # +10: the users and groups Cassandra runs with (accounts_read.yml read and worked out, accounts.yml's stop, notes and
 # creates, the preflight's read and refusal)
 # +3: the preflight's WARNING of an id a node keeps; cassandra_axonops reads the memberships, stops on a directory's
+# group
 # +1: the log dirs Cassandra cannot write in, warned where the run leaves logback.xml as it is (plan.yml)
 # +1 (rc6): cassandra_config's refusal of a log dir Cassandra cannot write in; -1: compare.yml's two stops on its
 # answer merged (apply_config's once for the cluster: in its refusal of what a source does not give, no task)
