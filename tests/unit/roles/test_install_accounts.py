@@ -569,8 +569,8 @@ def test_the_agent_off_skips_its_role_and_its_account_read(tmp_path):
              "roles": [{"role": "community.cassandra.cassandra_axonops",
                         "when": "cassandra_axonops_enabled | default(false) | bool"}]}]
     (tmp_path / "play.yml").write_text(yaml.safe_dump(play))
-    rc, out = run_playbook(["-i", "localhost,"] + LOCAL + [str(tmp_path / "play.yml"),
-                                                           "-e", "cassandra_axonops_enabled=false"], cwd=tmp_path)
+    # the role's default off, as in create_cluster (an -e would beat the include's task var and hide the bug)
+    rc, out = run_playbook(["-i", "localhost,"] + LOCAL + [str(tmp_path / "play.yml")], cwd=tmp_path)
     assert rc == 0, out
     assert "undefined" not in out
     task = find_task(load_tasks(os.path.join(TOP, "roles", "cassandra_axonops", "tasks", "main.yml")),
