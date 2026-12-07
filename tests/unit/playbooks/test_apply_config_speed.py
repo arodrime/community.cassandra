@@ -26,7 +26,7 @@ FACTS_LEFT = {
 FACTS_MODULES = ("ansible.builtin.package_facts", "ansible.builtin.service_facts", "package_facts", "service_facts")
 # the tasks of the playbooks and roles (each task of a block, the block not counted): a task more costs every node
 # a build of its variables, run or skipped. Raise it with the reason in the commit, or lower it
-TASKS_MAX = 2099  # +34: apply_config gate (cassandra_config plan, checks once, users' files), apply_only; +1: plan.yml type check
+TASKS_MAX = 2100  # +34: apply_config gate (cassandra_config plan, checks once, users' files), apply_only; +1: plan.yml type check
 # +3: the package files the source does not give (noted and stopped in packages.yml, refused by apply_config)
 # +4: dsbulk, the exporter's jar, a Java tarball, a release the source does not give, noted by apply_config's compare
 # +6: what Cassandra needs besides Java (needs.yml: noted under check mode, the dnf module checked, its stop)
@@ -40,6 +40,7 @@ TASKS_MAX = 2099  # +34: apply_config gate (cassandra_config plan, checks once, 
 # +10: the users and groups Cassandra runs with (accounts_read.yml read and worked out, accounts.yml's stop, notes and
 # creates, the preflight's read and refusal)
 # +3: the preflight's WARNING of an id a node keeps; cassandra_axonops reads the memberships, stops on a directory's
+# +1: the log dirs Cassandra cannot write in, warned where the run leaves logback.xml as it is (plan.yml)
 # +1 (rc6): cassandra_config's refusal of a log dir Cassandra cannot write in; -1: compare.yml's two stops on its
 # answer merged (apply_config's once for the cluster: in its refusal of what a source does not give, no task)
 

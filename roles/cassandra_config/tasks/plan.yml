@@ -53,25 +53,6 @@
     - name: Tell whether the node is blank
       ansible.builtin.import_tasks: node_state.yml
 
-    # (logback creates a missing one as the account Cassandra runs as; when it cannot, the file's events are lost
-    # and Cassandra starts all the same). --check too: refused before the run writes. _cassandra_config_log_dirs_refuse
-    # false: noted only (apply_config's compare: refused once for the cluster after it, drift says it; change_seeds'
-    # look, its seeds applied; upgrade's node, stopped, its preflight phase refusing it; apply_config's window and
-    # update_java's node, after their change)
-    - name: Refuse log dirs Cassandra cannot write in
-      ansible.builtin.fail:
-        msg: "{{ ('cassandra_config  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
-      when:
-        - _cassandra_config_log_dirs_unwritable | length > 0
-        - _cassandra_config_log_dirs_refuse | default(true) | bool
-      vars:
-        cassandra_output: true  # a verdict: its msg as is (ops callback)
-        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
-        _said: >-
-          {{ _cassandra_config_log_dirs_unwritable
-             | community.cassandra.cassandra_log_dirs_refused(inventory_hostname, _cassandra_config_perm_settings.user,
-                                                              _cassandra_config_perm_settings.user_group) }}
-
     - name: Compare the new files with the live ones
       ansible.builtin.import_tasks: compare.yml
 
@@ -87,6 +68,41 @@
 
     - name: List what to change
       ansible.builtin.import_tasks: changes.yml
+
+    # (logback creates a missing one as the account Cassandra runs as; when it cannot, the file's events are lost
+    # and Cassandra starts all the same). Refused where the run changes logback.xml, or on a blank node (its first start), --check too,
+    # before the run writes; else a WARNING (the file stays as it is). _cassandra_config_log_dirs_refuse false: noted
+    # only (apply_config's compare: refused once for the cluster after it, or warned in its plan, drift says it;
+    # change_seeds' look, its seeds applied; upgrade's node, stopped, its preflight phase refusing it; apply_config's
+    # window and update_java's node, after their change)
+    - name: Refuse log dirs Cassandra cannot write in
+      ansible.builtin.fail:
+        msg: "{{ ('cassandra_config  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+      when:
+        - _cassandra_config_log_dirs_unwritable | length > 0
+        - _cassandra_config_log_dirs_refuse | default(true) | bool
+        - "'logback.xml' in _cassandra_config_changes or not _cassandra_config_initialized | bool"
+      vars:
+        cassandra_output: true  # a verdict: its msg as is (ops callback)
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+        _said: >-
+          {{ _cassandra_config_log_dirs_unwritable
+             | community.cassandra.cassandra_log_dirs_refused(inventory_hostname, _cassandra_config_perm_settings.user,
+                                                              _cassandra_config_perm_settings.user_group) }}
+
+    - name: Warn of log dirs Cassandra cannot write in, logback.xml left as it is
+      ansible.builtin.debug:
+        msg: >-
+          {{ _cassandra_config_log_dirs_unwritable
+             | community.cassandra.cassandra_log_dirs_warning(where=inventory_hostname, node=inventory_hostname)
+             | join(_nl) }}
+      when:
+        - _cassandra_config_log_dirs_unwritable | length > 0
+        - _cassandra_config_log_dirs_refuse | default(true) | bool
+        - "'logback.xml' not in _cassandra_config_changes and _cassandra_config_initialized | bool"
+      vars:
+        cassandra_output: true  # an operator message: its msg as is (ops callback)
+        _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
 
     # (included only with JMX users, cqlsh credentials or JMX TLS: a task skipped costs each node a build of its
     # variables)

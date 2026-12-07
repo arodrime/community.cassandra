@@ -9,7 +9,10 @@ cassandra_log_dirs_to_read: those, the dirs the role creates in this run -> the 
 cassandra_log_dirs_unwritable: those, the node's answers -> the dirs that account cannot write in.
 cassandra_log_dirs_refused: those, the node, the account -> the lines of the role's stop, the way out last.
 cassandra_log_dirs_stop: the nodes, their hostvars -> the lines of apply_config's stop, once for the cluster: the
-    nodes grouped by what they have.
+    nodes whose logback.xml the run changes, grouped by what they have.
+cassandra_log_dirs_noted: the nodes, their hostvars -> their dirs, the ones refused and warned apart (drift's).
+cassandra_log_dirs_warning: those dirs on a node whose logback.xml the run leaves as it is -> the lines of a WARNING
+    (refused only in a run that changes logback.xml).
 """
 
 from __future__ import absolute_import, division, print_function
@@ -19,6 +22,8 @@ import posixpath
 import re
 import shlex
 
+from ansible.module_utils.parsing.convert_bool import boolean
+
 from ansible_collections.community.cassandra.plugins.filter.cassandra_permissions import SYSTEM_DIRS
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_output as out
 
@@ -27,6 +32,7 @@ FILES = {"cassandra_log_audit_dir": "audit.log", "cassandra_log_system_dir": "sy
          "cassandra_log_debug_dir": "debug.log"}
 LOG_DIR = "${cassandra.logdir}"
 COMMAND_WIDTH = 72  # a command of the way out, on one line at most (under its 7 columns of indent)
+WARNING_WIDTH = 70  # a WARNING's next lines at most (under its 9 columns of "WARNING  ")
 # an absolute path, no shell or logback expansion left in it (role's _cassandra_config_plain_path)
 PLAIN = re.compile(r"/[^$`]*$")
 
@@ -123,11 +129,14 @@ def log_dir_what(entry, user):
                           else "missing, %s cannot create it in %s" % (user, entry["tried"]))
 
 
-def log_dir_lost(found):
+def log_dir_lost(found, now=False):
     """What it does to the log files of those dirs, in a line: "Cassandra would not write audit.log there: its events
-    would be lost"."""
+    would be lost"; now: with the logback.xml the node has ("Cassandra cannot open audit.log there: its events are
+    lost")."""
     files = _files(found)
     named = " and ".join([", ".join(files[:-1]), files[-1]] if len(files) > 1 else files)
+    if now:
+        return "Cassandra cannot open %s there: %s events are lost" % (named, "its" if len(files) == 1 else "their")
     return "Cassandra would not write %s there: %s events would be lost" % (
         named, "its" if len(files) == 1 else "their")
 
@@ -162,44 +171,48 @@ def log_dir_commands(found, user, group, width=None):
                if there else []))
 
 
-def log_dir_restart(found):
+def log_dir_restart(found, warned=False):
     """The way out's last line: a running Cassandra whose logback.xml is not rewritten (logback rereads a changed one,
-    its scan) opens the files again only when it starts."""
-    return "A running Cassandra whose logback.xml stays as it is writes %s there only after its next restart." % (
-        " and ".join(_files(found)))
+    its scan) opens the files again only when it starts; warned: its logback.xml left as it is (said already)."""
+    return "A running Cassandra %swrites %s there only after its next restart." % (
+        "" if warned else "whose logback.xml stays as it is ", " and ".join(_files(found)))
 
 
-def _refusal(groups):
+def _refusal(groups, warned=False, width=COMMAND_WIDTH):
     """groups: [(found, nodes, where, user, group)]: the dirs a set of nodes has (nodes: said in the way out; where:
     after each fact, "" when the stop's head names the node) -> the stop's lines: the facts, what is lost, the way
-    out (make each a dir of its account, a path that is no dir set to another; or set the variables), the restart."""
+    out (make each a dir of its account, a path that is no dir set to another; or set the variables), the restart.
+    warned: a WARNING's lines instead (logback.xml left as it is: its events lost now, nothing to run again);
+    width: a command's line at most."""
     found = [entry for group in groups for entry in group[0]]
     variables = _unique(entry["variable"] for entry in found)
     users = _unique(group[3] for group in groups)
     account = users[0] if len(users) == 1 else "its account"
+    then = "" if warned else ", then run again"
     facts = [line for f, dummy, where, user, dummy2 in groups for line in log_dir_facts(f, user, where)]
-    set_them = "set %s to %s %s can write in, then run again." % (
-        " and ".join(variables), "a dir" if len(variables) == 1 else "dirs", account)
-    width = COMMAND_WIDTH if len(groups) == 1 else COMMAND_WIDTH - 2  # (several: under their nodes, 2 more)
+    facts += [log_dir_lost(found, now=warned) + "."]
+    if warned:
+        facts.append("Not refused: this run leaves logback.xml as it is.")
+    set_them = "set %s to %s %s can write in%s." % (
+        " and ".join(variables), "a dir" if len(variables) == 1 else "dirs", account, then)
+    width = width if len(groups) == 1 else width - 2  # (several: under their nodes, 2 more)
     made = [(nodes, log_dir_commands(f, user, group, width)) for f, nodes, dummy, user, group in groups]
     made = [(nodes, commands) for nodes, commands in made if commands]
     if not made:
-        return facts + [log_dir_lost(found) + ".", "WAY OUT  " + set_them[0].upper() + set_them[1:],
-                        log_dir_restart(found)]
+        return facts + ["WAY OUT  " + set_them[0].upper() + set_them[1:], log_dir_restart(found, warned)]
     no_dirs = _unique(entry["variable"] for entry in found if not _to_make(entry))
     one = len(_unique(entry["path"] for entry in found if _to_make(entry))) == 1
     if len(made) == 1:
-        steps = ["  1. Make %s a dir of %s on %s, then run again:" % ("it" if one else "each", account, made[0][0])]
+        steps = ["  1. Make %s a dir of %s on %s%s:" % ("it" if one else "each", account, made[0][0], then)]
         steps += ["     " + command for command in made[0][1]]
     else:
-        steps = ["  1. Make each a dir of %s on its nodes, then run again:" % account]
+        steps = ["  1. Make each a dir of %s on its nodes%s:" % (account, then)]
         for nodes, commands in made:
             steps += ["     on %s:" % nodes] + ["       " + command for command in commands]
     if no_dirs:
         steps.append("     and set %s to %s %s can write in" % (
             " and ".join(no_dirs), "a dir" if len(no_dirs) == 1 else "dirs", account))
-    return (facts + [log_dir_lost(found) + ".", "WAY OUT  Choose one:"] + steps
-            + ["  2. Or " + set_them, log_dir_restart(found)])
+    return facts + ["WAY OUT  Choose one:"] + steps + ["  2. Or " + set_them, log_dir_restart(found, warned)]
 
 
 def cassandra_log_dirs_refused(found, node, user, group):
@@ -209,14 +222,51 @@ def cassandra_log_dirs_refused(found, node, user, group):
     return _refusal([(found, node, "", user, group)]) if found else []
 
 
+def changes_logback(variables):
+    """A node's variables -> whether the run changes its logback.xml (cassandra_config's plan:
+    _cassandra_config_changes), or the node is blank (its first start reads it: _cassandra_config_initialized false):
+    only then are its log dirs refused, else warned."""
+    variables = variables or {}
+    return ("logback.xml" in (variables.get("_cassandra_config_changes") or [])
+            or not boolean(variables.get("_cassandra_config_initialized", True), strict=False))
+
+
+def cassandra_log_dirs_warning(found, where="these nodes", node=""):
+    """The dirs the account cannot write in (cassandra_log_dirs_unwritable's) on a node whose logback.xml the run
+    leaves as it is -> the lines of a WARNING (not refused: logback.xml is not changed), the first one marked, the
+    others indented 2 and within WARNING_WIDTH (a plan's warning puts them under its text, 9 columns: 79 there);
+    where: the nodes the way out names; node: named at the head. [] when there are none."""
+    if not found:
+        return []
+    user, group = str(found[0].get("user", "cassandra")), str(found[0].get("group", "cassandra"))
+    head = "%s of logback.xml Cassandra cannot write in" % ("a dir" if len(found) == 1 else "dirs")
+    said = _refusal([(found, where, "", user, group)], warned=True, width=WARNING_WIDTH - 7)
+    return ["WARNING  " + ("%s: " % node if node else "") + head] + out.fit(["  " + line for line in said],
+                                                                              WARNING_WIDTH)
+
+
+def cassandra_log_dirs_noted(nodes, hostvars):
+    """The nodes, their hostvars after apply_config's compare -> {all, refused: the nodes whose logback.xml it changes
+    (refused), warned: the others}, each {node: its log dirs the account cannot write in} (drift's)."""
+    found = {"all": {}, "refused": {}, "warned": {}}
+    for node in nodes or []:
+        mine = hostvars.get(node) or {}
+        dirs = mine.get("_cassandra_config_log_dirs_unwritable") or []
+        if dirs:
+            found["all"][node] = dirs
+            found["refused" if changes_logback(mine) else "warned"][node] = dirs
+    return found
+
+
 def cassandra_log_dirs_stop(nodes, hostvars):
     """The nodes, their hostvars (_cassandra_config_log_dirs_unwritable, noted by apply_config's compare) -> the
-    lines of apply_config's stop, once for the cluster: the nodes that have the same dirs, and account, grouped
-    (node1..node3), each fact said with its nodes, one way out. [] when there are none."""
+    lines of apply_config's stop, once for the cluster: the nodes whose logback.xml the run changes (the others:
+    cassandra_log_dirs_warning) that have the same dirs, and account, grouped (node1..node3), each fact said with its
+    nodes, one way out. [] when there are none."""
     groups, order = {}, []
     for node in nodes or []:
         found = (hostvars.get(node) or {}).get("_cassandra_config_log_dirs_unwritable") or []
-        if found:
+        if found and changes_logback(hostvars.get(node)):
             key = repr([sorted(entry.items()) for entry in found])
             if key not in groups:
                 order.append(key)
@@ -235,8 +285,10 @@ class FilterModule(object):
     def filters(self):
         return {
             "cassandra_log_dirs": cassandra_log_dirs,
+            "cassandra_log_dirs_noted": cassandra_log_dirs_noted,
             "cassandra_log_dirs_refused": cassandra_log_dirs_refused,
             "cassandra_log_dirs_stop": cassandra_log_dirs_stop,
             "cassandra_log_dirs_to_read": cassandra_log_dirs_to_read,
             "cassandra_log_dirs_unwritable": cassandra_log_dirs_unwritable,
+            "cassandra_log_dirs_warning": cassandra_log_dirs_warning,
         }

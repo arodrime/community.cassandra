@@ -1688,7 +1688,8 @@ argument_specs:
         - 'The log dir''s C(audit/) by default (C(${cassandra.logdir}), the dir Cassandra gives logback), or a path of
           its own, e.g. C(/data/audit). Not C(cassandra.yaml)''s C(audit_logs_dir) (O(cassandra_audit_logs_dir)).'
         - 'Checked on each node, these three dirs alike: the account Cassandra runs as must be able to write in it, or,
-          when missing, to create it (logback makes it); else the role refuses to write the config (drift says it).'
+          when missing, to create it (logback makes it); else the role refuses a run that changes C(logback.xml), and
+          warns in one that leaves it as it is (drift says it).'
       cassandra_log_system_dir:
         type: str
         default: ${cassandra.logdir}

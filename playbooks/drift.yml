@@ -164,10 +164,13 @@
       {{ _nodes | map('extract', hostvars) | selectattr('_cassandra_apply_config_stops', 'defined')
          | map(attribute='_cassandra_apply_config_stops') | first | default([]) }}
     # a stop of apply_config after its compare: what a source does not give (a file to install, a release), a log dir
-    # Cassandra cannot write in
+    # Cassandra cannot write in where it changes logback.xml; its warning of one elsewhere (not in sync either)
     _refused: >-
       {{ _nodes | community.cassandra.cassandra_source_missing_stop(hostvars)
-         + _logs | community.cassandra.cassandra_drift_log_dirs_stop(_cassandra_drift_values | default({})) }}
+         + _logs.refused | community.cassandra.cassandra_drift_log_dirs_stop(_cassandra_drift_values | default({})) }}
+    _warned: >-
+      {{ _logs.warned | community.cassandra.cassandra_drift_log_dirs_stop(_cassandra_drift_values | default({}),
+                                                                          warned=true) }}
     # what WORTH A LOOK reads on each node, its lines as printed (the nodes read only; given as none when the nodes
     # were not read: the settings only)
     _reads: >-
@@ -176,18 +179,15 @@
       {%-   set _ = out.update({h: hostvars[h].cassandra_drift_os.stdout_lines}) -%}
       {%- endfor -%}
       {{ out }}
-    # the log dirs of logback.xml Cassandra cannot write in, noted by the compare (apply_config refuses them)
-    _logs: >-
-      {%- set out = {} -%}
-      {%- for h in _nodes if hostvars[h]._cassandra_config_log_dirs_unwritable | default([]) -%}
-      {%-   set _ = out.update({h: hostvars[h]._cassandra_config_log_dirs_unwritable}) -%}
-      {%- endfor -%}
-      {{ out }}
+    # the log dirs of logback.xml Cassandra cannot write in, noted by the compare: {all, refused: where apply_config
+    # changes logback.xml, warned: elsewhere}, each {node: its dirs}
+    _logs: "{{ _nodes | community.cassandra.cassandra_log_dirs_noted(hostvars) }}"
     _command: "{{ 'apply_config' | community.cassandra.cassandra_command(extra=['--check', '--diff'], **_args) }}"
     _dash: "\u2014"
     # (the report's counts said by the filter, then the nodes')
     _verdict: >-
-      {{ [_cassandra_drift_report.said, _sync | community.cassandra.cassandra_drift_verdict(_stops, _compared, refused=_refused)]
+      {{ [_cassandra_drift_report.said,
+          _sync | community.cassandra.cassandra_drift_verdict(_stops, _compared, refused=_refused, warned=_warned)]
          | join(', ') }}
   tasks:
     - name: Work out the drift
@@ -195,13 +195,14 @@
         # laid out at the terminal's width on the screen, at the report's in its file
         _cassandra_drift_screen: >-
           {{ _cassandra_drift_values | community.cassandra.cassandra_drift_sections(
-               _info, _cluster, _facts, width='terminal', reads=_reads if _compared | bool else none, logs=_logs,
+               _info, _cluster, _facts, width='terminal', reads=_reads if _compared | bool else none, logs=_logs.all,
                **_args) }}
         _cassandra_drift_report: >-
           {{ _cassandra_drift_values | community.cassandra.cassandra_drift_sections(
-               _info, _cluster, _facts, reads=_reads if _compared | bool else none, logs=_logs, **_args) }}
+               _info, _cluster, _facts, reads=_reads if _compared | bool else none, logs=_logs.all, **_args) }}
         _cassandra_drift_in_sync: >-
-          {{ _sync | community.cassandra.cassandra_drift_sync(_stops, _command, refused=_refused) if _compared | bool
+          {{ _sync | community.cassandra.cassandra_drift_sync(_stops, _command, refused=_refused, warned=_warned)
+             if _compared | bool
              else ['NOT CHECKED ' ~ _dash ~ ' the nodes (-e drift_nodes=false: the inventory alone, no node contacted)'] }}
       no_log: true  # (its inputs hold secrets; its lines mask them, shown next)
 
@@ -211,7 +212,7 @@
         msg: >-
           {{ _cassandra_drift_screen | community.cassandra.cassandra_drift_screen(
                _sync, _stops, _command, _cluster, compared=_compared, details=drift_details | default(false),
-               refused=_refused) }}
+               refused=_refused, warned=_warned) }}
       vars:
         cassandra_output: true  # its lines as they are (ops callback)
 

@@ -2,10 +2,11 @@ from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
 # cassandra_config refuses, before writing anything, a dir of logback.xml (the audit file's, system.log's,
-# debug.log's) the account Cassandra runs as cannot write in, or cannot create when it is missing: logback would
-# not open the file and its events would be lost, Cassandra starting all the same. drift's compare notes it instead
-# (said in its WORTH A LOOK), as change_seeds' look (its seeds applied) and upgrade's stopped node (its preflight
-# phase refuses it).
+# debug.log's) the account Cassandra runs as cannot write in, or cannot create when it is missing, in a run that
+# changes logback.xml: logback would not open the file and its events would be lost, Cassandra starting all the
+# same. A run that leaves logback.xml as it is warns instead. drift's compare notes it (said in its WORTH A LOOK, the
+# nodes not in sync), as change_seeds' look (its seeds applied) and upgrade's stopped node (its preflight phase
+# refuses it).
 
 import os
 import pwd
@@ -13,6 +14,8 @@ import pwd
 import pytest
 import yaml
 
+from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config import cassandra_apply_config_warnings
+from ansible_collections.community.cassandra.plugins.filter.cassandra_screen import _warning as screen_warning
 from ansible_collections.community.cassandra.plugins.filter.cassandra_log_dirs import (
     cassandra_log_dirs, cassandra_log_dirs_refused, cassandra_log_dirs_to_read, cassandra_log_dirs_unwritable)
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_worth_a_look as look
@@ -30,6 +33,7 @@ TASKS = load_tasks(os.path.join(ROLE, "tasks", "main.yml"))
 with open(os.path.join(ROLE, "vars", "main.yml"), encoding="utf-8") as f:
     ROLE_VARS = yaml.safe_load(f)
 REFUSE = find_task(TASKS, "Refuse log dirs Cassandra cannot write in")
+WARN = find_task(TASKS, "Warn of log dirs Cassandra cannot write in, logback.xml left as it is")
 LOOK = find_task(TASKS, "Look for a system keyspace, and into Cassandra's directories")
 NOTE = find_task(TASKS, "Note what was found in the directories")
 AS_ROOT = os.geteuid() == 0
@@ -180,15 +184,46 @@ def test_the_stop_says_why_and_the_way_out():
 
 
 def test_refused_unless_the_caller_only_notes_it():
-    def runs(**variables):
-        variables = dict({"_cassandra_config_log_dirs_unwritable": UNWRITABLE}, **variables)
-        return all(render_with("{{ %s }}" % w, variables) is True for w in REFUSE["when"])
+    def runs(task, **variables):
+        variables = dict({"_cassandra_config_log_dirs_unwritable": UNWRITABLE, "_cassandra_config_initialized": True,
+                          "_cassandra_config_changes": ["cassandra.yaml", "logback.xml"]}, **variables)
+        return all(render_with("{{ %s }}" % w, variables) is True for w in task["when"])
 
-    # create_cluster, add_node, apply_config's compare (its real run and --check), upgrade's preview...
-    assert runs() and runs(_cassandra_config_log_dirs_refuse=True)
-    assert not runs(_cassandra_config_log_dirs_unwritable=[])
-    # drift's compare, change_seeds' look, upgrade's stopped node
-    assert not runs(_cassandra_config_log_dirs_refuse=False)
+    # create_cluster, add_node (a new node: logback.xml written), upgrade's preview...: refused where the run changes
+    # logback.xml
+    assert runs(REFUSE) and runs(REFUSE, _cassandra_config_log_dirs_refuse=True) and not runs(WARN)
+    assert not runs(REFUSE, _cassandra_config_log_dirs_unwritable=[])
+    # logback.xml left as it is: a WARNING, nothing refused
+    assert not runs(REFUSE, _cassandra_config_changes=["cassandra.yaml"])
+    assert runs(WARN, _cassandra_config_changes=["cassandra.yaml"])
+    assert not runs(WARN, _cassandra_config_changes=[], _cassandra_config_log_dirs_unwritable=[])
+    # a blank node (create_cluster, add_node): its first start reads logback.xml, refused even when it is the same
+    assert runs(REFUSE, _cassandra_config_changes=[], _cassandra_config_initialized=False)
+    assert not runs(WARN, _cassandra_config_changes=[], _cassandra_config_initialized=False)
+    # apply_config's and drift's compare, change_seeds' look, upgrade's stopped node: noted only
+    for changes in (["logback.xml"], []):
+        assert not runs(REFUSE, _cassandra_config_log_dirs_refuse=False, _cassandra_config_changes=changes)
+        assert not runs(WARN, _cassandra_config_log_dirs_refuse=False, _cassandra_config_changes=changes)
+
+
+def test_the_role_s_warning_says_the_way_out():
+    variables = {"inventory_hostname": "node1", "_nl": "\n",
+                 "_cassandra_config_log_dirs_unwritable": [dict(UNWRITABLE[0], user="cassandra", group="cassandra")]}
+    lines = render_with(WARN["ansible.builtin.debug"]["msg"], variables).split("\n")
+    assert lines == [
+        "WARNING  node1: a dir of logback.xml Cassandra cannot write in",
+        "  cassandra_log_audit_dir: /srv/audit is missing",
+        "  cassandra cannot create it: it cannot write in /srv",
+        "  Cassandra cannot open audit.log there: its events are lost.",
+        "  Not refused: this run leaves logback.xml as it is.",
+        "  WAY OUT  Choose one:",
+        "    1. Make it a dir of cassandra on node1:",
+        "       (umask 022 && install -d -o cassandra -g cassandra -m 0750 \\",
+        "         /srv/audit)",
+        "    2. Or set cassandra_log_audit_dir to a dir cassandra can write in.",
+        "  A running Cassandra writes audit.log there only after its next",
+        "    restart."]
+    assert all(len(line) <= 79 - 9 for line in lines[1:])
 
 
 def test_who_only_notes_it():
@@ -228,7 +263,7 @@ def test_drift_says_it_worth_a_look():
                              "or set cassandra_log_audit_dir to a dir cassandra can write in",
                              "a running Cassandra whose logback.xml stays as it is writes audit.log there only after its next"
                              " restart",
-                             "apply_config refuses to run until then"]
+                             "apply_config refuses a run that changes logback.xml until then"]
     found = look.findings({"n1": {}}, logs={"n1": UNWRITABLE[1:]})
     assert found[0].what == "cassandra_log_system_dir /data/logs: cassandra cannot write in it"
     assert found[0].todo[1:3] == ["chown cassandra:cassandra /data/logs", "chmod u+rwx /data/logs"]
@@ -261,7 +296,7 @@ def test_drift_says_a_path_that_is_no_dir():
     assert found[0].todo == ["set cassandra_log_debug_dir to a dir cassandra can write in",
                              "a running Cassandra whose logback.xml stays as it is writes debug.log there only after its next"
                              " restart",
-                             "apply_config refuses to run until then"]
+                             "apply_config refuses a run that changes logback.xml until then"]
     assert cassandra_drift_log_dirs_stop({"n1": [entry]}, {}) == [
         "cassandra_log_debug_dir /srv/x/debug: /srv/x is not a dir (n1)",
         "WAY OUT  set it to a dir the account Cassandra runs as can write in (WORTH A LOOK says how), then run again."]
@@ -274,11 +309,21 @@ def test_drift_passes_the_compare_s_notes():
     with open(os.path.join(TOP, "playbooks", "drift.yml"), encoding="utf-8") as f:
         drift = yaml.safe_load(f)
     play = [p for p in drift if p.get("name") == "Drift"][0]
-    logs = render_with(play["vars"]["_logs"], {"_nodes": ["n1", "n2"], "hostvars": {
-        "n1": {"_cassandra_config_log_dirs_unwritable": UNWRITABLE[:1]}, "n2": {}}})
-    assert logs == {"n1": UNWRITABLE[:1]}
+    logs = render_with(play["vars"]["_logs"], {"_nodes": ["n1", "n2", "n3"], "hostvars": {
+        "n1": {"_cassandra_config_log_dirs_unwritable": UNWRITABLE[:1], "_cassandra_config_changes": ["logback.xml"]},
+        "n2": {"_cassandra_config_log_dirs_unwritable": UNWRITABLE[1:], "_cassandra_config_changes": []}, "n3": {}}})
+    # WORTH A LOOK says both; apply_config refuses where it changes logback.xml, warns elsewhere
+    assert logs == {"all": {"n1": UNWRITABLE[:1], "n2": UNWRITABLE[1:]}, "refused": {"n1": UNWRITABLE[:1]},
+                    "warned": {"n2": UNWRITABLE[1:]}}
     work = find_task(play, "Work out the drift")["ansible.builtin.set_fact"]
-    assert "logs=_logs" in work["_cassandra_drift_screen"] and "logs=_logs" in work["_cassandra_drift_report"]
+    assert "logs=_logs.all" in work["_cassandra_drift_screen"] and "logs=_logs.all" in work["_cassandra_drift_report"]
+    variables = {"_logs": logs, "_nodes": ["n1", "n2", "n3"], "hostvars": {}, "_cassandra_drift_values": {}}
+    assert render_with(play["vars"]["_warned"], variables) == [
+        "cassandra_log_system_dir /data/logs: cassandra cannot write in it (n2)",
+        "WAY OUT  make it a dir the account Cassandra runs as can write in (WORTH A LOOK says how)."]
+    assert render_with(play["vars"]["_refused"], variables) == [
+        "cassandra_log_audit_dir /srv/audit: missing, cassandra cannot create it in /srv (n1)",
+        "WAY OUT  make it a dir the account Cassandra runs as can write in (WORTH A LOOK says how), then run again."]
 
 
 def test_the_commands_paste_as_they_are():
@@ -321,6 +366,19 @@ def test_drift_says_apply_config_would_stop():
     assert cassandra_drift_log_dirs_stop({}, {}) == []
 
 
+def test_drift_not_in_sync_where_apply_config_only_warns():
+    # logback.xml in sync, a log dir Cassandra cannot write in: not in sync, apply_config would warn, not stop
+    warned = cassandra_drift_log_dirs_stop({"n1": UNWRITABLE[1:]}, {"n1": {}}, warned=True)
+    nodes = [{"name": "n1", "compared": True}, {"name": "n2", "compared": True}]
+    lines = cassandra_drift_sync(nodes, warned=warned, screen=True)
+    assert lines[0] == "NOT IN SYNC  a log dir Cassandra cannot write in"
+    assert "  apply_config would warn (it leaves logback.xml as it is):" in lines
+    assert "  apply_config would stop before any change:" not in lines
+    assert lines[-2:] == ["    WAY OUT  make it a dir the account Cassandra runs as can write in (WORTH A",
+                          "      LOOK says how)."]
+    assert cassandra_drift_sync(nodes, screen=True)[0] == "IN SYNC"
+
+
 def test_a_cassandra_env_the_role_does_not_write_leaves_the_log_dir_unknown():
     for kept in ({"cassandra_config_keep_files": ["cassandra-env.sh"]},
                  {"cassandra_config_template_overrides": {"cassandra-env.sh": "/x/env.j2"}}):
@@ -354,8 +412,11 @@ def stop(hostvars):
 
 
 def noted(*found, **account):
+    """A node's facts after apply_config's compare: the log dirs noted; its logback.xml changed by the run unless
+    logback=False."""
     return {"_cassandra_config_log_dirs_unwritable": [dict(e, user=account.get("user", "cassandra"),
-                                                           group=account.get("group", "cassandra")) for e in found]}
+                                                           group=account.get("group", "cassandra")) for e in found],
+            "_cassandra_config_changes": ["logback.xml"] if account.get("logback", True) else ["cassandra.yaml"]}
 
 
 def test_apply_config_refuses_once_for_the_cluster():
@@ -392,6 +453,16 @@ def test_apply_config_refuses_once_for_the_cluster():
     lines = stop({"node1": noted(long), "node2": noted(UNWRITABLE[1])})
     assert "         (umask 022 && install -d -o cassandra -g cassandra -m 0750 \\" in lines
     assert all(len(line) <= 79 for line in lines)
+    # logback.xml left as it is on node2: not refused there (its warning: test_apply_config_warns_where_logback_stays)
+    lines = stop({"node1": noted(UNWRITABLE[0]), "node2": noted(UNWRITABLE[1], logback=False)})
+    assert "on node1" in lines[1] and not [line for line in lines if "node2" in line or "/data/logs" in line]
+    # a blank node (never started): refused, its first start reads logback.xml
+    blank = dict(noted(UNWRITABLE[0], logback=False), _cassandra_config_initialized=False)
+    assert "on node1" in stop({"node1": blank})[1]
+    variables = {"ansible_play_hosts": ["node1"], "hostvars": {"node1": noted(UNWRITABLE[0], logback=False)}}
+    with open(os.path.join(TOP, "playbooks", "apply_config.yml"), encoding="utf-8") as f:
+        refuse = find_task(yaml.safe_load(f), "Refuse what a source does not give, and log dirs Cassandra cannot write in")
+    assert render_with(refuse["vars"]["_logs"], variables) == []
     # nothing noted: no stop
     with open(os.path.join(TOP, "playbooks", "apply_config.yml"), encoding="utf-8") as f:
         refuse = find_task(yaml.safe_load(f), "Refuse what a source does not give, and log dirs Cassandra cannot write in")
@@ -422,3 +493,31 @@ def test_a_source_missing_and_log_dirs_in_one_stop():
 def test_no_dirs_no_lines():
     assert cassandra_log_dirs_refused([], "node1", "cassandra", "cassandra") == []
     assert cassandra_log_dirs("/srv/audit", "/srv/logs", "/srv/logs", not_written=["logback.xml"]) == []
+
+
+def test_apply_config_warns_where_logback_stays():
+    # a node whose logback.xml the run leaves as it is: its note, a WARNING of the plan, laid out as the plan does
+    with open(os.path.join(TOP, "playbooks", "apply_config.yml"), encoding="utf-8") as f:
+        note = find_task(yaml.safe_load(f), "Note what this node needs")
+    found = dict(noted(UNWRITABLE[1], logback=False), _lines_nl="\n")
+    said = render_with(note["vars"]["_log_dirs_warned"], found)
+    assert len(said) == 1 and said[0].split("\n")[:2] == [
+        "WARNING  a dir of logback.xml Cassandra cannot write in",
+        "  cassandra_log_system_dir: cassandra cannot write in /data/logs"]
+    assert render_with(note["vars"]["_log_dirs_warned"], dict(noted(UNWRITABLE[1]), _lines_nl="\n")) == []  # (refused)
+    assert render_with(note["vars"]["_log_dirs_warned"], dict(noted(logback=False), _lines_nl="\n")) == []
+    assert render_with(note["vars"]["_log_dirs_warned"], dict(found, _cassandra_config_initialized=False)) == []
+    assert "+ _log_dirs_warned" in note["ansible.builtin.set_fact"]["cassandra_apply_config_notes"]
+    text = said[0]
+    warnings = cassandra_apply_config_warnings([{"name": "node1", "notes": [text]}, {"name": "node2", "notes": [text]}],
+                                               blocks=True)
+    lines = screen_warning(warnings[0])
+    assert lines[:4] == ["WARNING  node1, node2: a dir of logback.xml Cassandra cannot write in",
+                         "           cassandra_log_system_dir: cassandra cannot write in /data/logs",
+                         "           Cassandra cannot open system.log there: its events are lost.",
+                         "           Not refused: this run leaves logback.xml as it is."]
+    assert "                chown cassandra:cassandra /data/logs" in lines
+    assert all(len(line) <= 79 for line in lines)
+    # the recap's (no plan shown): the same lines under the nodes
+    assert cassandra_apply_config_warnings([{"name": "node1", "notes": [text]}]) == [{"label": "node1",
+                                                                                      "text": text[9:]}]

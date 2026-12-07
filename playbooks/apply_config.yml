@@ -344,7 +344,8 @@
         # the changes once: in the plan of a real run (before its question), in the recap under --check
         _cassandra_config_quiet: true
         _cassandra_change_report_quiet: true
-        # (a log dir Cassandra cannot write in: noted, refused below once for the cluster; drift says it)
+        # (a log dir Cassandra cannot write in: noted, refused below once for the cluster where the run changes
+        # logback.xml, else a WARNING in the plan; drift says it)
         _cassandra_config_log_dirs_refuse: false
         # (every node of the play runs the plan: its checks once per set of values; apply_full, apply_verify: per node,
         # as before)
@@ -501,8 +502,9 @@
         - _cassandra_compared_role != 'cassandra_install' or not cassandra_apply_config_unfinished | default('')
 
     # what a source does not give (the compares above note it: a package file, dsbulk, the exporter's jar, a Java
-    # tarball, a release of the repository), and the log dirs Cassandra cannot write in (cassandra_config's plan notes
-    # them): refused before any change, --check too, in one stop; drift's compare says them in IN SYNC
+    # tarball, a release of the repository), and the log dirs Cassandra cannot write in on the nodes whose logback.xml
+    # the run changes (cassandra_config's plan notes them; the other nodes: a WARNING, their notes): refused before any
+    # change, --check too, in one stop; drift's compare says them in IN SYNC
     - name: Refuse what a source does not give, and log dirs Cassandra cannot write in
       ansible.builtin.fail:
         msg: "{{ ('apply_config  ' ~ _cluster) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
@@ -881,6 +883,7 @@
              + (['WARNING  ' ~ ([_cql_warning[0] | regex_replace('^WARNING  ' ~ (inventory_hostname | regex_escape) ~ ': ', '')]
                                 + _cql_warning[1:] | map('trim') | list) | join(_lines_nl)] if _cql_warning else [])
              + _cassandra_config_dir_notes | default([])
+             + _log_dirs_warned
              + _cassandra_disk_summary.warnings | default([]) | map('regex_replace', '^', 'WARNING  data disks: ') | list
              + (['WARNING  swap left on: what it holds would not fit easily in the memory available']
                 if _cassandra_linux_live | default(false) | bool and _cassandra_linux_before['swap|active'] | default(0) | int > 0
@@ -971,6 +974,13 @@
         # plan's warnings, the recap and the report too
         _cql_warning: "{{ cassandra_storage_mode_cql_warning | default([]) }}"
         _lines_nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+        # the log dirs Cassandra cannot write in, on a node whose logback.xml the run leaves as it is (refused after the
+        # compare where it changes it): its WARNING, a note of several lines ([] none)
+        _log_dirs_warned: >-
+          {{ [] if 'logback.xml' in _cassandra_config_changes | default([])
+                   or not _cassandra_config_initialized | default(true) | bool
+             else [_cassandra_config_log_dirs_unwritable | default([]) | community.cassandra.cassandra_log_dirs_warning
+                   | join(_lines_nl)] | select | list }}
         _unit_secret: >-
           {{ cassandra_service_environment | default({}) | community.cassandra.cassandra_unit_secret_warning(
                cassandra_service_start | default('unit'), cassandra_service_unit_manage | default(true)) }}
@@ -1761,7 +1771,7 @@
                 pre: "{{ _nodes | community.cassandra.cassandra_apply_config_happens(width='terminal', margin=2) }}"
           # the nodes' warnings, each one once (a real run: --check, which shows no plan, says the refusal in its recap)
           warnings: >-
-            {{ _nodes | community.cassandra.cassandra_apply_config_warnings
+            {{ _nodes | community.cassandra.cassandra_apply_config_warnings(blocks=true)
                + [{'label': cassandra_apply_config_no_return | default([]) | community.cassandra.cassandra_node_list,
                    'text': ('storage_compatibility_mode moves to NONE: the point of no return. Once a node runs with it,'
                             ~ ' it cannot go back to UPGRADING or CASSANDRA_4, nor to its former Cassandra version.')

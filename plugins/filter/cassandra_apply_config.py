@@ -726,10 +726,12 @@ def _view_width(width, margin=0):
     return min(_width(width, margin), VIEW_WIDTH - margin) if str(width) == "terminal" else _width(width, margin)
 
 
-def cassandra_apply_config_warnings(nodes):
+def cassandra_apply_config_warnings(nodes, blocks=False):
     """The WARNING notes of the nodes, for the plan's warnings (said there
     only, not under each node): [{label: the nodes, text}], one per text,
-    the nodes with it together, in the order they come.
+    the nodes with it together, in the order they come; blocks: a text of
+    several lines as the plan lays it out ([its first line, {pre: the
+    others as they are}], a block of its own).
     e.g. [{name: node2, notes: ["WARNING  node2's data dirs belong to root"]}, ...] -> [{label: "node2", text:
     "node2's data dirs belong to root"}]."""
     by_text, order = {}, []
@@ -742,6 +744,9 @@ def cassandra_apply_config_warnings(nodes):
                     order.append(text)
                 if str(node["name"]) not in by_text[text]:
                     by_text[text].append(str(node["name"]))
+    if blocks:
+        return [dict({"label": out.nodes(by_text[t]), "text": t.split("\n")[:1] + [{"pre": t.split("\n")[1:]}],
+                      "block": True} if "\n" in t else {"label": out.nodes(by_text[t]), "text": t}) for t in order]
     return [{"label": out.nodes(by_text[t]), "text": t} for t in order]
 
 
