@@ -656,7 +656,7 @@ def test_create_cluster_stops_every_node_on_a_refused_one():
     assert prepare["any_errors_fatal"] is True
     given = prepare["vars"]["_cassandra_refused_left"]
     left = render_with(given, {"ansible_check_mode": False})
-    assert left == "packages and OS settings applied, no config written, no node started"
+    assert left == "packages and OS settings applied, no Cassandra config, no node started"
     # (--check applied nothing: "nothing was changed", audit A1)
     assert render_with(given, {"ansible_check_mode": True}) == ""
     assert refusal(UNWRITABLE[:1], _cassandra_refused_left=left)[:2] == [

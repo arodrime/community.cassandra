@@ -569,7 +569,7 @@
             # what the run did, not "nothing was changed")
             # (--check applied nothing: "nothing was changed")
             _cassandra_refused_left: >-
-              {{ '' if ansible_check_mode else 'packages and OS settings applied, no config written, no node started' }}
+              {{ '' if ansible_check_mode else 'packages and OS settings applied, no Cassandra config, no node started' }}
 
         # The package may start it at boot: a reboot while the nodes before it bootstrap would make it
         # join out of turn. Its start (main.yml) enables it again.

@@ -154,8 +154,11 @@ def cassandra_failure_report(failures, operation="", cluster="", what="could not
     head = "  ".join(x for x in ["FAILED", operation, cluster, "%s %s" % (
         out.nodes(hosts, keep_order=True) if hosts else "the new nodes", what)] if x)
     # (too wide: what it left on a line of its own)
-    lines = ["%s: %s" % (head, nothing)] if len(head) + 2 + len(nothing) <= out.PHASE_WIDTH else [head, "  " + nothing]
-    for g in groups:
+    lines = (["%s: %s" % (head, nothing)] if len(head) + 2 + len(nothing) <= out.PHASE_WIDTH
+             else out.fit([head], out.PHASE_WIDTH) + ["  " + nothing])
+    for i, g in enumerate(groups):
+        # (a refusal's block: a blank line after it, apart from the next node's)
+        lines += [""] if i and groups[i - 1]["cause"][1] else []
         lines += out.fit(["  %s  %s" % (out.nodes(g["hosts"], keep_order=True), g["cause"][0])], out.PHASE_WIDTH)
         lines += list(g["cause"][1])  # (as the refusal laid them out, within 79 columns already)
     items = []

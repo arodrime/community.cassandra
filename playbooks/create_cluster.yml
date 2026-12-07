@@ -403,7 +403,7 @@
     # the run did, not "nothing was changed")
     # (--check applied nothing: "nothing was changed")
     _cassandra_refused_left: >-
-      {{ '' if ansible_check_mode else 'packages and OS settings applied, no config written, no node started' }}
+      {{ '' if ansible_check_mode else 'packages and OS settings applied, no Cassandra config, no node started' }}
   pre_tasks:
     # first: each node its own facts before any run_once task (ansible/ansible#87148)
     - name: Give each node its own facts

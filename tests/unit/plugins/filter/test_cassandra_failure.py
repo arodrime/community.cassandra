@@ -147,7 +147,7 @@ def test_a_refusal_s_cause_is_its_first_fact():
     # (add_node's prepare: a role's REFUSED block, its head and what the run left are not the cause)
     facts = ["axon_agent_customer_name is empty: the agent cannot register", "WAY OUT  set it, then run again"]
     task = "Refuse settings the agent cannot work with"
-    for left in ("packages and OS settings applied, no config written, no node started", ""):
+    for left in ("packages and OS settings applied, no Cassandra config, no node started", ""):
         block = cassandra_refused("cassandra_axonops  node4", facts, left=left)
         assert cassandra_failure_cause({"msg": "\n".join(block)}, task) == task + ": " + facts[0]
     # (a fact the block wrapped: whole again, audit B1)
@@ -161,7 +161,7 @@ def test_a_refusal_said_whole_with_its_own_way_out():
     facts = ["cassandra_axonops_server_host is empty: set the AxonOps server's host name or address.",
              "cassandra_axonops_org is empty: set the organisation name the AxonOps server knows.",
              "WAY OUT  set these variables (cassandra_axonops role), then run again."]
-    left = "packages and OS settings applied, no config written, no node started"
+    left = "packages and OS settings applied, no Cassandra config, no node started"
     failures = [{"host": h, "task": "Refuse settings the agent cannot work with", "family": "RedHat",
                  "result": {"msg": "\n".join(cassandra_refused("cassandra_axonops  " + h, facts, left=left))}}
                 for h in ("node4", "node5")]
@@ -189,7 +189,7 @@ def test_a_refusal_s_numbered_way_out_and_commands_kept_as_lines():
              ["  1. Make it a dir of cassandra on node4, then run again:",
               "     (umask 022 && install -d -o cassandra -g cassandra -m 0750 /srv/audit)",
               "  2. Or set cassandra_log_audit_dir to a dir cassandra can write in, then run again."]]
-    left = "packages and OS settings applied, no config written, no node started"
+    left = "packages and OS settings applied, no Cassandra config, no node started"
     block = cassandra_refused("cassandra_config  node4", facts, left=left)
     lines = cassandra_failure_report([{"host": "node4", "task": "Refuse log dirs Cassandra cannot write in",
                                        "result": {"msg": "\n".join(block)}}], operation="add_node", cluster="c",
@@ -197,3 +197,14 @@ def test_a_refusal_s_numbered_way_out_and_commands_kept_as_lines():
     assert lines[1:3] == ["  node4  refused by cassandra_config:", "  cassandra_log_audit_dir: /srv/audit is missing"]
     assert "       (umask 022 && install -d -o cassandra -g cassandra -m 0750 /srv/audit)" in lines
     assert max(len(line) for line in lines) <= 79
+
+
+def test_a_refusal_block_apart_from_the_next_node_and_a_long_head_fitted():
+    block = cassandra_refused("cassandra_axonops  node4", ["cassandra_axonops_org is empty"])
+    names = ["cass-prod-dc1-n04.example.internal", "cass-prod-dc1-n05.example.internal"]
+    failures = [{"host": names[0], "task": "Refuse", "result": {"msg": "\n".join(block)}},
+                {"host": names[1], "task": "Write cassandra.yaml", "result": {"msg": "disk full"}}]
+    lines = cassandra_failure_report(failures, operation="add_node", cluster="prod", rerun=RERUN)
+    assert max(len(line) for line in lines) <= 79
+    at = lines.index("  cassandra_axonops_org is empty")
+    assert lines[at + 1] == "" and lines[at + 2].startswith("  " + names[1])
