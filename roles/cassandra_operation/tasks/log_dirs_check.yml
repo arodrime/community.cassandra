@@ -1,0 +1,47 @@
+---
+# The dirs logback.xml writes in, on the nodes a run stops and starts on a config it writes (upgrade's canary and
+# rolling phases, update_java), checked before any of them is stopped, as apply_config does: cassandra_config's plan,
+# under check mode, notes the dirs the account Cassandra runs as cannot write in; the nodes whose logback.xml the run
+# changes (or blank ones) refused once for the cluster, --check too; the others a WARNING (logback.xml left as it is).
+# _cassandra_log_dirs_hosts: the nodes of the run; _cassandra_log_dirs_run: its playbook, at the stop's head;
+# _cassandra_log_dirs_target: the target series' config, its packages not installed yet (upgrade)
+- name: Work out what the config role would change
+  ansible.builtin.include_role:
+    name: community.cassandra.cassandra_config
+    tasks_from: plan.yml
+    apply:
+      check_mode: true
+      diff: false  # (the run's write shows them)
+  vars:
+    cassandra_config_confirm: false
+    _cassandra_compare: true  # (what a source does not give: noted, the run's write stops on it)
+    _cassandra_config_no_question: true  # a look, whatever -e cassandra_config_confirm says
+    cassandra_config_reload_seeds: false
+    cassandra_change_report_dir: ""
+    _cassandra_config_no_restart_warning: true
+    _cassandra_config_quiet: true
+    _cassandra_change_report_quiet: true
+    _cassandra_config_log_dirs_refuse: false  # (refused or warned below, once for the cluster)
+    _cassandra_config_target_preview: "{{ _cassandra_log_dirs_target | default(false) }}"
+  when: inventory_hostname in _cassandra_log_dirs_hosts
+
+- name: Refuse log dirs Cassandra cannot write in
+  ansible.builtin.fail:
+    msg: "{{ (_cassandra_log_dirs_run ~ '  ' ~ _cluster) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+  run_once: true
+  when: _said | length > 0
+  vars:
+    cassandra_output: true  # a verdict: its msg as is (ops callback)
+    _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+    _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
+    _said: "{{ _cassandra_log_dirs_hosts | community.cassandra.cassandra_log_dirs_stop(hostvars) }}"
+
+- name: Warn of log dirs Cassandra cannot write in, logback.xml left as it is
+  ansible.builtin.debug:
+    msg: "{{ _warned | join(_nl) }}"
+  run_once: true
+  when: _warned | length > 0
+  vars:
+    cassandra_output: true  # an operator message: its msg as is (ops callback)
+    _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
+    _warned: "{{ _cassandra_log_dirs_hosts | community.cassandra.cassandra_log_dirs_warnings(hostvars) }}"

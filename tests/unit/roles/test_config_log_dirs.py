@@ -17,7 +17,8 @@ import yaml
 from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config import cassandra_apply_config_warnings
 from ansible_collections.community.cassandra.plugins.filter.cassandra_screen import _warning as screen_warning
 from ansible_collections.community.cassandra.plugins.filter.cassandra_log_dirs import (
-    cassandra_log_dirs, cassandra_log_dirs_refused, cassandra_log_dirs_to_read, cassandra_log_dirs_unwritable)
+    cassandra_log_dirs, cassandra_log_dirs_refused, cassandra_log_dirs_stop, cassandra_log_dirs_to_read,
+    cassandra_log_dirs_unwritable)
 from ansible_collections.community.cassandra.plugins.plugin_utils import cassandra_worth_a_look as look
 from ansible_collections.community.cassandra.tests.unit.collection_filters import load_collection_filters
 from ansible_collections.community.cassandra.plugins.filter.cassandra_drift import (cassandra_drift_log_dirs_stop,
@@ -557,3 +558,77 @@ def test_a_long_note_of_several_lines_fits_the_plan():
     lines = screen_warning(cassandra_apply_config_warnings([{"name": "node1", "notes": [note]}], blocks=True)[0])
     assert all(len(line) <= 79 for line in lines), lines
     assert lines[1].startswith("         cqlsh failed (rc 1): ")
+
+
+CHECK = load_tasks(os.path.join(TOP, "roles", "cassandra_operation", "tasks", "log_dirs_check.yml"))
+
+
+def checked(hostvars, run="upgrade"):
+    # log_dirs_check.yml's stop and warning, once for the cluster, as rendered from the nodes' plans
+    variables = {"_cassandra_log_dirs_hosts": sorted(hostvars), "_cassandra_log_dirs_run": run, "hostvars": hostvars,
+                 "cassandra_cluster_name": "c1", "_nl": "\n"}
+    stop, warn = find_task(CHECK, "Refuse log dirs Cassandra cannot write in"), \
+        find_task(CHECK, "Warn of log dirs Cassandra cannot write in, logback.xml left as it is")
+    said = render_with(stop["vars"]["_said"], variables)
+    warned = render_with(warn["vars"]["_warned"], variables)
+    cluster = render_with(stop["vars"]["_cluster"], dict(variables, hostvars=dict(hostvars, localhost={})))
+    lines = render_with(stop["ansible.builtin.fail"]["msg"], dict(variables, _said=said, _cluster=cluster)).split(
+        "\n") if said else []
+    return lines, warned
+
+
+def test_upgrade_and_update_java_refuse_where_logback_changes_else_warn():
+    found = [dict(UNWRITABLE[1], user="cassandra", group="cassandra")]
+    changed = {"_cassandra_config_log_dirs_unwritable": found, "_cassandra_config_changes": ["logback.xml"]}
+    kept = {"_cassandra_config_log_dirs_unwritable": found, "_cassandra_config_changes": ["cassandra.yaml"]}
+    # the same rule and messages as apply_config's: refused once for the cluster, the stop's head the run's
+    lines, warned = checked({"n1": changed, "n2": changed, "n3": {}}, run="update_java")
+    assert lines[0].startswith("REFUSED  update_java  c1") and "n1, n2" in "\n".join(lines)
+    assert "  cassandra_log_system_dir: cassandra cannot write in /data/logs on n1, n2" in lines
+    assert [line.strip() for line in lines if line.strip().startswith("WAY OUT")] == ["WAY OUT  Choose one:"]
+    assert cassandra_log_dirs_stop(["n1", "n2"], {"n1": changed, "n2": changed})[0] == lines[1].strip()
+    assert warned == []
+    # logback.xml left as it is: a WARNING, the nodes with the same dirs together, no stop
+    lines, warned = checked({"n1": kept, "n2": kept, "n3": {}})
+    assert lines == []
+    assert warned[0] == "WARNING  n1, n2: a dir of logback.xml Cassandra cannot write in"
+    assert "  Not refused: this run leaves logback.xml as it is." in warned
+    assert all(len(line) <= 79 for line in warned)
+    # a blank node: refused (its first start reads it)
+    lines, warned = checked({"n1": dict(kept, _cassandra_config_initialized=False), "n2": kept})
+    assert "n1" in lines[1] and warned[0] == "WARNING  n2: a dir of logback.xml Cassandra cannot write in"
+    # two sets of dirs: a WARNING each, a blank line between
+    other = {"_cassandra_config_log_dirs_unwritable": [dict(UNWRITABLE[0], user="cassandra", group="cassandra")]}
+    warned = checked({"n1": kept, "n2": other})[1]
+    assert warned.count("") == 1 and warned[warned.index("") + 1].startswith("WARNING  n2: ")
+
+
+def test_the_check_runs_before_any_node_is_stopped():
+    plan = find_task(CHECK, "Work out what the config role would change")
+    assert plan["ansible.builtin.include_role"]["tasks_from"] == "plan.yml"
+    assert plan["ansible.builtin.include_role"]["apply"]["check_mode"] is True
+    assert plan["vars"]["_cassandra_config_log_dirs_refuse"] is False  # (refused or warned once, after it)
+    # upgrade: the canary and rolling phases, on the nodes not upgraded yet, in the play before the first drain
+    with open(os.path.join(TOP, "playbooks", "upgrade.yml"), encoding="utf-8") as f:
+        plays = yaml.safe_load(f)
+    names = [play["name"] for play in plays]
+    pick = plays[names.index("Pick the nodes and their order")]
+    assert names.index("Pick the nodes and their order") < names.index("Upgrade, one node at a time")
+    assert pick["any_errors_fatal"] is True
+    task = find_task(pick["tasks"], "Check the dirs logback.xml writes in")
+    assert task["vars"] == {"_cassandra_log_dirs_hosts": "{{ _upgraded_nodes }}", "_cassandra_log_dirs_run": "upgrade",
+                            "_cassandra_log_dirs_target": True}
+    variables = {"groups": {"cassandra_upgrade_nodes": ["n2", "n3", "n1"]},
+                 "hostvars": {"n1": {"cassandra_upgrade_done": True}, "n2": {"cassandra_upgrade_done": False},
+                              "n3": {"cassandra_upgrade_done": "false"}}}
+    for phase, nodes in (("canary", ["n2", "n3"]), ("rolling", ["n2", "n3"]), ("sstables", [])):
+        assert render_with(pick["vars"]["_upgraded_nodes"], dict(variables, cassandra_upgrade_phase=phase)) == nodes
+    defaults = find_task(pick["tasks"], "Load the role defaults")
+    assert "cassandra_install" in defaults["loop"] and defaults["when"] == "_upgraded_nodes | length > 0"
+    # update_java: the nodes it moves, before the question
+    with open(os.path.join(TOP, "playbooks", "update_java.yml"), encoding="utf-8") as f:
+        tasks = [play for play in yaml.safe_load(f) if play["name"] == "Check the Java change"][0]["tasks"]
+    names = [task["name"] for task in tasks]
+    assert names.index("Check the dirs logback.xml writes in") < names.index("Show the plan and confirm the run")
+    task = find_task(tasks, "Check the dirs logback.xml writes in")
+    assert task["vars"]["_cassandra_log_dirs_hosts"] == "{{ groups['cassandra_update_java_True'] | default([]) }}"

@@ -259,27 +259,39 @@ def cassandra_log_dirs_noted(nodes, hostvars):
     return found
 
 
-def cassandra_log_dirs_stop(nodes, hostvars):
-    """The nodes, their hostvars (_cassandra_config_log_dirs_unwritable, noted by apply_config's compare) -> the
-    lines of apply_config's stop, once for the cluster: the nodes whose logback.xml the run changes (the others:
-    cassandra_log_dirs_warning) that have the same dirs, and account, grouped (node1..node3), each fact said with its
-    nodes, one way out. [] when there are none."""
+def _grouped(nodes, hostvars, refused):
+    """The nodes, their hostvars -> [(found, "node1..node3")]: the nodes refused (their run changes logback.xml) or
+    the others, those with the same dirs, and account, together, in the nodes' order."""
     groups, order = {}, []
     for node in nodes or []:
         found = (hostvars.get(node) or {}).get("_cassandra_config_log_dirs_unwritable") or []
-        if found and changes_logback(hostvars.get(node)):
+        if found and changes_logback(hostvars.get(node)) == refused:
             key = repr([sorted(entry.items()) for entry in found])
             if key not in groups:
                 order.append(key)
                 groups[key] = (found, [])
             groups[key][1].append(str(node))
-    said = []
-    for key in order:
-        found, members = groups[key]
-        account = found[0]
-        said.append((found, out.nodes(members), out.nodes(members), account.get("user", "cassandra"),
-                     account.get("group", "cassandra")))
+    return [(groups[key][0], out.nodes(groups[key][1])) for key in order]
+
+
+def cassandra_log_dirs_stop(nodes, hostvars):
+    """The nodes, their hostvars (_cassandra_config_log_dirs_unwritable, noted by cassandra_config's plan) -> the
+    lines of the run's stop, once for the cluster (apply_config, upgrade, update_java): the nodes whose logback.xml
+    the run changes (the others: cassandra_log_dirs_warnings) that have the same dirs, and account, grouped
+    (node1..node3), each fact said with its nodes, one way out. [] when there are none."""
+    said = [(found, members, members, found[0].get("user", "cassandra"), found[0].get("group", "cassandra"))
+            for found, members in _grouped(nodes, hostvars, True)]
     return _refusal(said) if said else []
+
+
+def cassandra_log_dirs_warnings(nodes, hostvars):
+    """The nodes, their hostvars -> the lines of the WARNINGs of the nodes whose logback.xml the run leaves as it is
+    (cassandra_log_dirs_warning's), those with the same dirs together, a blank line between two (upgrade,
+    update_java: once for the cluster, before any node is stopped). [] when there are none."""
+    lines = []
+    for found, members in _grouped(nodes, hostvars, False):
+        lines += ([""] if lines else []) + cassandra_log_dirs_warning(found, where=members, node=members)
+    return lines
 
 
 class FilterModule(object):
@@ -292,4 +304,5 @@ class FilterModule(object):
             "cassandra_log_dirs_to_read": cassandra_log_dirs_to_read,
             "cassandra_log_dirs_unwritable": cassandra_log_dirs_unwritable,
             "cassandra_log_dirs_warning": cassandra_log_dirs_warning,
+            "cassandra_log_dirs_warnings": cassandra_log_dirs_warnings,
         }

@@ -849,6 +849,14 @@
       {%-   set _ = out.append(h) -%}
       {%- endfor -%}
       {{ out }}
+    # the nodes of this phase it stops and starts on the target's config (canary, rolling)
+    _upgraded_nodes: >-
+      {%- set out = [] -%}
+      {%- for h in groups['cassandra_upgrade_nodes'] | default([])
+            if cassandra_upgrade_phase in ['canary', 'rolling'] and not hostvars[h].cassandra_upgrade_done | bool -%}
+      {%-   set _ = out.append(h) -%}
+      {%- endfor -%}
+      {{ out }}
   tasks:
     # first: each node its own facts before any run_once task (ansible/ansible#87148)
     - name: Give each node its own facts
@@ -900,8 +908,8 @@
         name: "community.cassandra.{{ item }}"
         tasks_from: defaults.yml
         public: true
-      loop: [cassandra_config, cassandra_service, cassandra_operation]
-      when: _storage_mode_nodes | length > 0
+      loop: [cassandra_install, cassandra_config, cassandra_service, cassandra_operation]
+      when: _upgraded_nodes | length > 0
 
     - name: Refuse a start into another storage_compatibility_mode than one step from the one it runs
       ansible.builtin.include_role:
@@ -915,6 +923,18 @@
         _cassandra_storage_mode_written: true  # the inventory's mode, written then started with
         _cassandra_storage_mode_unannounced: true  # no plan warns of the point of no return
       when: _storage_mode_nodes | length > 0
+
+    # a dir logback.xml writes in that the account cannot write in: refused where the target's logback.xml changes,
+    # else a WARNING; before any node is drained (as the preflight phase's preview, and apply_config)
+    - name: Check the dirs logback.xml writes in
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: log_dirs_check.yml
+      vars:
+        _cassandra_log_dirs_hosts: "{{ _upgraded_nodes }}"
+        _cassandra_log_dirs_run: upgrade
+        _cassandra_log_dirs_target: true  # the former series still installed
+      when: _upgraded_nodes | length > 0
 
 - name: Upgrade, one node at a time
   hosts: "{{ 'cassandra_upgrade_nodes' if cassandra_upgrade_phase | default('') in ['canary', 'rolling'] else 'localhost:!localhost' }}"

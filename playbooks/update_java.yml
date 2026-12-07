@@ -191,6 +191,17 @@
         _cassandra_storage_mode_kept: true
         _cassandra_storage_mode_starts: "{{ groups['cassandra_update_java_True'] | default([]) }}"  # (the stopped ones among them)
 
+    # a dir logback.xml writes in that the account cannot write in: refused where the run changes logback.xml, else a
+    # WARNING; before the question (as apply_config)
+    - name: Check the dirs logback.xml writes in
+      ansible.builtin.include_role:
+        name: community.cassandra.cassandra_operation
+        tasks_from: log_dirs_check.yml
+      vars:
+        _cassandra_log_dirs_hosts: "{{ groups['cassandra_update_java_True'] | default([]) }}"
+        _cassandra_log_dirs_run: update_java
+      when: groups['cassandra_update_java_True'] | default([]) | length > 0
+
     - name: Show the plan and confirm the run
       ansible.builtin.include_role:
         name: community.cassandra.cassandra_operation

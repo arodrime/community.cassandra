@@ -61,7 +61,7 @@
     _cassandra_config_no_question: true  # whatever -e cassandra_config_confirm says
     _cassandra_config_no_newsize_warning: true  # said by the preflight phase (its config preview)
     _cassandra_config_no_restart_warning: true
-    _cassandra_config_log_dirs_refuse: false  # (the node stopped here; refused by the preflight phase's preview)
+    _cassandra_config_log_dirs_refuse: false  # (refused or warned before any node is drained: log_dirs_check.yml)
 
 - name: Start it and wait until it has joined
   ansible.builtin.include_role:
