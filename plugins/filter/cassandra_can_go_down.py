@@ -99,8 +99,9 @@ def _verdict(name, rf, worst, simple, where, who, nodes=None):
             return "warning", "%s has 2 replicas in %s: LOCAL_QUORUM fails for the data of %s" % (name, where, who)
         return "warning", "%s: RF %d in %s of %d node(s): LOCAL_QUORUM fails for the data of %s" % (
             name, rf, where, nodes, who)
-    text = "%s: RF %d in %s, up to %d replicas of a range down (%s); LOCAL_QUORUM loses at most %d" % (
-        name, rf, where, worst, who, tol)
+    keep = min(rf, nodes) if nodes else rf  # (the replicas a range has here)
+    text = "%s: RF %d in %s, up to %d replicas of a range down (%s); LOCAL_QUORUM needs %d of %d up" % (
+        name, rf, where, worst, who, rf // 2 + 1, keep)
     if simple and name in SOFT_SIMPLE:
         return "warning", text
     return "problem", text
@@ -115,7 +116,7 @@ def cassandra_can_go_down(keyspaces, ring, batch, down=None, force=False, seeds=
         "warnings": [...], "forced": [...] (the nodes down not counted), "rows": [{keyspace, dc, rf, down,
         tolerated, outcome}]}.
     e.g. ks RF 3 in dc1 of 3 racks, batch a node of rack r1, a node of rack r2 already down -> problems
-    ["ks: RF 3 in dc1, up to 2 replicas of a range down (n1, n4); LOCAL_QUORUM loses at most 1"]."""
+    ["ks: RF 3 in dc1, up to 2 replicas of a range down (n1, n4); LOCAL_QUORUM needs 2 of 3 up"]."""
     nodes = _ring_nodes(ring)
     names = dict((_ip(str(a)), h) for a, h in (names or {}).items())
     by_address = dict((_ip(str(n.get("address"))), n) for n in nodes)

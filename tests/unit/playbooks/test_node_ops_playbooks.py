@@ -125,6 +125,10 @@ def test_another_playbook_s_target_refused_with_its_limit():
     lines = cassandra_node_ops_given({"cassandra_target_dc": "dc1", "cassandra_target_rack": "r2"}, "stop_nodes",
                                      "prod", ARGS)
     assert "--limit with the nodes of that datacenter or rack" in said(lines)
+    # (stop_nodes without --limit: its way out never stops the whole cluster)
+    lines = cassandra_node_ops_given({"cassandra_rolling_mode": "one"}, "stop_nodes", "prod", ARGS)
+    assert "  WAY OUT  without it, --limit with the nodes to stop:" in lines
+    assert said(lines).endswith("-e cassandra_hosts=prod --limit NODES")
     # (rolling_restart's mode: the parallelism said instead)
     lines = cassandra_node_ops_given({"cassandra_rolling_mode": "rack"}, "restart_nodes", "prod", ARGS)
     assert "rolling_restart's, restart_nodes takes cassandra_parallel" in said(lines)
@@ -246,3 +250,10 @@ def test_restart_nodes_resumes_one_node_at_a_time():
     got = render(extra, _cassandra_node_ops_extra={"cassandra_parallel": "rack", "cassandra_reboot": "true"})
     assert got == {"cassandra_parallel": "one", "cassandra_reboot": "true"}
     assert render(extra, _cassandra_node_ops_extra={}) == {}
+
+
+def test_a_failed_start_said_once_by_its_rescue():
+    # (the start's own failure not printed raw before the rescue's verdict: the callback's rescued flag)
+    tasks = load("roles", "cassandra_operation", "tasks", "action_start.yml")
+    block = next(t for t in tasks if "rescue" in t)
+    assert block["vars"]["cassandra_output_rescued"] is True

@@ -190,6 +190,9 @@ def cassandra_node_ops_given(given, operation="start_nodes", cluster="", command
     elif set(given) & set(("cassandra_target_dc", "cassandra_target_rack")):
         way_out = ["WAY OUT  --limit with the nodes of that datacenter or rack (their group, or their names):",
                    "  " + _command(operation, dict(args, limit="NODES"), extra)]
+    elif not limit and operation == "stop_nodes":  # (without --limit: every node stopped, left down)
+        way_out = ["WAY OUT  without it, --limit with the nodes to stop:",
+                   "  " + _command(operation, dict(args, limit="NODES"), extra)]
     else:
         way_out = ["WAY OUT  without it%s:" % (" (every node: no --limit)" if not limit else ""),
                    "  " + _command(operation, dict(args, limit=limit or None), extra)]
@@ -315,11 +318,11 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     down_before = sorted(a for a, e in entries.items() if _state(e).startswith("D") and a not in acted)
     result["down"] = down_before
     seed_addresses = [addresses[h] for h in seeds or [] if h in addresses]
+    judged = [[h for h in targets if h not in skipped]] if stop else batches
     if entries and not hard and not keyspaces_read:
         problems.append("the keyspaces' replication is not read (cqlsh on %s failed): whether these nodes can go"
                         " down is not known" % (seen_from or "the nodes"))
     elif entries and not hard:
-        judged = [[h for h in targets if h not in skipped]] if stop else batches
         for batch in judged:
             verdict = _can_go_down(keyspaces or {}, ring, [addresses[h] for h in batch if h in addresses],
                                    down=down_before, seeds=seed_addresses if seeds is not None else None, names=names)
@@ -333,8 +336,17 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
                 ("fewer nodes at once:", _command(operation, run, dict(again, cassandra_parallel="one")))]
             forced = dict({"cassandra_parallel": parallel} if parallel != "one" else {}, cassandra_force="true")
             forced.update(again)
-            way_out += smaller + [("%sgo on at the risk of failed reads and writes:" % ("or " if smaller else ""),
-                                   _command(operation, run, forced))]
+            # (the nodes down before the run: brought back first, the safe way; start_nodes' command when the
+            # inventory has them all)
+            before = [names.get(a, a) for a in down_before]
+            back = [("start the nodes down before this run first:",
+                     _command("start_nodes", dict(args, limit=",".join(before)), {})),
+                    ("then run again:", _command(operation, run, again))] if before and set(before) <= set(hosts) else [
+                ("start the nodes down before this run first (%s), then run again:" % ", ".join(before),
+                 _command(operation, run, again))] if before else []
+            whole = _impact(max(judged, key=len), entries, addresses, hosts) if judged else ""
+            way_out += back + smaller + [("%sgo on at the risk of failed reads and writes%s:" % (
+                "or " if back or smaller else "", " (%s)" % whole if whole else ""), _command(operation, run, forced))]
         result["refusal"] = _refusal(operation, cluster, why, _way_out_lines(way_out))
         return result
 

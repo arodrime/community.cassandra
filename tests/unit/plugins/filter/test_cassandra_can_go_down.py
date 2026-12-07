@@ -42,7 +42,7 @@ def test_two_racks_refused():
     out = check(NTS3, SIX, ["a1", "b1"])
     assert not out["ok"]
     assert out["problems"] == ["ks: RF 3 in dc1, up to 2 replicas of a range down (a1, b1); "
-                               "LOCAL_QUORUM loses at most 1"]
+                               "LOCAL_QUORUM needs 2 of 3 up"]
 
 
 def test_fewer_racks_than_rf_counts_nodes():
@@ -65,7 +65,7 @@ def test_rf5_five_racks_two_racks_down_ok():
     assert check(ks, five, ["n1", "n2"])["ok"]
     out = check(ks, five, ["n1", "n2", "n3"])
     assert out["problems"] == ["ks: RF 5 in dc1, up to 3 replicas of a range down (n1, n2, n3); "
-                               "LOCAL_QUORUM loses at most 2"]
+                               "LOCAL_QUORUM needs 3 of 5 up"]
 
 
 def test_node_already_down_counted():
@@ -74,7 +74,7 @@ def test_node_already_down_counted():
     out = check(NTS3, down, ["a1"])
     assert not out["ok"]
     assert out["problems"] == ["ks: RF 3 in dc1, up to 2 replicas of a range down (a1, b1); "
-                               "LOCAL_QUORUM loses at most 1"]
+                               "LOCAL_QUORUM needs 2 of 3 up"]
     # the same rack as the node down: still one replica of a range
     assert check(NTS3, down, ["b2"])["ok"]
 
@@ -135,7 +135,7 @@ def test_simple_strategy_ignores_racks_and_dcs():
     # two nodes of one rack: SimpleStrategy may put two replicas there
     out = check(ks, two_dcs, ["a1", "a2"])
     assert out["problems"] == ["app: RF 3 in the cluster, up to 2 replicas of a range down (a1, a2); "
-                               "LOCAL_QUORUM loses at most 1"]
+                               "LOCAL_QUORUM needs 2 of 3 up"]
     # across DCs too
     assert not check(ks, two_dcs, ["a1", "x1"])["ok"]
 

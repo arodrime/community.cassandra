@@ -13,6 +13,8 @@
   when: cassandra_axonops_enabled | default(false) | bool
 
 - name: Start it and wait until it has joined
+  vars:
+    cassandra_output_rescued: true  # the rescue says what failed (the start), not the failure itself
   block:
     - name: Start Cassandra and wait until the node has joined
       ansible.builtin.include_role:

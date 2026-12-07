@@ -135,7 +135,29 @@ def test_a_node_already_down_elsewhere_is_counted():
     text = said(p["refusal"])
     assert "app: RF 2 in dc1, up to 2 replicas of a range down (node1, node3)" in text
     assert "fewer nodes at once" not in text  # (one node at a time already)
-    assert "  WAY OUT  go on at the risk of failed reads and writes:" in p["refusal"]  # (alone: no "or")
+    # (the safe way first: node1 started with start_nodes, then this run again; forcing said last)
+    lines = p["refusal"]
+    assert "    1. start the nodes down before this run first:" in lines
+    assert "community.cassandra.start_nodes -e cassandra_hosts=prod --limit node1" in said(lines)
+    assert "    2. then run again:" in lines
+    assert "    3. or go on at the risk of failed reads and writes:" in lines
+    assert "LOCAL_QUORUM needs 2 of 2 up" in said(lines) and "LOCAL_QUORUM needs 2 of 3 up" in said(lines)
+    width_ok(lines)
+
+
+def test_a_node_down_outside_the_inventory_named_in_the_step():
+    # (a ring address the inventory has no host for: no start_nodes command for it, the step names it)
+    the_ring = ring()
+    the_ring["dc1"]["nodes"].append({"address": "10.0.0.9", "rack": "r1", "status": "D", "state": "N"})
+    lines = down_plan([["node1"]], the_ring=the_ring)["refusal"]
+    assert "start the nodes down before this run first (10.0.0.9), then run again:" in said(lines)
+    assert "community.cassandra.start_nodes" not in said(lines)
+
+
+def test_the_forced_way_out_says_the_impact():
+    lines = down_plan([HOSTS], parallel="all")["refusal"]
+    assert "or go on at the risk of failed reads and writes (the whole cluster is unavailable):" in said(lines)
+    width_ok(lines)
 
 
 def test_restart_of_a_down_node_refused_with_start_nodes():
