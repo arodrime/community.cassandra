@@ -78,7 +78,10 @@
     # window, after its change)
     - name: Refuse log dirs Cassandra cannot write in
       ansible.builtin.fail:
-        msg: "{{ ('cassandra_config  ' ~ inventory_hostname) | community.cassandra.cassandra_refused(_said) | join(_nl) }}"
+        msg: >-
+          {{ ('cassandra_config  ' ~ inventory_hostname)
+             | community.cassandra.cassandra_refused(_said, left=_cassandra_config_refused_left | default(''))
+             | join(_nl) }}
       when:
         - _cassandra_config_log_dirs_unwritable | length > 0
         - _cassandra_config_log_dirs_refuse | default(true) | bool

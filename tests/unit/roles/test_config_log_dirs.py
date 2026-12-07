@@ -632,3 +632,15 @@ def test_the_check_runs_before_any_node_is_stopped():
     assert names.index("Check the dirs logback.xml writes in") < names.index("Show the plan and confirm the run")
     task = find_task(tasks, "Check the dirs logback.xml writes in")
     assert task["vars"]["_cassandra_log_dirs_hosts"] == "{{ groups['cassandra_update_java_True'] | default([]) }}"
+
+
+def test_create_cluster_stops_every_node_on_a_refused_one():
+    # a node refused in the prepare: every node stops there, none started (audit: the others went on and started);
+    # the roles before the config's changed the nodes: the refusal says what holds, not "nothing was changed"
+    with open(os.path.join(TOP, "playbooks", "create_cluster.yml"), encoding="utf-8") as f:
+        prepare = [play for play in yaml.safe_load(f) if play["name"] == "Prepare the nodes"][0]
+    assert prepare["any_errors_fatal"] is True
+    left = prepare["vars"]["_cassandra_config_refused_left"]
+    assert refusal(UNWRITABLE[:1], _cassandra_config_refused_left=left)[0] == (
+        "REFUSED  cassandra_config  node1  no config written, no node started")
+    assert refusal(UNWRITABLE[:1])[0] == "REFUSED  cassandra_config  node1  nothing was changed"

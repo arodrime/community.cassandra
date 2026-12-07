@@ -394,10 +394,13 @@
 # of changes only with -v, or in cassandra_change_report_dir)
 - name: Prepare the nodes
   hosts: "{{ query('community.cassandra.cassandra_nodes') }}"
+  any_errors_fatal: true  # a node refused: every node stops there, none is started
   become: true
   vars:
     _cassandra_change_report_quiet: "{{ ansible_verbosity | int == 0 }}"
     _cassandra_prepare_lines: true
+    # (the roles before the config's: their changes made when it refuses, its log dirs refusal says what holds)
+    _cassandra_config_refused_left: no config written, no node started
   pre_tasks:
     # first: each node its own facts before any run_once task (ansible/ansible#87148)
     - name: Give each node its own facts

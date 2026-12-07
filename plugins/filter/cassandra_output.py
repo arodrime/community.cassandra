@@ -175,15 +175,16 @@ def cassandra_not_reached(hosts, inventory=None, default_inventory=None, cwd=Non
 REFUSED_WIDTH = 79
 
 
-def cassandra_refused(head, lines=None):
+def cassandra_refused(head, lines=None, left=None):
     """A refusal before any change -> its block: "REFUSED  <head>  nothing was changed", then its lines (one fact
     each) indented 2, each fitted to 79 columns (a command cut between its arguments, " \\" at the end of each
-    line but the last); an empty line left out, a line of lines (a list) as its lines."""
+    line but the last); an empty line left out, a line of lines (a list) as its lines. left: what the run left as it
+    was, said instead when its earlier steps changed something (create_cluster's prepare)."""
     said = []
     for line in lines or []:
         said += [str(x) for x in line] if isinstance(line, (list, tuple)) else [str(line)]
     lines = ["  " + line.rstrip() for line in said if line.strip()]
-    return ["REFUSED  %s  nothing was changed" % head] + out.fit(lines, REFUSED_WIDTH)
+    return ["REFUSED  %s  %s" % (head, left or "nothing was changed")] + out.fit(lines, REFUSED_WIDTH)
 
 
 def cassandra_cqlsh_words(command):
