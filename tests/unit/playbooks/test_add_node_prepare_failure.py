@@ -12,7 +12,6 @@ import warnings
 import yaml
 
 from ansible.plugins.loader import init_plugin_loader
-from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_output import PARAGRAPH as P
 from ansible_collections.community.cassandra.tests.unit.helpers import render
 
 with warnings.catch_warnings():  # already done under ansible-test
