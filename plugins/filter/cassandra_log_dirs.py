@@ -241,8 +241,8 @@ def cassandra_log_dirs_warning(found, where="these nodes", node=""):
     user, group = str(found[0].get("user", "cassandra")), str(found[0].get("group", "cassandra"))
     head = "%s of logback.xml Cassandra cannot write in" % ("a dir" if len(found) == 1 else "dirs")
     said = _refusal([(found, where, "", user, group)], warned=True, width=WARNING_WIDTH - 7)
-    return ["WARNING  " + ("%s: " % node if node else "") + head] + out.fit(["  " + line for line in said],
-                                                                              WARNING_WIDTH)
+    first = "WARNING  " + ("%s: " % node if node else "") + head
+    return [first] + out.fit(["  " + line for line in said], WARNING_WIDTH)
 
 
 def cassandra_log_dirs_noted(nodes, hostvars):

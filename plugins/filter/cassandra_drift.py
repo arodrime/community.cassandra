@@ -516,8 +516,8 @@ def cassandra_drift_sync(nodes, stops=None, command="", screen=False, refused=No
     if not screen:  # (the report's section: its state, then the same rows)
         lines = ["%s %s the nodes against the inventory (apply_config's compare, nothing changed)" % (state, DASH)]
     else:
-        lines = ["IN SYNC" if alike else "%s  %s" % (state, cassandra_drift_verdict(nodes, stops, refused=refused,
-                                                                                     warned=warned))]
+        verdict = cassandra_drift_verdict(nodes, stops, refused=refused, warned=warned)
+        lines = ["IN SYNC" if alike else "%s  %s" % (state, verdict)]
         rows = [(text, members) for text, members in rows if not alike or text != "in sync"]
     for text, members in rows:  # (on the screen: SCREEN_WIDTH, a long file list on the next lines)
         nodes = out.nodes(members)  # (a long list wraps under its start, after the nodes)
