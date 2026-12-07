@@ -1,7 +1,7 @@
 # Copyright: Contributors to the community.cassandra collection
 # GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
 """Can this set of nodes go down: the one check the node operations that take nodes down (stop_nodes,
-restart_nodes, to come) run before each batch; start_nodes takes none down.
+restart_nodes) run on each batch at plan time, before anything changes; start_nodes takes none down.
 
 cassandra_can_go_down: keyspaces (cassandra_keyspaces), the ring (cassandra_status's cluster_status, or a list of
 nodes), the batch to take down, the nodes already down, force, the seeds -> the verdict.

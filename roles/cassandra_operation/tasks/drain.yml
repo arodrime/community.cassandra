@@ -1,5 +1,5 @@
 ---
-# Drains the node before it is stopped (action_restart, action_reboot, action_upgrade).
+# Drains the node before it is stopped (action_restart, action_reboot, action_upgrade, action_stop).
 # _cassandra_service_drain_then: what is done to the node all the same when it is not drained.
 - name: Drain the node
   community.cassandra.cassandra_drain:

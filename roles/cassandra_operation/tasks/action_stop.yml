@@ -1,7 +1,7 @@
 ---
-# stop_nodes: the node drained (best effort: a node that does not answer is stopped all the same, SIGTERM runs
-# Cassandra's own drain), Cassandra stopped; cassandra_reboot: kept from starting at boot, then its host rebooted
-# (start_nodes enables it again).
+# stop_nodes: the node drained (drain.yml: a drain that fails or times out is said and the node stopped all the
+# same, SIGTERM runs Cassandra's own drain; a node whose JMX does not answer stops the run), Cassandra stopped;
+# cassandra_reboot: kept from starting at boot, then its host rebooted (start_nodes enables it again).
 - name: Drain the node
   ansible.builtin.import_tasks: drain.yml
   # a kept unit, or the package's init script, may not drain
@@ -19,8 +19,8 @@
   vars:
     _cassandra_change_report_quiet: "{{ ansible_verbosity | int == 0 }}"  # the recap says it (-v shows it)
     cassandra_service_state: stopped
-    # (rebooted: not started again at boot, until start_nodes)
-    cassandra_service_enabled: "{{ not cassandra_reboot | default(false) | bool }}"
+    # (rebooted: not started again at boot, until start_nodes; else as the inventory says)
+    cassandra_service_enabled: "{{ false if cassandra_reboot | default(false) | bool else hostvars[inventory_hostname].cassandra_service_enabled | default(true) }}"
 
 - name: Reboot the host
   ansible.builtin.reboot:
@@ -46,7 +46,7 @@
       - "{{ inventory_hostname }}: Cassandra runs again after the reboot (pid {{ _cassandra_stop_after_boot.stdout_lines | join(', ') }}):"
       - "though this run kept its unit from starting at boot"
       - "WAY OUT  find what starts it, then stop it again:"
-      - "  {{ 'stop_nodes' | community.cassandra.cassandra_command(limit=inventory_hostname, **_cassandra_run_command_args) }}"
+      - "  {{ 'stop_nodes' | community.cassandra.cassandra_command(limit=inventory_hostname, extra=_cassandra_node_ops_extra, **_cassandra_run_command_args) }}"
   when:
     - cassandra_reboot | default(false) | bool and not ansible_check_mode
     - _cassandra_stop_after_boot.rc | default(1) == 0

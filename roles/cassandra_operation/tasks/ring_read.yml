@@ -56,8 +56,10 @@
       gc_grace: >-
         {{ (_cassandra_ring_tables.out | default('') if _cassandra_ring_tables.rc | default(1) == 0
             and not _cassandra_ring_replication | default(false) | bool else '') | community.cassandra.cassandra_gc_grace }}
-      # (cqlsh failing: not read)
-      replication_read: "{{ _cassandra_ring_tables.rc | default(1) == 0 }}"
+      # (cqlsh failing, or no keyspace in its answer, the system ones being always there: not read)
+      replication_read: >-
+        {{ _cassandra_ring_tables.rc | default(1) == 0 and (not _cassandra_ring_replication | default(false) | bool
+           or (_cassandra_ring_tables.out | default('') | community.cassandra.cassandra_keyspaces) | length > 0) }}
       keyspaces: >-
         {{ (_cassandra_ring_tables.out | default('') if _cassandra_ring_tables.rc | default(1) == 0 else '')
            | community.cassandra.cassandra_keyspaces if _cassandra_ring_replication | default(false) | bool else {} }}

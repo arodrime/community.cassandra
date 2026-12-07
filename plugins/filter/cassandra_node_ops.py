@@ -170,7 +170,7 @@ def cassandra_node_batches(targets, racks, parallel="one", seeds=None, operation
 
 def cassandra_node_ops_given(given, operation="start_nodes", cluster="", command_args=None, limit=""):
     """The other playbooks' target variables given to a node operation, whose nodes are --limit's: given, {name:
-    value} (cassandra_target_nodes, _dc, _rack, _all, rolling_restart's cassandra_rolling_mode) -> the REFUSED
+    value} (cassandra_target_nodes, _dc, _rack, rolling_restart's cassandra_rolling_mode) -> the REFUSED
     block, [] when none is given (a node operation never runs on the whole cluster because its target was ignored).
     e.g. ({"cassandra_target_nodes": "node3"}) -> REFUSED, the way out with --limit node3."""
     given = dict((k, v) for k, v in (given or {}).items() if v not in (None, "", False) and str(v).strip())
@@ -227,7 +227,8 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     outs); resume: cassandra_rolling_resume (a restart's target found
     down: the node the interrupted run stopped at, not refused).
     -> {"refusal": [lines], "batches": [[hosts]] (stop: the nodes already down left out), "skipped": [hosts
-    already down], "screen": the cassandra_screen spec, "question": "" (asked only with parallel all)}.
+    already down], "down": [addresses down before the run it does not act on: its health checks expect them
+    down], "screen": the cassandra_screen spec, "question": "" (asked only with parallel all)}.
 
       found                                      outcome
       no node answered nodetool status           REFUSED (never forced)
@@ -257,8 +258,10 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     hard, problems, warnings, skipped, rows = [], [], [], [], []
     way_out = []
 
-    def leave_out(host):
-        return _command(operation, dict(args, limit=_without(limit, host)), {})
+    def leave_out(step, host):
+        """The way out that leaves host out of --limit: only when the run has other targets."""
+        if [t for t in targets if t != host]:
+            way_out.append((step, _command(operation, dict(args, limit=_without(limit, host)), {})))
 
     if not entries:
         hard.append("the ring is not read: nodetool status answered on none of %s" % out.nodes(asked or [])
@@ -269,8 +272,9 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
         entry = entries.get(address)
         if entry is None:
             hard.append("%s (%s) is not in the ring read from %s" % (host, address or "address not known", seen_from))
-            way_out.append(("%s: fix its address in the inventory (cassandra_listen_address), or leave it out:"
-                            % host, leave_out(host)))
+            way_out.append(("%s: fix its address in the inventory (cassandra_listen_address)," % host,
+                            _command(operation, run, {})))
+            leave_out("or leave it out:", host)
             continue
         state = _state(entry)
         rows.append({"title": "%s  %s  %s / %s" % (host, address, entry.get("dc"), entry.get("rack")), "row": state})
@@ -281,16 +285,22 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
             rows[-1]["row"] = "%s: already down, nothing to stop" % state
         elif state.startswith("D") and resume:
             rows[-1]["row"] = "%s: the node the interrupted run stopped at?" % state
-        elif state.startswith("D"):
+        elif state in ("DN", "D?"):
             hard.append("%s is %s: %s restarts running nodes" % (host, state, operation))
             way_out.append(("%s: start it:" % host, _command("start_nodes", dict(args, limit=host), {})))
-            way_out.append(("or leave it out:", leave_out(host)))
+            leave_out("or leave it out:", host)
         else:
             hard.append("%s is %s: an operation runs on it (joining, leaving or moving)" % (host, state))
             way_out.append(("%s: wait until it ends, then run again:" % host, _command(operation, run, {})))
     batches = [[h for h in b if h not in skipped] for b in batches or []]
     batches = [b for b in batches if b]
+    acted = [addresses.get(h) for b in batches for h in b]
+    # the nodes down before the run that it does not act on: the health checks expect them down
+    result["down"] = sorted(a for a, e in entries.items() if _state(e).startswith("D") and a not in acted)
     seed_addresses = [addresses[h] for h in seeds or [] if h in addresses]
+    # (a resume: the targets found down are the interrupted run's, back up first: not down for the later batches)
+    resumed = [addresses.get(h) for h in targets if resume and _state(entries.get(addresses.get(h), {})).startswith("D")]
+    down_before = [a for a, e in entries.items() if _state(e).startswith("D") and a not in resumed]
     if entries and not hard and not keyspaces_read:
         problems.append("the keyspaces' replication is not read (cqlsh on %s failed): whether these nodes can go"
                         " down is not known" % (seen_from or "the nodes"))
@@ -298,7 +308,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
         judged = [[h for h in targets if h not in skipped]] if stop else batches
         for batch in judged:
             verdict = _can_go_down(keyspaces or {}, ring, [addresses[h] for h in batch if h in addresses],
-                                   seeds=seed_addresses if seeds is not None else None, names=names)
+                                   down=down_before, seeds=seed_addresses if seeds is not None else None, names=names)
             problems += [p for p in verdict["problems"] if p not in problems]
             hard += [p for p in verdict["hard"] if p not in hard]
             warnings += [w for w in verdict["warnings"] if w not in warnings]
@@ -306,9 +316,11 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
         why = hard + (problems if not hard else [])
         if problems and not hard:
             smaller = [] if stop or parallel == "one" else [
-                ("fewer nodes at once:", _command(operation, run, {"cassandra_parallel": "one"}))]
+                ("fewer nodes at once:", _command(operation, run, dict(
+                    {"cassandra_parallel": "one"}, **({"cassandra_rolling_resume": "true"} if resume else {}))))]
             forced = dict({"cassandra_parallel": parallel} if parallel != "one" else {}, cassandra_force="true",
-                          **({"cassandra_reboot": "true"} if reboot else {}))
+                          **dict({"cassandra_reboot": "true"} if reboot else {},
+                                 **({"cassandra_rolling_resume": "true"} if resume else {})))
             way_out += smaller + [("or go on at the risk of failed reads and writes:", _command(operation, run, forced))]
         result["refusal"] = _refusal(operation, cluster, why, _way_out_lines(way_out))
         return result
@@ -790,14 +802,14 @@ def cassandra_start_plan(targets, diagnoses, ring, ring_addresses, hint_window=1
         lag = (latest - served[host]) if whole and served[host] else None if whole else down
         # whole-cluster outage: a node past the limit (gc_grace_seconds; not read, nothing being up: max_hint_window),
         # or whose last served time is not read, stays down, the others start
-        limit = gc_grace if gc_grace_read else hint_window
+        bound = gc_grace if gc_grace_read else hint_window
         if whole and lag is None and host not in gc_ok:
             lagging.append((host, raw))
             warnings.append({"label": host, "text": "%s, when it last served is not read: not started; once the"
                                                     " others are UN (TODO)" % (_down_said(down, how_known) if down
                                                                                is not None else "down")})
             continue
-        if whole and limit and lag > limit and host not in gc_ok:
+        if whole and bound and lag > bound and host not in gc_ok:
             lagging.append((host, raw))
             warnings.append({"label": host, "text": "last served %s before the last node to serve, past %s: not"
                              " started; once the others are UN (TODO)" % (out.duration(lag), (

@@ -57,13 +57,15 @@
   vars:
     _b: "{{ _cassandra_node_ops_batches }}"
     _ring: "{{ hostvars[ansible_play_hosts | first]._cassandra_ring_found | default({}) }}"
+    _nodes: "{{ query('community.cassandra.cassandra_nodes') }}"
     # what the plan is judged with (cassandra_down_plan's arguments)
     _context:
       operation: "{{ _cassandra_node_ops_operation }}"
       parallel: "{{ cassandra_parallel | default('one') }}"
       how: "{{ _b.how }}"
       scope: "{{ _b.scope }}"
-      # (cassandra_rack_force: its former name, rolling_restart's and stop_rack's)
+      # (cassandra_rack_force: its former name, rolling_restart's and stop_rack's; written here, not
+      # _cassandra_node_ops_force: help reads each option's default from the playbook's own files)
       force: "{{ cassandra_force | default(false) | bool or cassandra_rack_force | default(false) | bool }}"
       reboot: "{{ cassandra_reboot | default(false) }}"
       resume: "{{ cassandra_rolling_resume | default(false) }}"
@@ -71,10 +73,11 @@
       seen_from: "{{ _ring.from | default('') }}"
       asked: "{{ ansible_play_hosts + query('community.cassandra.cassandra_nodes') | reject('in', ansible_play_hosts) | list }}"
       names: "{{ query('community.cassandra.cassandra_nodes') | community.cassandra.cassandra_host_addresses(hostvars) }}"
+      # (the seeds known only when the play holds every node: under --limit, the others' are not read)
       seeds: >-
-        {{ query('community.cassandra.cassandra_nodes') | select('in', ansible_play_hosts) | map('extract', hostvars)
-           | selectattr('_cassandra_service_is_seed', 'defined') | selectattr('_cassandra_service_is_seed')
-           | map(attribute='inventory_hostname') | list }}
+        {{ _nodes | map('extract', hostvars) | selectattr('_cassandra_service_is_seed', 'defined')
+           | selectattr('_cassandra_service_is_seed') | map(attribute='inventory_hostname') | list
+           if _nodes | reject('in', ansible_play_hosts) | list | length == 0 else [] }}
       hosts: "{{ query('community.cassandra.cassandra_nodes') }}"
       cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
       command_args: "{{ _cassandra_run_command_args }}"

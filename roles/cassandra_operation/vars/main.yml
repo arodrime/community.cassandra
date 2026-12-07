@@ -56,7 +56,9 @@ _cassandra_node_ops_refused: >-
      | community.cassandra.cassandra_node_ops_given(_cassandra_node_ops_operation, cluster=_cassandra_node_ops_cluster,
                                                     command_args=_cassandra_run_command_args, limit=ansible_limit | default('')) }}
 _cassandra_node_ops_foreign: [cassandra_target_nodes, cassandra_target_dc, cassandra_target_rack, cassandra_rolling_mode]
-_cassandra_node_ops_foreign_given: "{{ dict(_cassandra_node_ops_foreign | zip(query('ansible.builtin.vars', *_cassandra_node_ops_foreign, default=''))) }}"
+# (given with -e only: the inventory's, set for the other playbooks, are theirs)
+_cassandra_node_ops_foreign_given: "{{ dict(_cassandra_node_ops_foreign_e | zip(query('ansible.builtin.vars', *_cassandra_node_ops_foreign_e, default=''))) if _cassandra_node_ops_foreign_e else {} }}"
+_cassandra_node_ops_foreign_e: "{{ _cassandra_node_ops_foreign | select('in', query('community.cassandra.cassandra_extra_vars')) | list }}"
 _cassandra_node_ops_cluster: "{{ lookup('community.cassandra.cassandra_hosts', errors='ignore') }}"
 
 # the options a node operation's command repeats (stop_nodes, restart_nodes: a resume, a no to the question): its

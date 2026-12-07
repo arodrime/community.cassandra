@@ -142,9 +142,32 @@ def test_restart_of_a_down_node_refused_with_start_nodes():
     text = said(lines)
     assert "node3 is DN: restart_nodes restarts running nodes" in text
     assert "community.cassandra.start_nodes -e cassandra_hosts=prod --limit node3" in text
-    assert "--limit 'node3,!node3'" in text
+    # (node3 the run's only target: no "leave it out", its --limit would match no host)
+    assert "!node3" not in text
+    width_ok(lines)
+    text = said(down_plan([["node3"], ["node5"]], the_ring=ring(node3="DN"), limit="node3,node5")["refusal"])
+    assert "or leave it out:" in text and "--limit 'node3,node5,!node3'" in text
     # (a resume: the node the interrupted run stopped at may be down)
     assert down_plan([["node3"]], the_ring=ring(node3="DN"), resume=True)["refusal"] == []
+
+
+def test_a_resume_does_not_count_its_own_down_node_against_the_later_batches():
+    # node1 drained and stopped by the interrupted run, restarted first: node3 after it is judged alone
+    p = down_plan([["node1"], ["node3"]], the_ring=ring(node1="DN"), resume=True, limit="")
+    assert p["refusal"] == [] and p["batches"] == [["node1"], ["node3"]] and p["down"] == []
+    # a node down that is not the run's is counted, and the forced way out keeps the resume
+    lines = down_plan([["node3"]], the_ring=ring(node1="DN"), resume=True, limit="node3")["refusal"]
+    assert "up to 2 replicas of a range down (node1, node3)" in said(lines)
+    assert "-e cassandra_force=true -e cassandra_rolling_resume=true" in said(lines)
+
+
+def test_the_nodes_down_before_the_run_are_expected_down():
+    # (stop_nodes run again: its health checks wait for no node it left out, nor another node down)
+    p = down_plan([["node3"], ["node5"]], operation="stop_nodes", the_ring=ring(node5="DN", node6="DN"),
+                  force=True)
+    assert p["batches"] == [["node3"]] and p["down"] == ["10.0.0.5", "10.0.0.6"]
+    p = down_plan([["node3"]], the_ring=ring(node6="DN"))
+    assert p["refusal"] == [] and p["down"] == ["10.0.0.6"]
 
 
 def test_stop_judges_its_whole_target_and_leaves_out_the_nodes_down():
@@ -161,7 +184,7 @@ def test_stop_judges_its_whole_target_and_leaves_out_the_nodes_down():
 def test_all_asks_with_the_impact():
     # (owner, 2026-12-04: the one question, with a WARNING saying how many nodes and the impact)
     p = down_plan([HOSTS], parallel="all", force=True)
-    assert p["question"] == "Restart 6 nodes: node1..node6, every node at once?" or p["question"].startswith("Restart ")
+    assert p["question"] == "Restart 6 nodes: node1..node6, every node at once?"
     last = p["screen"]["warnings"][-1]
     assert last["label"] == "every node at once" and "the whole cluster is unavailable" in last["text"]
     p = down_plan([["node5", "node6"]], parallel="all", operation="stop_nodes", force=True)
@@ -568,7 +591,7 @@ def test_plan_several_refusals_one_row_per_node_a_shared_command_once():
 
 def test_plan_cold_start_no_ring():
     p = plan(["node1", "node2"], {"node1": DOWN, "node2": DOWN}, {}, scope="every node",
-             extra={"cassandra_target_all": "true"}, asked=["node2"], all_addresses=["10.0.0.%d" % i for i in range(1, 7)])
+             extra={}, asked=["node2"], all_addresses=["10.0.0.%d" % i for i in range(1, 7)])
     assert p["refusal"] == [] and p["start"] == ["node1", "node2"]
     # (audit: no ring read, every node's address may be in any state once a node starts)
     assert p["addresses"] == ["10.0.0.%d" % i for i in range(1, 7)]

@@ -60,11 +60,13 @@
     cassandra_service_node_batch: "{{ cassandra_parallel | default('one') != 'one' }}"
     # its node is down after its stop: checked from the others only
     cassandra_service_node_checks_after: false
-    # down and not waited for: the nodes stopped by this run so far, this batch's
+    # down and not waited for: the nodes stopped by this run so far, this batch's, the nodes down before the run
     cassandra_service_health_down_ok: >-
+      {{ _stopped | union(ansible_play_batch) | community.cassandra.cassandra_ring_addresses(hostvars) | dict2items
+         | map(attribute='value') | list | union(_first._cassandra_node_ops_plan.down | default([])) }}
+    _stopped: >-
       {{ groups['cassandra_node_ops_order'] | map('extract', hostvars) | selectattr('cassandra_op_done', 'defined')
-         | map(attribute='inventory_hostname') | list | union(ansible_play_batch)
-         | community.cassandra.cassandra_ring_addresses(hostvars) | dict2items | map(attribute='value') | list }}
+         | map(attribute='inventory_hostname') | list }}
     # the way out of a stop: this run again (the nodes already down left out), its options with it
     cassandra_service_resume_hint: >-
       WAY OUT  fix it, then run it again (the nodes already down are left out):

@@ -76,9 +76,9 @@ def test_the_plan_reads_the_replication_and_asks_only_its_question():
     assert read["vars"]["_cassandra_ring_replication"] is True
     screen = PLAN_TASKS["Show the plan and confirm the run"]
     assert screen["vars"]["cassandra_screen_question"] == "{{ _cassandra_node_ops_plan.question }}"
-    force = PLAN_TASKS["Work out the plan"]["vars"]["_context"]["force"]
-    assert render(force, cassandra_rack_force="true") is True  # (its former name)
-    assert render(force) is False
+    for force in (PLAN_TASKS["Work out the plan"]["vars"]["_context"]["force"], VARS["_cassandra_node_ops_force"]):
+        assert render(force, cassandra_rack_force="true") is True  # (its former name)
+        assert render(force) is False
 
 
 def test_stop_expects_the_nodes_it_stopped_down():
@@ -86,9 +86,18 @@ def test_stop_expects_the_nodes_it_stopped_down():
     hostvars = {"n1": {"inventory_hostname": "n1", "cassandra_op_done": True, "_cassandra_preflight": {"ring_address": "10.0.0.1"}},
                 "n2": {"inventory_hostname": "n2", "_cassandra_preflight": {"ring_address": "10.0.0.2"}},
                 "n3": {"inventory_hostname": "n3", "_cassandra_preflight": {"ring_address": "10.0.0.3"}}}
-    down = render(run["vars"]["cassandra_service_health_down_ok"], hostvars=hostvars, ansible_play_batch=["n2"],
-                  groups={"cassandra_node_ops_order": ["n1", "n2", "n3"]})
-    assert sorted(down) == ["10.0.0.1", "10.0.0.2"]
+    groups = {"cassandra_node_ops_order": ["n1", "n2", "n3"]}
+    stopped = render(run["vars"]["_stopped"], hostvars=hostvars, groups=groups)
+    assert stopped == ["n1"]
+
+    def down_ok(first):
+        return sorted(render(run["vars"]["cassandra_service_health_down_ok"], hostvars=hostvars, groups=groups,
+                             ansible_play_batch=["n2"], _stopped=stopped, _first=first))
+    assert down_ok({}) == ["10.0.0.1", "10.0.0.2"]
+    # (a run again: the nodes down before it, left out of its batches, expected down too)
+    assert down_ok({"_cassandra_node_ops_plan": {"down": ["10.0.0.9"]}}) == ["10.0.0.1", "10.0.0.2", "10.0.0.9"]
+    restart = plays("restart_nodes")[2]["vars"]["cassandra_service_health_down_ok"]
+    assert render(restart, _first={"_cassandra_node_ops_plan": {"down": ["10.0.0.9"]}}) == ["10.0.0.9"]
     assert run["vars"]["cassandra_service_node_checks_after"] is False
     assert "cassandra_service_resume_hint" in run["vars"]  # (nothing to resume: run again)
 
@@ -165,3 +174,30 @@ def test_another_playbook_s_target_refused_before_anything(tmp_path, playbook, a
     assert block[0] == "REFUSED  %s  prod  nothing was changed" % playbook
     assert block[1].startswith(why), block
     assert any(line.startswith("  WAY OUT") for line in block), block
+
+
+@pytest.mark.parametrize("name", ["start_nodes", "restart_nodes"])
+def test_the_progress_file_is_never_rolling_restart_s(name):
+    # (rolling_restart's resume takes the latest <cluster>-restart-*.done: a restart_nodes file is not one)
+    import fnmatch
+    progress = load("roles", "cassandra_operation", "tasks", "progress.yml")[0]
+    task = next(t for p in plays(name) for t in p.get("tasks", [])
+                if t.get("ansible.builtin.include_role", {}).get("tasks_from") == "progress.yml")
+    prefix = render(progress["vars"]["_prefix"].replace("lookup('community.cassandra.cassandra_hosts')", "'prod'"),
+                    **dict({"cassandra_service_node_action": "restart"}, **task["vars"]))
+    assert prefix.startswith("prod-%s-" % name)
+    for action in ("restart", "reboot", "start"):
+        assert not fnmatch.fnmatch(prefix + "20261207T101010.done", "prod-%s-*.done" % action)
+
+
+@pytest.mark.playbook
+def test_another_playbook_s_target_in_the_inventory_is_theirs(tmp_path):
+    # (only -e is refused: an inventory's cassandra_rolling_mode is rolling_restart's setting)
+    (tmp_path / "inventory").write_text(INVENTORY + "cassandra_rolling_mode=rack\n")
+    env = dict(ANSIBLE_STDOUT_CALLBACK="community.cassandra.ops", ANSIBLE_HOST_KEY_CHECKING="0", ANSIBLE_FORCE_COLOR="0",
+               PWD=str(tmp_path), COLUMNS="80")
+    rc, out = run_playbook(["-i", "inventory"] + LOCAL + ["-e", "ansible_become=false", "-e", "cassandra_hosts=prod",
+                                                          "community.cassandra.restart_nodes", "--check"],
+                           env, ("ANSIBLE_CONFIG", "ANSIBLE_INVENTORY", "CASSANDRA_CLUSTER"), cwd=tmp_path,
+                           stdin=subprocess.DEVNULL)
+    assert "cassandra_rolling_mode" not in out, out

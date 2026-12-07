@@ -303,6 +303,7 @@
       vars:
         cassandra_service_node_action: start
         _cassandra_progress_key: "{{ (ansible_limit | default('') | to_json | hash('sha1'))[:8] }}"
+        _cassandra_progress_operation: start_nodes
 
     # what the next plays run on: the nodes to start, in their order (each batch's size: the serial below)
     - name: Note the nodes to start
