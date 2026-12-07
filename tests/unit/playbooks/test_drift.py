@@ -343,7 +343,7 @@ def test_fixes_names_the_files_to_edit_and_writes_none(tmp_path):
 
 
 def test_no_file_names_the_removed_inventory_fix_playbook():
-    # (rc6: the playbook is removed, the import places the values: only its removal's changelog fragment names it)
+    # (rc6: the playbook is removed, the import places the values; never released upstream: no changelog entry)
     removed = "drift" + "_fix"
     paths = [os.path.join(TOP, "README.md")]
     for part in ("changelogs/fragments", "docs", "meta", "playbooks", "plugins", "roles", "tests/unit"):
@@ -354,4 +354,4 @@ def test_no_file_names_the_removed_inventory_fix_playbook():
         with open(path, "rb") as f:
             if removed.encode() in f.read():
                 found.append(os.path.relpath(path, TOP))
-    assert found == ["changelogs/fragments/drift-fix-removed.yml"], found
+    assert found == [], found
