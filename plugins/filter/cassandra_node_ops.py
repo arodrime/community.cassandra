@@ -395,8 +395,8 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
                 ("then run again:", _command(operation, run, again))]
         if not keyspaces_read:
             # (the resume's own nodes down: a fact that may explain cqlsh failing, not a cause checked)
-            hard += ["%s %s down: stopped by the interrupted run" % (out.nodes(resumed), "are" if len(resumed) > 1
-                                                                      else "is")] if resumed else []
+            verb = "are" if len(resumed) > 1 else "is"
+            hard += ["%s %s down: stopped by the interrupted run" % (out.nodes(resumed), verb)] if resumed else []
             hard.append(_NOT_READ % asked_cql)
             way_out.append(("check cqlsh on %s, then run again:" % asked_cql,
                             _command(operation, run, again)))
@@ -1145,8 +1145,8 @@ def cassandra_start_done(ring, targets, ring_addresses, names=None, command="", 
         host = names.get(address, "")
         if address in mine or _state(entry) == "UN" or (host and host in (left or [])):
             continue
-        lines.append(out.WARNING + "%s is %s, not started by this run" % (_where(address, entry, names),
-                                                                           _state(entry)))
+        where = _where(address, entry, names)
+        lines.append(out.WARNING + "%s is %s, not started by this run" % (where, _state(entry)))
         if host and _state(entry) == "DN":
             down.append(host)
     items = []
