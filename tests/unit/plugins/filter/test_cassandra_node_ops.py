@@ -238,7 +238,7 @@ def test_dc_and_all_always_ask():
     p = down_plan([["node3"]], parallel="all", keyspaces=SAFE, how="every node at once")
     assert p["question"] == "Restart node3, every node at once?"
     # (audit 2026-12-08: nothing lost, said so, never "LOCAL_QUORUM can fail")
-    assert quorum(p) == ["1 node down at once: every keyspace keeps LOCAL_QUORUM"]
+    assert quorum(p) == ["1 node down at once: no keyspace loses LOCAL_QUORUM"]
 
 
 def test_stop_one_at_a_time_says_its_nodes_down_together():
@@ -286,8 +286,9 @@ def test_restart_of_a_down_node_refused_with_start_nodes():
     # (node3 the run's only target: no "leave it out", its --limit would match no host)
     assert "!node3" not in text
     width_ok(lines)
+    # (no "leave it out": the run would then be refused, node3 down; audit 2026-12-08)
     text = said(down_plan([["node3"], ["node5"]], the_ring=ring(node3="DN"), limit="node3,node5")["refusal"])
-    assert "or leave it out:" in text and "--limit 'node3,node5,!node3'" in text
+    assert "leave it out" not in text and "start it: ansible-playbook" in text
     # (a resume: the node the interrupted run stopped at may be down)
     assert down_plan([["node3"]], the_ring=ring(node3="DN"), resume=True)["refusal"] == []
 
@@ -989,7 +990,9 @@ def test_every_question_leaves_room_for_its_answer(parallel):
 def test_a_resume_with_another_parallelism_says_so():
     # (audit 2026-12-08: a rack run's resume asked one at a time: node4, left down too, is no node to start first)
     text = said(down_plan([["node3"], ["node4"]], the_ring=ring(node3="DN", node4="DN"), resume=True, limit="")["refusal"])
-    assert "node4 is DN" in text and "the interrupted run's cassandra_parallel another: resume with it" in text
+    assert "node4 is DN" in text and "start it: ansible-playbook" in text and "--limit node4 -e cassandra_force=true" in text
+    assert "if the interrupted run used another cassandra_parallel (PARALLEL), resume with it:" in text
+    assert "-e cassandra_rolling_resume=true -e cassandra_parallel=PARALLEL" in text
 
 
 def test_a_ring_address_with_no_inventory_name_said_once():
@@ -997,3 +1000,20 @@ def test_a_ring_address_with_no_inventory_name_said_once():
     the_ring["dc1"]["nodes"].append({"address": "10.0.0.9", "rack": "r1", "status": "D", "state": "N"})
     lines = down_plan([["node3"]], the_ring=the_ring)["refusal"]
     assert "  Why:  10.0.0.9 is DN: the cluster is not healthy" in lines
+
+
+def test_restart_s_down_targets_started_in_one_run_with_the_other_nodes_down():
+    # (audit 2026-12-08: one start_nodes run for every node down, never one that start_nodes refuses)
+    lines = down_plan([["node3"], ["node4"]], the_ring=ring(node3="DN", node4="DN"), limit="node3,node4")["refusal"]
+    assert lines[lines.index("    1. start them:") + 2] == "         -e cassandra_hosts=prod --limit node3,node4"
+    lines = down_plan([["node3"]], the_ring=ring(node3="DN", node6="DN"), limit="node3")["refusal"]
+    assert "        node6 (10.0.0.6) is DN: the cluster is not healthy" in lines
+    assert "--limit node3,node6" in said(lines)
+    diag = {"node3": DOWN, "node4": DOWN, "node6": DOWN}
+    assert plan(["node3", "node4"], diag, ring(node3="DN", node4="DN"))["refusal"] == []
+    assert plan(["node3", "node6"], diag, ring(node3="DN", node6="DN"))["refusal"] == []
+
+
+def test_the_nodes_cqlsh_was_tried_on_named():
+    text = said(down_plan([["node3"]], keyspaces={}, keyspaces_read=False, cqlsh_on=["node1", "node2", "node4"])["refusal"])
+    assert "cqlsh on node1, node2, node4 failed" in text and "check cqlsh on node1, node2, node4, then run again:" in text

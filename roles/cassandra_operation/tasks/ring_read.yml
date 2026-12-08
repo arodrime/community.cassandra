@@ -2,8 +2,8 @@
 # One host of a node operation's candidates, until one answers: the ring as it sees it (nodetool status) and, by
 # cqlsh, start_nodes' gc_grace_seconds of the tables and views (not read: the default 10 days, said), or
 # (_cassandra_ring_replication: true) stop_nodes' and restart_nodes' keyspaces' replication (cqlsh failing there,
-# a drained node: the next one; none answers: the first ring read, kept in _cassandra_ring_fallback, refused unless
-# forced)
+# a drained node: the next one, 3 nodes at most; none answers: refused unless forced, the first ring read kept in
+# _cassandra_ring_fallback when fewer nodes were asked)
 - name: Read the ring from {{ _cassandra_ring_candidate }}
   community.cassandra.cassandra_status:
     poll: 1  # once
@@ -51,9 +51,13 @@
   ansible.builtin.set_fact:
     # (stop_nodes, restart_nodes: kept once cqlsh answered; the first ring read kept as the fallback)
     _cassandra_ring_found: >-
-      {{ _this if _this.replication_read | bool or not _cassandra_ring_replication | default(false) | bool else {} }}
-    _cassandra_ring_fallback: "{{ _cassandra_ring_fallback | default({}, true) or _this }}"
+      {{ _this | combine({'cqlsh_on': _tried}) if _this.replication_read | bool or _tried | length >= 3
+         or not _cassandra_ring_replication | default(false) | bool else {} }}
+    _cassandra_ring_fallback: >-
+      {{ (_cassandra_ring_fallback | default({}, true) or _this) | combine({'cqlsh_on': _tried}) }}
   vars:
+    # (cqlsh tried on 3 nodes at most: a wrong login fails on every node)
+    _tried: "{{ (_cassandra_ring_fallback | default({}, true)).cqlsh_on | default([]) + [_cassandra_ring_candidate] }}"
     _this:
       from: "{{ _cassandra_ring_candidate }}"
       status: "{{ _cassandra_ring_try.cluster_status }}"

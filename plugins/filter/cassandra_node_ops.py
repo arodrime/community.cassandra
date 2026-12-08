@@ -245,7 +245,8 @@ def _impact(batches, by_address, ring_addresses, hosts, down=()):
 
 def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="restart_nodes", parallel="one",
                         how="", scope="", force=False, reboot=False, keyspaces_read=True, seen_from="", asked=None,
-                        names=None, seeds=None, hosts=None, cluster="", command_args=None, limit="", resume=False):
+                        names=None, seeds=None, hosts=None, cluster="", command_args=None, limit="", resume=False,
+                        cqlsh_on=None):
     """Whether stop_nodes or restart_nodes may run, and its screen. batches: cassandra_node_batches' (each one goes
     down at once: restart_nodes brings it back before the next; stop_nodes leaves each down, so its whole target is
     judged at once); keyspaces: cassandra_keyspaces' {name: {rf}} (keyspaces_read false: cqlsh failed); ring:
@@ -254,7 +255,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     that the run does not act on, or the replication not read; a node the ring does not have never does); reboot:
     cassandra_reboot; seeds: the seeds' hosts; hosts: every node of the cluster; names: {address: host};
     command_args, limit: the run's command and --limit (the way outs); resume: cassandra_rolling_resume
-    (restart_nodes' only: see the table).
+    (restart_nodes' only: see the table); cqlsh_on: the nodes cqlsh was tried on (the replication not read).
     -> {"refusal": [lines], "batches": [[hosts]] (stop: the nodes already down left out), "skipped": [hosts
     already down], "down": [addresses down before the run it does not act on: its health checks expect them
     down], "resumed": [a resume's hosts the interrupted run left down: its first batch's], "resumed_down": [their
@@ -280,6 +281,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
         parallel dc or all
     """
     stop = operation == "stop_nodes"
+    asked_cql = out.nodes(cqlsh_on) if cqlsh_on else seen_from or "the nodes"
     entries = _ring_entries(ring)
     names = dict((_ip(str(a)), h) for a, h in (names or {}).items())
     addresses = dict((h, _ip(str(a))) for h, a in (ring_addresses or {}).items())
@@ -302,7 +304,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     resumed = next((d for d in down_targets if d), []) if resume else []
     result = {"refusal": [], "batches": [], "skipped": [], "down": [], "resumed": [], "resumed_down": [], "screen": {},
               "question": ""}
-    hard, risks, warnings, skipped, rows = [], [], [], [], []
+    hard, risks, warnings, skipped, rows, dn_targets = [], [], [], [], [], []
     way_out = []
 
     def leave_out(step, host):
@@ -335,10 +337,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
             rows[-1]["row"] = "%s: stopped by the interrupted run, restarted first" % state
         elif state in ("DN", "D?"):
             hard.append("%s is %s: %s restarts running nodes" % (host, state, operation))
-            way_out.append(("%s: start it:" % host, _command("start_nodes", dict(args, limit=host), {})))
-            leave_out("or leave it out:", host)
-            if resume:  # (a node the interrupted run left down, in a later batch: another cassandra_parallel)
-                way_out.append(("or, the interrupted run's cassandra_parallel another: resume with it", ""))
+            dn_targets.append(host)  # (started together with the other nodes down, below)
         else:
             hard.append("%s is %s: an operation runs on it (joining, leaving or moving)" % (host, state))
             way_out.append(("%s: wait until it ends, then run again:" % host, _command(operation, run, again)))
@@ -357,6 +356,17 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     # an unhealthy cluster: a node down before the run that the run does not act on (stop_nodes' own targets
     # already down: its run again; a resume's interrupted batch: acted on); stopped unless cassandra_force
     unhealthy = [a for a in down_before if a not in [addresses.get(h) for h in skipped]]
+    if dn_targets:
+        # restart: its targets down, started in one run with every other node down (start_nodes refuses a run
+        # that leaves one down; a resume's interrupted nodes stay down: forced)
+        hard += ["%s is %s: the cluster is not healthy" % (_who(a, names), _state(entries[a])) for a in unhealthy]
+        down_names = dn_targets + [names.get(a, a) for a in unhealthy if names.get(a, a) in hosts]
+        way_out += [("start %s:" % ("it" if len(down_names) == 1 else "them"), _command(
+            "start_nodes", dict(args, limit=",".join(down_names)), {"cassandra_force": "true"} if resumed else {})),
+            ("then run again:", _command(operation, run, again))]
+        if resume:  # (nodes left down in a later batch: the interrupted run's batches were others)
+            way_out.append(("or, if the interrupted run used another cassandra_parallel (PARALLEL), resume with it:",
+                            _command(operation, run, dict(again, cassandra_parallel="PARALLEL"))))
     if entries and not hard and not force and (unhealthy or not keyspaces_read):
         hard += ["%s is %s: the cluster is not healthy" % (_who(a, names), _state(entries[a]))
                  for a in unhealthy]
@@ -372,14 +382,14 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
         elif down_names:
             way_out.append(("start %s first, then run again:" % ", ".join(down_names), _command(operation, run, again)))
         if not keyspaces_read:
-            hard.append(_NOT_READ % (seen_from or "the nodes"))
-            way_out.append(("check cqlsh on %s, then run again:" % (seen_from or "the nodes"),
+            hard.append(_NOT_READ % asked_cql)
+            way_out.append(("check cqlsh on %s, then run again:" % asked_cql,
                             _command(operation, run, again)))
         way_out.append(("or go on%s:" % ((" with it down" if len(unhealthy) == 1 else " with them down")
                                          if unhealthy else ""),
                         _command(operation, run, dict(again, cassandra_force="true"))))
     elif entries and not hard and not keyspaces_read:
-        risks.append(_NOT_READ % (seen_from or "the nodes"))
+        risks.append(_NOT_READ % asked_cql)
     elif entries and not hard:
         for batch in judged:
             verdict = _can_go_down(keyspaces or {}, ring, [addresses[h] for h in batch if h in addresses],
@@ -387,7 +397,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
             hard += [p for p in verdict["hard"] if p not in hard]
             # (more replicas down than LOCAL_QUORUM can lose, or the single replica of RF 1 or 2: the danger tier;
             # a stock SimpleStrategy keyspace, a seed: a note)
-            # (LOCAL_QUORUM failing already, RF above the DC's nodes: the run changes nothing for it, a note)
+            # (LOCAL_QUORUM failing already, fewer nodes in the DC than it needs: the run changes nothing, a note)
             risky = verdict["problems"] + [r["text"] for r in verdict["rows"] if r["outcome"] == "warning"
                                            and r["keyspace"] not in SOFT_SIMPLE and r["tolerated"] >= 0]
             risks += [r for r in risky if r not in risks]
@@ -416,7 +426,7 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
         # (stop_nodes: its nodes stay down, together whatever cassandra_parallel)
         shown.append({"label": "quorum", "text": ["%s down %s%s: %s" % (
             out.plural(size, "node"), "together" if stop else "at once", already,
-            whole or ("reads and writes at LOCAL_QUORUM can fail" if risks else "every keyspace keeps LOCAL_QUORUM"))]
+            whole or ("reads and writes at LOCAL_QUORUM can fail" if risks else "no keyspace loses LOCAL_QUORUM"))]
             + risks})
         result["question"] = _question("Stop" if stop else "Restart" if not reboot else "Reboot", acting,
                                        how or _HOW[parallel])
@@ -444,7 +454,8 @@ def _who(address, names):
 def _question(verb, hosts, how):
     """The question, within _QUESTION columns (" Answer yes or no:" after it fits 79): the nodes named, else
     counted, else the parallelism left to the screen above it."""
-    for question in ("%s %s, %s?" % (verb, out.nodes(hosts), how), "%s %s, %s?" % (verb, out.plural(len(hosts), "node"), how)):
+    for question in ("%s %s, %s?" % (verb, out.nodes(hosts), how),
+                     "%s %s, %s?" % (verb, out.plural(len(hosts), "node"), how)):
         if len(question) <= _QUESTION:
             return question
     return "%s %s?" % (verb, out.plural(len(hosts), "node"))
@@ -985,7 +996,8 @@ def cassandra_start_plan(targets, diagnoses, ring, ring_addresses, hint_window=1
         # (one run starts them all: start_nodes refuses a run that leaves one of them down)
         if set(others_names) <= set(hosts or []):
             way_out.append(("start %s with this run:" % ("it" if len(others_names) == 1 else "them"),
-                            _command(operation, dict(args, limit=",".join(targets + others_names)), extra)))
+                            _command(operation, dict(args, limit=",".join([limit or ",".join(targets)] + others_names)),
+                                     extra)))
         else:
             way_out.append(("start %s first, then run again:" % ", ".join(others_names), again))
         way_out.append(("or go on with %s down:" % ("it" if len(others_names) == 1 else "them"),

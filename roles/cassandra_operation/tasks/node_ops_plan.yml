@@ -75,6 +75,7 @@
       resume: "{{ cassandra_rolling_resume | default(false) }}"
       keyspaces_read: "{{ _ring.replication_read | default(false) }}"
       seen_from: "{{ _ring.from | default('') }}"
+      cqlsh_on: "{{ _ring.cqlsh_on | default([]) }}"
       asked: "{{ ansible_play_hosts + query('community.cassandra.cassandra_nodes') | reject('in', ansible_play_hosts) | list }}"
       names: "{{ query('community.cassandra.cassandra_nodes') | community.cassandra.cassandra_host_addresses(hostvars) }}"
       # (the seeds known only when the play holds every node: under --limit, the others' are not read)

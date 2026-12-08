@@ -230,19 +230,30 @@ def test_the_replication_read_only_with_keyspaces_in_cqlsh_s_answer():
 
 def test_a_node_that_fails_cqlsh_is_passed_for_the_next_one():
     # (audit 2026-12-08: a resume read from a drained node, its native transport off: the next node answers cqlsh;
-    # none does: the first ring read, its replication not read)
-    keep = next(t for t in load("roles", "cassandra_operation", "tasks", "ring_read.yml")
-                if t["name"] == "Keep it")["ansible.builtin.set_fact"]
+    # 3 nodes at most, a wrong login failing on all; fewer nodes: the first ring read, its replication not read)
+    task = next(t for t in load("roles", "cassandra_operation", "tasks", "ring_read.yml") if t["name"] == "Keep it")
+    keep, tried = task["ansible.builtin.set_fact"], task["vars"]["_tried"]
     failed, read = {"from": "n1", "replication_read": False}, {"from": "n2", "replication_read": True}
-    assert render(keep["_cassandra_ring_found"], _this=failed, _cassandra_ring_replication=True) == {}
-    assert render(keep["_cassandra_ring_fallback"], _this=failed, _cassandra_ring_fallback={}) == failed
-    assert render(keep["_cassandra_ring_fallback"], _this=read, _cassandra_ring_fallback=failed) == failed
-    assert render(keep["_cassandra_ring_found"], _this=read, _cassandra_ring_replication=True) == read
+
+    def kept(name, this, fallback, replication=True, candidate="n2"):
+        t = render(tried, _cassandra_ring_fallback=fallback, _cassandra_ring_candidate=candidate)
+        return render(keep[name], _this=this, _tried=t, _cassandra_ring_fallback=fallback,
+                      _cassandra_ring_replication=replication)
+    assert kept("_cassandra_ring_found", failed, {}, candidate="n1") == {}
+    assert kept("_cassandra_ring_fallback", failed, {}, candidate="n1") == dict(failed, cqlsh_on=["n1"])
+    first = dict(failed, cqlsh_on=["n1"])
+    assert kept("_cassandra_ring_found", read, first) == dict(read, cqlsh_on=["n1", "n2"])
+    assert kept("_cassandra_ring_fallback", read, first) == dict(failed, cqlsh_on=["n1", "n2"])
+    # (the third failure kept: the refusal names the three)
+    third = dict(failed, from_="n3")
+    assert kept("_cassandra_ring_found", third, dict(failed, cqlsh_on=["n1", "n2"]), candidate="n3") == dict(
+        third, cqlsh_on=["n1", "n2", "n3"])
     # (start_nodes reads gc_grace: a ring read is kept whatever cqlsh did)
-    assert render(keep["_cassandra_ring_found"], _this=failed, _cassandra_ring_replication=False) == failed
+    assert kept("_cassandra_ring_found", failed, {}, replication=False, candidate="n1") == dict(failed, cqlsh_on=["n1"])
     ring = PLAN_TASKS["Work out the plan"]["vars"]["_ring"]
-    hostvars = {"n1": {"_cassandra_ring_found": {}, "_cassandra_ring_fallback": failed}}
-    assert render(ring, hostvars=hostvars, ansible_play_hosts=["n1"]) == failed
+    hostvars = {"n1": {"_cassandra_ring_found": {}, "_cassandra_ring_fallback": first}}
+    assert render(ring, hostvars=hostvars, ansible_play_hosts=["n1"]) == first
+    assert PLAN_TASKS["Work out the plan"]["vars"]["_context"]["cqlsh_on"] == "{{ _ring.cqlsh_on | default([]) }}"
 
 
 def test_a_stop_keeps_the_unit_as_the_inventory_says_unless_rebooted():
