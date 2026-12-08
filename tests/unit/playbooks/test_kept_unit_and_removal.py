@@ -233,7 +233,7 @@ def test_node_drain_failure(result, resumed, stops, warns):
         variables["cassandra_service_drain"] = dict(result, skipped=True)
     assert true(stop["when"], **variables) is stops
     if not skipped:
-        assert true(warn["when"], **variables) is (warns is not None or stops or resumed)
+        assert true(warn["when"], **variables) is (warns is not None or stops)  # (a resumed node: no warning)
     if warns:
         assert warns in render(warn["ansible.builtin.debug"]["msg"], **variables)
     assert tasks.index(drain) + 1 == tasks.index(stop) and tasks.index(stop) + 1 == tasks.index(warn)
