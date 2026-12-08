@@ -295,10 +295,10 @@ def test_restart_of_a_down_node_refused_with_start_nodes():
     # (its replication not read: the refusal says the nodes the interrupted run left down; operator-eye 2026-12-08)
     lines = down_plan([["node3", "node4"]], the_ring=ring(node3="DN", node4="DN"), resume=True, keyspaces_read=False,
                       limit="")["refusal"]
-    assert "  Why:  node3, node4 are DN: stopped by the interrupted run" in lines and "cassandra_force=true" in said(lines)
+    assert "  Why:  node3, node4 are down: stopped by the interrupted run" in lines and "cassandra_force=true" in said(lines)
     width_ok(lines)
-    lines = down_plan([["node3"]], the_ring=ring(node3="DN"), resume=True, keyspaces_read=False)["refusal"]
-    assert "  Why:  node3 is DN: stopped by the interrupted run" in lines
+    lines = down_plan([["node3"]], the_ring=ring(node3="D?"), resume=True, keyspaces_read=False)["refusal"]
+    assert "  Why:  node3 is down: stopped by the interrupted run" in lines
     assert "stopped by the interrupted run" not in said(down_plan([["node3"]], keyspaces_read=False)["refusal"])
 
 
