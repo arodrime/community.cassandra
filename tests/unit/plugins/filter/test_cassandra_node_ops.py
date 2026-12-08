@@ -131,7 +131,7 @@ def test_a_single_replica_of_rf_2_asks():
     p = down_plan([["node3"]], limit="node3")
     assert p["refusal"] == [] and p["batches"] == [["node3"]]
     assert p["question"] == "Restart node3, one node at a time?"
-    assert quorum(p)[0] == "1 node(s) down at once: reads and writes at LOCAL_QUORUM can fail"
+    assert quorum(p)[0] == "1 node down at once: reads and writes at LOCAL_QUORUM can fail"
     assert "app has 2 replicas in dc1: LOCAL_QUORUM fails for the data of node3" in quorum(p)
     width_ok(cassandra_screen(p["screen"]).splitlines())
 
@@ -149,7 +149,7 @@ def test_a_batch_with_too_many_replicas_asks_with_its_impact():
     assert "system_auth: RF 3 in dc1, up to 2 replicas of a range down (node1, node2); LOCAL_QUORUM needs 2 of" \
            " 3 up" in quorum(p)
     text = cassandra_screen(p["screen"])
-    assert "WARNING" in text and "2 node(s) down at once" in text
+    assert "WARNING" in text and "2 nodes down at once" in text
     width_ok(text.splitlines())
 
 
@@ -218,9 +218,9 @@ def test_stop_never_starts_its_own_target_first():
 
 def test_the_impact_of_every_batch_said():
     p = down_plan([["node1", "node2"], ["node5", "node6"], ["node3", "node4"]], parallel="rack")
-    assert quorum(p)[0] == "2 node(s) down at once: datacenter dc2 is unavailable"
+    assert quorum(p)[0] == "2 nodes down at once: datacenter dc2 is unavailable"
     p = down_plan([["node1", "node2", "node3", "node4"], ["node5", "node6"]], parallel="dc")
-    assert quorum(p)[0] == "4 node(s) down at once: datacenters dc1, dc2 are unavailable, one at a time"
+    assert quorum(p)[0] == "4 nodes down at once: datacenters dc1, dc2 are unavailable, one at a time"
     width_ok(cassandra_screen(p["screen"]).splitlines())
 
 
@@ -228,15 +228,54 @@ def test_the_impact_counts_the_nodes_down_already():
     # (stopping dc1 with node6 down, forced: dc2 is left with node5 only, then down too: the whole cluster)
     p = down_plan([["node1", "node2", "node3", "node4", "node5"]], operation="stop_nodes", the_ring=ring(node6="DN"),
                   force=True)
-    assert quorum(p)[0] == "5 node(s) stopped at once, node6 down already: the whole cluster is unavailable"
+    assert quorum(p)[0] == "5 nodes down together, node6 down already: the whole cluster is unavailable"
 
 
 def test_dc_and_all_always_ask():
     # (a datacenter or every node at once: the WARNING and the question, even when the replicas allow it)
     p = down_plan([["node5", "node6"]], parallel="dc", keyspaces=SAFE, how="one datacenter at a time")
-    assert p["question"] and quorum(p)[0] == "2 node(s) down at once: datacenter dc2 is unavailable"
+    assert p["question"] and quorum(p)[0] == "2 nodes down at once: datacenter dc2 is unavailable"
     p = down_plan([["node3"]], parallel="all", keyspaces=SAFE, how="every node at once")
     assert p["question"] == "Restart node3, every node at once?"
+    # (audit 2026-12-08: nothing lost, said so, never "LOCAL_QUORUM can fail")
+    assert quorum(p) == ["1 node down at once: every keyspace keeps LOCAL_QUORUM"]
+
+
+def test_stop_one_at_a_time_says_its_nodes_down_together():
+    # (audit 2026-12-08: stop_nodes' nodes stay down, never "at once" against "one node at a time")
+    p = down_plan([["node1"], ["node2"]], operation="stop_nodes")
+    assert quorum(p)[0].startswith("2 nodes down together") and p["question"].endswith("one node at a time?")
+
+
+def test_quorum_failing_already_is_only_a_note():
+    # (RF 3 in dc2 of 2 nodes: LOCAL_QUORUM fails already, a run changes nothing for it: no question)
+    p = down_plan([["node3"]], keyspaces=dict(SAFE, wide={"class": "NetworkTopologyStrategy", "rf": {"dc1": 9}}))
+    assert p["question"] == "" and [w["label"] for w in p["screen"]["warnings"]] == ["replicas"]
+
+
+def test_another_node_joining_leaving_or_moving_is_a_warning():
+    p = down_plan([["node3"]], the_ring=ring(node6="UL"), keyspaces=SAFE)
+    assert p["refusal"] == [] and p["question"] == ""
+    assert p["screen"]["warnings"] == [{"label": "ring", "each": [
+        "node6 (10.0.0.6) is UL: writes need its pending replicas too"]}]
+
+
+def test_every_start_first_way_out_is_not_refused_for_the_same_nodes():
+    # (audit 2026-12-08: a way out that starts the nodes down must pass start_nodes' own health rule)
+    diag = {"node3": DOWN, "node6": DOWN}
+    # start_nodes, two nodes down, one targeted: both in one run
+    lines = plan(["node3"], diag, ring(node3="DN", node6="DN"))["refusal"]
+    assert "--limit node3,node6" in said(lines)
+    assert plan(["node3", "node6"], diag, ring(node3="DN", node6="DN"))["refusal"] == []
+    # stop_nodes run again, its own target node3 down, node6 down too: node6 started with node3 staying down, forced
+    lines = down_plan([["node3", "node4"]], operation="stop_nodes", the_ring=ring(node3="DN", node6="DN"),
+                      limit="node3,node4")["refusal"]
+    assert "1. start it first (node3 staying down):" in said(lines)
+    assert "community.cassandra.start_nodes -e cassandra_hosts=prod --limit node6 -e cassandra_force=true" in said(lines)
+    assert plan(["node6"], diag, ring(node3="DN", node6="DN"), force=True)["refusal"] == []
+    # a resume, node3 left down by the interrupted run, node6 down: the same
+    lines = down_plan([["node3"], ["node4"]], the_ring=ring(node3="DN", node6="DN"), resume=True, limit="")["refusal"]
+    assert "start it first (node3 staying down):" in said(lines) and "--limit node6 -e cassandra_force=true" in said(lines)
 
 
 def test_restart_of_a_down_node_refused_with_start_nodes():
@@ -328,7 +367,7 @@ def test_the_nodes_down_before_the_run_are_expected_down():
 def test_stop_judges_its_whole_target_and_leaves_out_the_nodes_down():
     # one at a time, they stay down: node1 and node2 down together all the same
     p = down_plan([["node1"], ["node2"]], operation="stop_nodes")
-    assert "up to 2 replicas" in " ".join(quorum(p)) and quorum(p)[0].startswith("2 node(s) stopped at once")
+    assert "up to 2 replicas" in " ".join(quorum(p)) and quorum(p)[0].startswith("2 nodes down together")
     p = down_plan([["node3"], ["node5"]], operation="stop_nodes", the_ring=ring(node5="DN"), keyspaces=SAFE)
     assert p["refusal"] == [] and p["batches"] == [["node3"]] and p["skipped"] == ["node5"] and p["question"] == ""
     assert "STOP NODES  node3 of prod" in cassandra_screen(p["screen"])
@@ -340,9 +379,9 @@ def test_all_asks_with_the_impact():
     # (owner, 2026-12-04: the question, with a WARNING saying how many nodes and the impact)
     p = down_plan([HOSTS], parallel="all", how="every node at once")
     assert p["question"] == "Restart 6 nodes: node1..node6, every node at once?"
-    assert quorum(p)[0] == "6 node(s) down at once: the whole cluster is unavailable"
+    assert quorum(p)[0] == "6 nodes down at once: the whole cluster is unavailable"
     p = down_plan([["node5", "node6"]], parallel="all", operation="stop_nodes")
-    assert quorum(p)[0] == "2 node(s) stopped at once: datacenter dc2 is unavailable"
+    assert quorum(p)[0] == "2 nodes down together: datacenter dc2 is unavailable"
     assert p["question"].startswith("Stop node5, node6")
 
 
@@ -538,10 +577,9 @@ def test_plan_other_nodes_down_refused_unless_forced():
     lines = plan(["node3"], {"node3": DOWN}, ring(node3="DN", node6="DN", node2="UL"))["refusal"]
     assert lines[0] == "REFUSED  start_nodes  prod  nothing was changed"
     assert "  Why:  node6 (10.0.0.6) is DN: the cluster is not healthy" in lines and "node2 (" not in said(lines)
-    assert "    1. start it first:" in lines and "    2. then run again:" in lines
-    assert "    3. or go on with it down:" in lines
+    assert "    1. start it with this run:" in lines and "    2. or go on with it down:" in lines
     text = said(lines)
-    assert "community.cassandra.start_nodes -e cassandra_hosts=prod --limit node6" in text
+    assert "community.cassandra.start_nodes -e cassandra_hosts=prod --limit node3,node6" in text
     assert "--limit node3 -e cassandra_force=true" in text
     width_ok(lines)
     p = plan(["node3"], {"node3": DOWN}, ring(node3="DN", node6="DN", node2="UL"), force=True)
@@ -795,7 +833,7 @@ def test_plan_batches_keep_only_the_nodes_started():
     p = plan(["node3", "node4"], {"node3": DOWN, "node4": DOWN}, ring(node3="DN", node4="DN"),
              batches=[["node3", "node4"]], parallel="all")
     assert p["question"] == "Start node3, node4, every node at once?"
-    assert p["screen"]["warnings"][-1] == {"label": "every node at once", "text": "2 node(s) start at the same time"}
+    assert p["screen"]["warnings"][-1] == {"label": "every node at once", "text": "2 nodes start at the same time"}
 
 
 def test_ring_addresses():
@@ -934,3 +972,28 @@ def test_java_form_of_an_ipv6_address():
     p = cassandra_start_plan(["node3"], {"node3": down(11 * 86400)}, {}, {"node3": "2001:db8::3"}, cluster="prod",
                              hosts=["node3", "node4"])
     assert "-e cassandra_replace_address=2001:db8:0:0:0:0:0:3" in " ".join(x.strip(" \\") for x in p["refusal"])
+
+
+@pytest.mark.parametrize("parallel", ["one", "rack", "dc", "all", "node_per_dc", "rack_per_dc"])
+def test_every_question_leaves_room_for_its_answer(parallel):
+    # (audit 2026-12-08: " Answer yes or no:" after the question fits 79 columns, long names counted instead)
+    long = dict(("10.0.0.%d" % i, "cassandra-node-%d.datacenter-one.example.internal" % i) for i in range(1, 7))
+    p = cassandra_down_plan([HOSTS], KEYSPACES, ring(), RING_ADDRESSES, operation="restart_nodes", parallel=parallel,
+                            how=batches(parallel)["how"], names=long, hosts=HOSTS, cluster="prod", seen_from="node1")
+    assert p["question"] and len(p["question"] + " Answer yes or no:") <= 79, p["question"]
+    p = cassandra_down_plan([["node3"]], KEYSPACES, ring(), RING_ADDRESSES, parallel=parallel, names=long, hosts=HOSTS,
+                            how=batches(parallel)["how"], cluster="prod", seen_from="node1")
+    assert len(p["question"] + " Answer yes or no:") <= 79, p["question"]
+
+
+def test_a_resume_with_another_parallelism_says_so():
+    # (audit 2026-12-08: a rack run's resume asked one at a time: node4, left down too, is no node to start first)
+    text = said(down_plan([["node3"], ["node4"]], the_ring=ring(node3="DN", node4="DN"), resume=True, limit="")["refusal"])
+    assert "node4 is DN" in text and "the interrupted run's cassandra_parallel another: resume with it" in text
+
+
+def test_a_ring_address_with_no_inventory_name_said_once():
+    the_ring = ring()
+    the_ring["dc1"]["nodes"].append({"address": "10.0.0.9", "rack": "r1", "status": "D", "state": "N"})
+    lines = down_plan([["node3"]], the_ring=the_ring)["refusal"]
+    assert "  Why:  10.0.0.9 is DN: the cluster is not healthy" in lines

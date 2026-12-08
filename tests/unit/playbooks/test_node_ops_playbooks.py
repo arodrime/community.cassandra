@@ -220,12 +220,29 @@ def test_the_seeds_judged_only_when_the_play_holds_every_node():
 
 def test_the_replication_read_only_with_keyspaces_in_cqlsh_s_answer():
     found = load("roles", "cassandra_operation", "tasks", "ring_read.yml")
-    read = next(t for t in found if t["name"] == "Keep it")["ansible.builtin.set_fact"]["_cassandra_ring_found"]
+    read = next(t for t in found if t["name"] == "Keep it")["vars"]["_this"]
     row = '{"keyspace_name": "system_auth", "replication": {"class": "NetworkTopologyStrategy", "dc1": "3"}}'
     for out, rc, expected in (("", 0, False), ("Warning: no rows\n", 0, False), (row + "\n", 0, True), (row, 1, False)):
         got = render(read["replication_read"], _cassandra_ring_tables={"rc": rc, "out": out},
                      _cassandra_ring_replication=True)
         assert got is expected, (out, rc)
+
+
+def test_a_node_that_fails_cqlsh_is_passed_for_the_next_one():
+    # (audit 2026-12-08: a resume read from a drained node, its native transport off: the next node answers cqlsh;
+    # none does: the first ring read, its replication not read)
+    keep = next(t for t in load("roles", "cassandra_operation", "tasks", "ring_read.yml")
+                if t["name"] == "Keep it")["ansible.builtin.set_fact"]
+    failed, read = {"from": "n1", "replication_read": False}, {"from": "n2", "replication_read": True}
+    assert render(keep["_cassandra_ring_found"], _this=failed, _cassandra_ring_replication=True) == {}
+    assert render(keep["_cassandra_ring_fallback"], _this=failed, _cassandra_ring_fallback={}) == failed
+    assert render(keep["_cassandra_ring_fallback"], _this=read, _cassandra_ring_fallback=failed) == failed
+    assert render(keep["_cassandra_ring_found"], _this=read, _cassandra_ring_replication=True) == read
+    # (start_nodes reads gc_grace: a ring read is kept whatever cqlsh did)
+    assert render(keep["_cassandra_ring_found"], _this=failed, _cassandra_ring_replication=False) == failed
+    ring = PLAN_TASKS["Work out the plan"]["vars"]["_ring"]
+    hostvars = {"n1": {"_cassandra_ring_found": {}, "_cassandra_ring_fallback": failed}}
+    assert render(ring, hostvars=hostvars, ansible_play_hosts=["n1"]) == failed
 
 
 def test_a_stop_keeps_the_unit_as_the_inventory_says_unless_rebooted():

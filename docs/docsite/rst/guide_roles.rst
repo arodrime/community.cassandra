@@ -792,8 +792,8 @@ nodes of a rack together, rack by rack), ``dc`` (the nodes of a datacenter), ``a
 each rack together is not offered: with RF 3 on three racks, two replicas of a range down. The run asks a question
 only with ``all``, its plan saying how many nodes start at once; with any other parallelism the checks below decide.
 Another node of the cluster down (``DN``, or a state not known), one the run does not start, refuses the run: the
-cluster is not healthy. The refusal names those nodes; the ways out: start them first (``start_nodes --limit`` them),
-or ``-e cassandra_force=true`` to go on with them down (said on the plan).
+cluster is not healthy. The refusal names those nodes; the ways out: start them with this run (its ``--limit`` with
+theirs), or ``-e cassandra_force=true`` to go on with them down (said on the plan).
 
 Before the plan, each target is read, nothing changed: its unit as systemd last saw it (how it ended: stopped,
 killed by a signal, the OOM killer, an exit status), whether a Cassandra JVM still runs (its pid and uptime), and its
@@ -880,12 +880,15 @@ at once, as its nodes stay down. The cluster's health and that judgement decide:
   ``SimpleStrategy`` are only a warning (stock keyspaces);
 - another node down (``DN``, or a state not known), one the run does not act on: refused, the cluster is not healthy,
   even when the run would add no risk. The refusal names those nodes; the ways out: start them first
-  (``start_nodes --limit`` them), then run again, or ``-e cassandra_force=true`` to go on with them down
+  (``start_nodes --limit`` them, forced when this run's own nodes stay down meanwhile: a stop run again, a
+  resume), then run again, or ``-e cassandra_force=true`` to go on with them down
   (``cassandra_rack_force``, ``rolling_restart``'s name, is read the same). Forced, those nodes are counted down by
   each batch's judgement (the question above when the run then takes ``LOCAL_QUORUM`` away), and the health checks
   between batches expect them to stay down (not waited for).
 
-The keyspaces' replication not read (cqlsh) is refused the same way (``cassandra_force`` goes on, and asks). The seeds
+The keyspaces' replication is read from the first node that answers cqlsh (a drained node does not); none does:
+refused the same way (``cassandra_force`` goes on, and asks). Another node joining, leaving or moving is a warning
+(writes need its pending replicas too); ``LOCAL_QUORUM`` failing already (RF above the datacenter's nodes) is a note. The seeds
 are judged (every seed down at once is a warning) only when the run holds every node (no ``--limit``). Refused
 whatever ``cassandra_force``: the ring not read, a node of the run not in the ring, or joining, leaving or moving; a
 node of the run down is left out by ``stop_nodes`` (nothing to stop: a stop run again) and refused by

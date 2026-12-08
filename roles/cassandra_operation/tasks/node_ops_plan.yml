@@ -3,8 +3,8 @@
 # preflight: the batches (cassandra_parallel), the ring and the keyspaces' replication read once, whether each batch
 # may go down (stop_nodes: the whole target, its nodes staying down); another node down refused before anything
 # changes unless cassandra_force; then the screen, a question when the run takes LOCAL_QUORUM away (dc, all, or a
-# batch the replicas cannot take), and the group the next play runs on, in the batches' order. _cassandra_node_ops_operation: stop_nodes or restart_nodes. The rules:
-# plugins/filter/cassandra_node_ops.py.
+# batch the replicas cannot take), and the group the next play runs on, in the batches' order.
+# _cassandra_node_ops_operation: stop_nodes or restart_nodes. The rules: plugins/filter/cassandra_node_ops.py.
 - name: Work out the batches
   ansible.builtin.set_fact:
     _cassandra_node_ops_batches: >-
@@ -34,6 +34,7 @@
 - name: Start the ring read
   ansible.builtin.set_fact:
     _cassandra_ring_found: {}
+    _cassandra_ring_fallback: {}
   run_once: true
 
 - name: Read the ring and the keyspaces' replication
@@ -56,7 +57,10 @@
   run_once: true
   vars:
     _b: "{{ _cassandra_node_ops_batches }}"
-    _ring: "{{ hostvars[ansible_play_hosts | first]._cassandra_ring_found | default({}) }}"
+    # (no node answered cqlsh, a drained node among them: the first ring read, its replication not read)
+    _ring: >-
+      {{ hostvars[ansible_play_hosts | first]._cassandra_ring_found | default({}, true)
+         or hostvars[ansible_play_hosts | first]._cassandra_ring_fallback | default({}) }}
     _nodes: "{{ query('community.cassandra.cassandra_nodes') }}"
     # what the plan is judged with (cassandra_down_plan's arguments)
     _context:

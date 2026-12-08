@@ -244,7 +244,8 @@
                | map(attribute='inventory_hostname') | list }}
           gc_grace_checked: "{{ cassandra_gc_grace_checked | default('') }}"
           crash_checked: "{{ cassandra_crash_checked | default('') }}"
-          force: "{{ cassandra_force | default(false) }}"
+          # (cassandra_rack_force: its former name, as stop_nodes and restart_nodes read it)
+          force: "{{ cassandra_force | default(false) | bool or cassandra_rack_force | default(false) | bool }}"
           unreached: >-
             {%- set out = [] -%}
             {%- for h in _t.targets if (hostvars[h]._cassandra_start_ssh | default({})).unreachable | default(false) -%}
@@ -331,11 +332,13 @@
     cassandra_service_node_action: start
     cassandra_service_summary_operation: start_nodes
     cassandra_service_node_batch: "{{ cassandra_parallel | default('one') != 'one' }}"
-    # the resume's command names the parallelism again, the nodes whose crash or gc_grace was read, and a node whose
-    # start failed (its startup error read: the stop said it)
+    # the resume's command names the parallelism again, cassandra_force, the nodes whose crash or gc_grace was read,
+    # and a node whose start failed (its startup error read: the stop said it)
     cassandra_service_resume_extra: >-
-      {{ _cassandra_start_targets.extra | combine(_checked | community.cassandra.cassandra_checked_extra(
+      {{ _cassandra_start_targets.extra | combine({'cassandra_force': 'true'} if _forced else {})
+         | combine(_checked | community.cassandra.cassandra_checked_extra(
            failed=inventory_hostname if _cassandra_stop_word | default('') == 'start failed' else '')) }}
+    _forced: "{{ cassandra_force | default(false) | bool or cassandra_rack_force | default(false) | bool }}"
     _checked:
       cassandra_crash_checked: "{{ cassandra_crash_checked | default('') }}"
       # (and the nodes a whole-cluster outage forgave: once some are up, the resume would judge them on their down time)
