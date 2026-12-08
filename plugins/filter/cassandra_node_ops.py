@@ -356,31 +356,41 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     # an unhealthy cluster: a node down before the run that the run does not act on (stop_nodes' own targets
     # already down: its run again; a resume's interrupted batch: acted on); stopped unless cassandra_force
     unhealthy = [a for a in down_before if a not in [addresses.get(h) for h in skipped]]
+    # (the hosts whose address is not known here, their facts not read under --limit: a node down they may be)
+    unresolved = [h for h in hosts if not addresses.get(h)]
+
+    def start_first(down, staying, text):
+        """The step that starts the nodes down in one start_nodes run (it refuses a run that leaves one down; the
+        nodes this run leaves down meanwhile, its own, forced): by name, else every node down (no --limit)."""
+        extra = {"cassandra_force": "true"} if staying else {}
+        said = " (%s staying down)" % ", ".join(staying) if staying else ""
+        named = [names.get(a, a) for a in down]
+        if set(named) <= set(hosts):
+            return [(text % ("it" if len(named) == 1 else "them") + said + ":",
+                     _command("start_nodes", dict(args, limit=",".join(named)), extra))]
+        if not unresolved:  # (a ring node the inventory does not have)
+            return [((text % ", ".join(named)) + " (not in the inventory: start it by hand):", "")]
+        return [(text % "the nodes down" + said + " (start_nodes, every node down):", _command(
+            "start_nodes", dict(args, limit=",".join("!" + h for h in staying) or None), extra))]
+
     if dn_targets:
-        # restart: its targets down, started in one run with every other node down (start_nodes refuses a run
-        # that leaves one down; a resume's interrupted nodes stay down: forced)
-        hard += ["%s is %s: the cluster is not healthy" % (_who(a, names), _state(entries[a])) for a in unhealthy]
-        down_names = dn_targets + [names.get(a, a) for a in unhealthy if names.get(a, a) in hosts]
-        way_out += [("start %s:" % ("it" if len(down_names) == 1 else "them"), _command(
-            "start_nodes", dict(args, limit=",".join(down_names)), {"cassandra_force": "true"} if resumed else {})),
-            ("then run again:", _command(operation, run, again))]
+        # restart: its targets down, started with every other node down; forced: those left as they are
+        hard += ["%s is %s: the cluster is not healthy" % (_who(a, names), _state(entries[a]))
+                 for a in ([] if force else unhealthy)]
+        way_out += start_first([addresses.get(h) for h in dn_targets] + ([] if force else unhealthy),
+                               resumed + ([names.get(a, a) for a in unhealthy] if force else []), "start %s") + [
+            ("then run again:", _command(operation, run, dict(again, **({"cassandra_force": "true"} if force else {}))))]
         if resume:  # (nodes left down in a later batch: the interrupted run's batches were others)
             way_out.append(("or, if the interrupted run used another cassandra_parallel (PARALLEL), resume with it:",
                             _command(operation, run, dict(again, cassandra_parallel="PARALLEL"))))
     if entries and not hard and not force and (unhealthy or not keyspaces_read):
         hard += ["%s is %s: the cluster is not healthy" % (_who(a, names), _state(entries[a]))
                  for a in unhealthy]
-        down_names = [names.get(a, a) for a in unhealthy]
-        # (the nodes this run leaves down meanwhile, its own: start_nodes refuses while they are down, forced)
-        staying = [names.get(a, a) for a in down_before if a not in unhealthy] + [h for h in resumed]
-        if down_names and set(down_names) <= set(hosts):
-            way_out += [("start %s first%s:" % ("it" if len(down_names) == 1 else "them",
-                                                " (%s staying down)" % ", ".join(staying) if staying else ""),
-                         _command("start_nodes", dict(args, limit=",".join(down_names)),
-                                  {"cassandra_force": "true"} if staying else {})),
-                        ("then run again:", _command(operation, run, again))]
-        elif down_names:
-            way_out.append(("start %s first, then run again:" % ", ".join(down_names), _command(operation, run, again)))
+        # (the nodes this run leaves down meanwhile, its own)
+        staying = [names.get(a, a) for a in down_before if a not in unhealthy] + list(resumed)
+        if unhealthy:
+            way_out += start_first(unhealthy, staying, "start %s first") + [
+                ("then run again:", _command(operation, run, again))]
         if not keyspaces_read:
             hard.append(_NOT_READ % asked_cql)
             way_out.append(("check cqlsh on %s, then run again:" % asked_cql,
@@ -993,11 +1003,14 @@ def cassandra_start_plan(targets, diagnoses, ring, ring_addresses, hint_window=1
         others_names = [names.get(a, a) for a in down_others]
         why += ["%s is %s: the cluster is not healthy" % (_who(a, names), _state(entries[a]))
                 for a in down_others]
-        # (one run starts them all: start_nodes refuses a run that leaves one of them down)
+        # (one run starts them all: start_nodes refuses a run that leaves one of them down; their names not known
+        # here, the other nodes' facts not read under --limit: every node down, no --limit)
+        unresolved = [h for h in hosts or [] if not _ip(str(ring_addresses.get(h) or ""))]
         if set(others_names) <= set(hosts or []):
             way_out.append(("start %s with this run:" % ("it" if len(others_names) == 1 else "them"),
-                            _command(operation, dict(args, limit=",".join([limit or ",".join(targets)] + others_names)),
-                                     extra)))
+                            _command(operation, dict(args, limit=",".join(targets + others_names)), extra)))
+        elif unresolved:
+            way_out.append(("start every node down (no --limit):", _command(operation, args, extra)))
         else:
             way_out.append(("start %s first, then run again:" % ", ".join(others_names), again))
         way_out.append(("or go on with %s down:" % ("it" if len(others_names) == 1 else "them"),

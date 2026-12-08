@@ -185,7 +185,8 @@ def test_a_node_down_outside_the_inventory_named_in_the_step():
     the_ring = ring()
     the_ring["dc1"]["nodes"].append({"address": "10.0.0.9", "rack": "r1", "status": "D", "state": "N"})
     lines = down_plan([["node1"]], the_ring=the_ring)["refusal"]
-    assert "start 10.0.0.9 first, then run again:" in said(lines)
+    assert "1. start 10.0.0.9 first (not in the inventory: start it by hand):" in said(lines)
+    assert "2. then run again:" in said(lines)
     width_ok(lines)
     assert "community.cassandra.start_nodes" not in said(lines)
 
@@ -334,9 +335,9 @@ def test_a_resume_keeps_its_parallelism_and_its_limit():
 
 def test_a_resume_of_a_rack_batch_takes_it_whole_first():
     # (a rack run stopped in rack r2 of dc1, node3 and node4 left down: that batch first, both resumed)
+    dc1_only = {"app": {"class": "NetworkTopologyStrategy", "rf": {"dc1": 2}}}
     p = down_plan([["node1", "node2"], ["node5", "node6"], ["node3", "node4"]], the_ring=ring(node3="DN", node4="DN"),
-                  parallel="rack", resume=True, limit="", keyspaces={"app": {"class": "NetworkTopologyStrategy",
-                                                                            "rf": {"dc1": 2}}})
+                  parallel="rack", resume=True, limit="", keyspaces=dc1_only)
     assert p["refusal"] == [] and p["batches"] == [["node3", "node4"], ["node1", "node2"], ["node5", "node6"]]
     assert p["resumed"] == ["node3", "node4"] and p["resumed_down"] == ["10.0.0.3", "10.0.0.4"]
 
@@ -990,7 +991,8 @@ def test_every_question_leaves_room_for_its_answer(parallel):
 def test_a_resume_with_another_parallelism_says_so():
     # (audit 2026-12-08: a rack run's resume asked one at a time: node4, left down too, is no node to start first)
     text = said(down_plan([["node3"], ["node4"]], the_ring=ring(node3="DN", node4="DN"), resume=True, limit="")["refusal"])
-    assert "node4 is DN" in text and "start it: ansible-playbook" in text and "--limit node4 -e cassandra_force=true" in text
+    assert "node4 is DN" in text and "start it (node3 staying down): ansible-playbook" in text
+    assert "--limit node4 -e cassandra_force=true" in text
     assert "if the interrupted run used another cassandra_parallel (PARALLEL), resume with it:" in text
     assert "-e cassandra_rolling_resume=true -e cassandra_parallel=PARALLEL" in text
 
@@ -1017,3 +1019,34 @@ def test_restart_s_down_targets_started_in_one_run_with_the_other_nodes_down():
 def test_the_nodes_cqlsh_was_tried_on_named():
     text = said(down_plan([["node3"]], keyspaces={}, keyspaces_read=False, cqlsh_on=["node1", "node2", "node4"])["refusal"])
     assert "cqlsh on node1, node2, node4 failed" in text and "check cqlsh on node1, node2, node4, then run again:" in text
+
+
+def test_a_node_down_whose_name_is_not_known_here_started_with_every_node_down():
+    # (e2e 2026-12-08: under --limit the other nodes' facts are not read, their addresses not known: start_nodes
+    # with no --limit starts every node down; the run's own nodes down kept out, forced)
+    addresses = dict(RING_ADDRESSES, node6="")
+    lines = cassandra_down_plan([["node3"]], SAFE, ring(node6="DN"), addresses, cluster="prod", command_args=ARGS,
+                                seen_from="node1", names={}, hosts=HOSTS, limit="node3")["refusal"]
+    text = said(lines)
+    assert "10.0.0.6 is DN: the cluster is not healthy" in text
+    assert "1. start the nodes down first (start_nodes, every node down): ansible-playbook -i hosts.yml" \
+           " community.cassandra.start_nodes -e cassandra_hosts=prod 2. then run again:" in text
+    lines = cassandra_down_plan([["node3", "node4"]], SAFE, ring(node3="DN", node6="DN"), addresses,
+                                operation="stop_nodes", cluster="prod", command_args=ARGS, seen_from="node1",
+                                names={}, hosts=HOSTS, limit="node3,node4")["refusal"]
+    assert "start_nodes -e cassandra_hosts=prod --limit '!node3' -e cassandra_force=true" in said(lines)
+    # start_nodes: the same, its own targets in that run
+    p = cassandra_start_plan(["node3"], {"node3": DOWN}, ring(node3="DN", node6="DN"), addresses, cluster="prod",
+                             command_args=ARGS, names={"10.0.0.3": "node3"}, hosts=HOSTS, limit="node3",
+                             seen_from="node1")
+    assert "start every node down (no --limit): ansible-playbook -i hosts.yml community.cassandra.start_nodes" \
+           " -e cassandra_hosts=prod" in said(p["refusal"])
+
+
+def test_a_forced_restart_of_a_down_target_leaves_the_other_nodes_down():
+    # (audit 2026-12-08: forced, node6 stays down; node3 started with force, the run again forced)
+    text = said(down_plan([["node3"]], the_ring=ring(node3="DN", node6="DN"), force=True, limit="node3")["refusal"])
+    assert "node6 (10.0.0.6) is DN" not in text and "start it (node6 staying down):" in text
+    assert "--limit node3 -e cassandra_force=true" in text
+    assert "then run again: ansible-playbook -i hosts.yml community.cassandra.restart_nodes -e cassandra_hosts=prod" \
+           " --limit node3 -e cassandra_force=true" in text

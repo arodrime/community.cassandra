@@ -152,7 +152,7 @@ def test_no_terminal_fails_at_once(tmp_path):
     argv, env = command(tmp_path)
     run = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, check=False)
     assert run.returncode != 0
-    assert "No terminal to answer the confirmation on, nothing changed. The question:" in run.stdout
+    assert "No terminal to answer the confirmation on, nothing changed.\nThe question:" in run.stdout
     assert "Remove node7 from the ring?" in run.stdout  # (what it would have asked)
     assert "-e cassandra_operation_confirm=false" in run.stdout
     assert "Please answer yes or no" not in run.stdout
@@ -469,7 +469,7 @@ def test_the_no_terminal_stop_of_a_resume_says_in_this_run():
     variables = {"cassandra_rolling_resume": True, "cassandra_confirm_prompt": "Restart n1?"}
     variables["_unchanged"] = render_with(stop["vars"]["_unchanged"], variables)
     assert render_with(stop["ansible.builtin.fail"]["msg"], variables).startswith(
-        "No terminal to answer the confirmation on, nothing changed in this run. The question:")
+        "No terminal to answer the confirmation on, nothing changed in this run.\nThe question:")
 
 
 def test_add_prepare_s_way_out_names_the_playbook_that_runs_it():

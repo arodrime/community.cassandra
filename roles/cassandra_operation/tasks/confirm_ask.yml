@@ -37,9 +37,10 @@
 - name: Stop, no terminal to answer on
   ansible.builtin.fail:
     msg: |-
-      No terminal to answer the confirmation on, {{ _unchanged }}. The question:
-      {{ cassandra_confirm_prompt }}
-      Run it from a terminal, or add -e {{ _cassandra_confirm_skip | default('cassandra_operation_confirm') }}=false to go on without asking.
+      No terminal to answer the confirmation on, {{ _unchanged }}.
+      The question: {{ cassandra_confirm_prompt }}
+      Run it from a terminal, or add -e {{ _cassandra_confirm_skip | default('cassandra_operation_confirm') }}=false
+      to go on without asking.
   run_once: true
   when: _cassandra_confirm_answer == 'no_terminal'
   vars:
