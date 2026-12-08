@@ -50,8 +50,11 @@ def test_each_operation_ends_with_done(result, operation, outcome):
 ])
 def test_check_says_what_a_real_run_would_do(result, operation, said):
     on = " on" if len(said.split()) > 2 and said != "would clean up" else ""
-    assert recap([("node1", result), ("node2", result), ("node3", result)], check=True, cluster="c") == [
-        "CHECK  %s  c  %s%s 3 nodes   nothing was changed" % (operation, said, on),
+    head = "CHECK  %s  c  %s%s 3 nodes" % (operation, said, on)
+    verdict = [head + "   nothing was changed"]
+    if len(verdict[0]) > 79:  # (too wide: "nothing was changed" goes under it)
+        verdict = [head, "  nothing was changed"]
+    assert recap([("node1", result), ("node2", result), ("node3", result)], check=True, cluster="c") == verdict + [
         "  node1..node3  %s" % said]
 
 
@@ -69,7 +72,7 @@ def test_a_failed_node_makes_it_failed_the_others_said():
 def test_failed_under_check_too():
     lines = recap([("node1", "would restart (--check: nothing was changed)"), ("node2", "restart FAILED after 3s: JMX")],
                   check=True, cluster="c")
-    assert lines[0] == "FAILED  rolling_restart  c  would restart 1 node, 1 failed   nothing was changed"
+    assert lines[:2] == ["FAILED  rolling_restart  c  would restart 1 node, 1 failed", "  nothing was changed"]
 
 
 @pytest.mark.parametrize("result, reason", [

@@ -1316,8 +1316,8 @@ def recap(operation, cluster, outcomes, check=False, seconds=None, extra=None, f
 
 def _recap_verdict(operation, cluster, groups, failed, skipped, check, seconds, refused=False):
     """The recap's first line(s): verdict, operation, cluster, the counts by outcome (groups: {outcome as said:
-    [outcomes]}), the run's duration; under check, that nothing was changed. Wider than 79 columns (not under
-    check): the counts on the lines under it, indented 4 (apart from the node rows). refused: every failure a
+    [outcomes]}), the run's duration; under check, that nothing was changed. Wider than 79 columns: the counts on
+    the lines under it, indented 4 (apart from the node rows); under check, "nothing was changed" under it. refused: every failure a
     refusal, nothing done: "REFUSED  op  cluster  nothing was changed"."""
     if refused:
         return ["  ".join(x for x in ["REFUSED", operation, cluster, "nothing was changed"] if x)]
@@ -1333,8 +1333,10 @@ def _recap_verdict(operation, cluster, groups, failed, skipped, check, seconds, 
     tail = ("  %s" % duration(seconds) if seconds is not None and not check else "") + (
         "   nothing was changed" if check else "")
     head = "  ".join(x for x in [verdict, operation, cluster, said] if x) + tail
-    if len(head) <= PHASE_WIDTH or check:  # (under check: one line, "nothing was changed" on it)
+    if len(head) <= PHASE_WIDTH:
         return [head]
+    if check:  # (under check: the counts on the verdict's line, "nothing was changed" under it)
+        return [head[:-len(tail)], "  nothing was changed"]
     # (e.g. a resume's "1 done in the interrupted run, 2 restarted": the counts under the verdict)
     return (["  ".join(x for x in [verdict, operation, cluster] if x) + tail]
             + textwrap.wrap(said, PHASE_WIDTH, initial_indent="    ", subsequent_indent="    ", break_long_words=False))

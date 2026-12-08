@@ -185,7 +185,7 @@ def test_a_node_down_outside_the_inventory_named_in_the_step():
     the_ring = ring()
     the_ring["dc1"]["nodes"].append({"address": "10.0.0.9", "rack": "r1", "status": "D", "state": "N"})
     lines = down_plan([["node1"]], the_ring=the_ring)["refusal"]
-    assert "1. start 10.0.0.9 first (not in the inventory: start it by hand):" in said(lines)
+    assert "1. start 10.0.0.9 by hand (not in the inventory):" in said(lines)
     assert "2. then run again:" in said(lines)
     width_ok(lines)
     assert "community.cassandra.start_nodes" not in said(lines)
@@ -1029,7 +1029,7 @@ def test_a_node_down_whose_name_is_not_known_here_started_with_every_node_down()
                                 seen_from="node1", names={}, hosts=HOSTS, limit="node3")["refusal"]
     text = said(lines)
     assert "10.0.0.6 is DN: the cluster is not healthy" in text
-    assert "1. start the nodes down first (start_nodes, every node down): ansible-playbook -i hosts.yml" \
+    assert "1. start every node down first: ansible-playbook -i hosts.yml" \
            " community.cassandra.start_nodes -e cassandra_hosts=prod 2. then run again:" in text
     lines = cassandra_down_plan([["node3", "node4"]], SAFE, ring(node3="DN", node6="DN"), addresses,
                                 operation="stop_nodes", cluster="prod", command_args=ARGS, seen_from="node1",
@@ -1050,3 +1050,15 @@ def test_a_forced_restart_of_a_down_target_leaves_the_other_nodes_down():
     assert "--limit node3 -e cassandra_force=true" in text
     assert "then run again: ansible-playbook -i hosts.yml community.cassandra.restart_nodes -e cassandra_hosts=prod" \
            " --limit node3 -e cassandra_force=true" in text
+
+
+def test_a_down_target_and_a_ring_node_out_of_the_inventory():
+    # (audit 2026-12-08: the inventory's node started by start_nodes, forced, the other by hand)
+    the_ring = ring(node3="DN")
+    the_ring["dc1"]["nodes"].append({"address": "10.0.0.9", "rack": "r1", "status": "D", "state": "N"})
+    lines = down_plan([["node3"], ["node4"]], the_ring=the_ring, limit="")["refusal"]
+    text = said(lines)
+    assert "1. start 10.0.0.9 by hand (not in the inventory):" in text
+    assert "2. start it (10.0.0.9 staying down): ansible-playbook -i hosts.yml community.cassandra.start_nodes" \
+           " -e cassandra_hosts=prod --limit node3 -e cassandra_force=true" in text
+    width_ok(lines)
