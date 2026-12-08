@@ -37,7 +37,7 @@
   when:
     - cassandra_service_drain is not skipped
     - not cassandra_service_drain.changed | default(false)
-    # (the node a resumed run stopped at, stopped already: the plan said it)
+    # (the node a resumed run stopped at, stopped already: no drain failed; its done line says resumed)
     - not (_cassandra_resumed_node | default(false) | bool
            and 'Connection refused' in cassandra_service_drain.stderr | default('') ~ cassandra_service_drain.msg | default(''))
   vars:

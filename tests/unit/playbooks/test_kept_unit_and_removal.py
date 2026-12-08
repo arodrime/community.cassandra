@@ -212,6 +212,10 @@ def test_the_actions_drain_the_same_way(file, then):
      False, "error: x"),  # nodetool answered with an error: warned, the node goes on
     ({"failed": False, "msg": "Unable to reach JMX at 127.0.0.1:7199"}, False, True, None),  # no answer: stops
     ({"failed": False, "msg": "Connection refused", "stderr": ""}, True, False, None),  # a resumed node, stopped already
+    # (a resumed node with another failure: warned, or stopped, as any node; audit 2026-12-08)
+    ({"failed": False, "rc": 2, "error": "error: x", "msg": "nodetool drain did not execute successfully (rc 2)"}, True,
+     False, "error: x"),
+    ({"failed": False, "msg": "Unable to reach JMX at 127.0.0.1:7199"}, True, True, None),
     ({"failed": True, "msg": "The cassandra_drain action failed to execute in the expected time frame (120) and was"
                              " terminated"}, False, False, "The cassandra_drain action"),  # the timeout (2.16, 2.17)
     ({"failed": True, "changed": False, "msg": "Task failed: Timed out after 120 second(s).",
@@ -233,7 +237,7 @@ def test_node_drain_failure(result, resumed, stops, warns):
         variables["cassandra_service_drain"] = dict(result, skipped=True)
     assert true(stop["when"], **variables) is stops
     if not skipped:
-        assert true(warn["when"], **variables) is (warns is not None or stops)  # (a resumed node: no warning)
+        assert true(warn["when"], **variables) is (warns is not None or stops)  # (a resumed node refused: no warning)
     if warns:
         assert warns in render(warn["ansible.builtin.debug"]["msg"], **variables)
     assert tasks.index(drain) + 1 == tasks.index(stop) and tasks.index(stop) + 1 == tasks.index(warn)
