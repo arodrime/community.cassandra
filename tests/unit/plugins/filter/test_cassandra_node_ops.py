@@ -292,6 +292,14 @@ def test_restart_of_a_down_node_refused_with_start_nodes():
     assert "leave it out" not in text and "start it: ansible-playbook" in text
     # (a resume: the node the interrupted run stopped at may be down)
     assert down_plan([["node3"]], the_ring=ring(node3="DN"), resume=True)["refusal"] == []
+    # (its replication not read: the refusal says the nodes the interrupted run left down; operator-eye 2026-12-08)
+    lines = down_plan([["node3", "node4"]], the_ring=ring(node3="DN", node4="DN"), resume=True, keyspaces_read=False,
+                      limit="")["refusal"]
+    assert "  Why:  node3, node4 are DN: stopped by the interrupted run" in lines and "cassandra_force=true" in said(lines)
+    width_ok(lines)
+    lines = down_plan([["node3"]], the_ring=ring(node3="DN"), resume=True, keyspaces_read=False)["refusal"]
+    assert "  Why:  node3 is DN: stopped by the interrupted run" in lines
+    assert "stopped by the interrupted run" not in said(down_plan([["node3"]], keyspaces_read=False)["refusal"])
 
 
 def test_a_resume_does_not_count_its_own_down_node_against_the_later_batches():
@@ -590,6 +598,12 @@ def test_plan_other_nodes_down_refused_unless_forced():
     assert "WARNING  cassandra_force: goes on with node6 down" in screen
     assert "WARNING  not started by this run: node2 (10.0.0.2, dc1 / r1) is UL" in screen
     assert "WARNING  not started by this run: node6 (10.0.0.6, dc2 / r1) is DN" in screen
+    # (an address no host here gives, e.g. its facts not read under --limit: said once, no host pattern made of it)
+    the_ring = ring(node3="DN")
+    the_ring["dc1"]["nodes"].append({"address": "10.0.0.99", "rack": "r1", "status": "D", "state": "N"})
+    p = plan(["node3"], {"node3": DOWN}, the_ring, force=True)
+    assert p["refusal"] == [] and p["down_hosts"] == []
+    assert "WARNING  not started by this run: 10.0.0.99 (dc1 / r1) is DN" in cassandra_screen(p["screen"])
     # (a node joining, leaving or moving is no node down: reported only)
     p = plan(["node3"], {"node3": DOWN}, ring(node3="DN", node2="UL"))
     assert p["refusal"] == [] and "not started by this run: node2" in cassandra_screen(p["screen"])
@@ -863,9 +877,9 @@ def test_done_lines_a_start_command_only_for_a_node_down_the_inventory_names():
     the_ring = ring(node5="UJ")
     the_ring["dc1"]["nodes"].append({"address": "10.0.0.99", "rack": "r1", "status": "D", "state": "N"})
     lines = cassandra_start_done(the_ring, ["node3"], RING_ADDRESSES, names=ADDRESSES, command=CMD)
+    # (an address no host here gives: said alone, no guess why; operator-eye 2026-12-08)
     assert lines == ["WARNING  node5 (10.0.0.5, dc2 / r1) is UJ, not started by this run",
-                     "WARNING  a node no inventory host gives (10.0.0.99, dc1 / r1) is DN, not",
-                     "  started by this run"]
+                     "WARNING  10.0.0.99 (dc1 / r1) is DN, not started by this run"]
 
 
 def test_checked_extra_for_the_resume():
