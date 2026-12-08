@@ -394,9 +394,8 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
             way_out += start_first(unhealthy, staying, "start %s first") + [
                 ("then run again:", _command(operation, run, again))]
         if not keyspaces_read:
-            # (the resume's own nodes down: a fact that may explain cqlsh failing, not a cause checked)
-            verb = "are" if len(resumed) > 1 else "is"
-            hard += ["%s %s down: stopped by the interrupted run" % (out.nodes(resumed), verb)] if resumed else []
+            # (the resume's targets found down: a fact that may explain cqlsh failing, not a cause checked)
+            hard += ["%s %s down" % (out.nodes(resumed), "are" if len(resumed) > 1 else "is")] if resumed else []
             hard.append(_NOT_READ % asked_cql)
             way_out.append(("check cqlsh on %s, then run again:" % asked_cql,
                             _command(operation, run, again)))
