@@ -9,15 +9,28 @@ the cluster, said on the plan. cassandra_node_batches: the batches, by cassandra
   one (the default)   one node at a time
   rack                the nodes of a rack together, rack by rack
   dc                  the nodes of a datacenter together
-  all                 every node at once (the one parallelism that asks: a WARNING says the impact)
+  all                 every node at once
   node_per_dc         one node of each datacenter together
   rack_per_dc         one rack of each datacenter together
 
   (one node of each rack together is not offered: two replicas of a range down)
 
+The cluster's health and the impact decide, the same for the three:
+
+  the cluster                    the operation                       outcome
+  every node UN (start_nodes:    a batch LOCAL_QUORUM survives       goes on, no question
+    its targets aside)
+  every node UN                  dc, all, or a batch that takes      a WARNING says the impact, then the
+                                   LOCAL_QUORUM away (RF 1 or 2:       question (cassandra_operation_confirm:
+                                   a single replica down)              false goes on)
+  a node down or not reached     any                                 REFUSED: the nodes down said; way out:
+    that the run does not act                                          start_nodes them first, or
+    on                                                                 cassandra_force (then judged as above,
+                                                                       those nodes counted down)
+
 cassandra_down_plan: stop_nodes and restart_nodes, whether their batches may go down (cassandra_can_go_down:
-refused when a batch takes down more replicas of a range than LOCAL_QUORUM can lose; stop_nodes judges its whole
-target, its nodes staying down); cassandra_force goes on, a node the ring does not have never does.
+the replicas of a range a batch takes down against what LOCAL_QUORUM can lose; stop_nodes judges its whole
+target, its nodes staying down); a node the ring does not have is never forced.
 
 cassandra_start_diagnosis: what a node's unit, system.log, kernel log, crash files and disks say -> why it is
 down. cassandra_start_plan: the targets, their diagnosis and the ring -> what start_nodes starts, its screen, or
@@ -39,7 +52,9 @@ its refusal:
     error, a startup exception)                             started once, the cause a WARNING)
   down longer than max_hint_window                        WARNING; NEXT: the repair to run
   down since a time not known                             WARNING
-  another node of the cluster not UN                      WARNING (not this run's business)
+  another node of the cluster down (DN, D?)               REFUSED unless cassandra_force (way out:
+                                                            start_nodes them first, or force)
+  another node of the cluster joining, leaving, moving    WARNING (not this run's business)
 """
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
@@ -49,6 +64,7 @@ import re
 import textwrap
 
 from ansible.module_utils.parsing.convert_bool import boolean
+from ansible_collections.community.cassandra.plugins.filter.cassandra_can_go_down import SOFT_SIMPLE
 from ansible_collections.community.cassandra.plugins.filter.cassandra_can_go_down import cassandra_can_go_down as _can_go_down
 from ansible_collections.community.cassandra.plugins.filter.cassandra_output import cassandra_command, cassandra_refused
 from ansible_collections.community.cassandra.plugins.module_utils.nodetool_status import compressed_address as _ip
@@ -59,6 +75,8 @@ _WIDTH = 79
 # a disk with less free than this refuses a start (a compaction, a flush need room)
 MIN_FREE_KB = 1024 * 1024
 MIN_FREE_PERCENT = 1
+# the replication not read (cqlsh failed), on the node it was asked of
+_NOT_READ = "the keyspaces' replication is not read (cqlsh on %s failed): whether these nodes can go down is not known"
 # systemd's Result of the unit -> how it ended
 _RESULTS = {"oom-kill": "killed by the OOM killer", "success": "stopped", "timeout": "timed out",
             "watchdog": "killed by its watchdog", "start-limit-hit": "restarted too often"}
@@ -231,26 +249,34 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     down at once: restart_nodes brings it back before the next; stop_nodes leaves each down, so its whole target is
     judged at once); keyspaces: cassandra_keyspaces' {name: {rf}} (keyspaces_read false: cqlsh failed); ring:
     cassandra_status's cluster_status read from seen_from ({}: no node answered; asked: the nodes asked);
-    ring_addresses: {host: the address the ring knows it by}; force: cassandra_force (the checks' problems go on as
-    warnings; a node the ring does not have never does); reboot: cassandra_reboot; seeds: the seeds' hosts; hosts:
-    every node of the cluster; names: {address: host}; command_args, limit: the run's command and --limit (the way
-    outs); resume: cassandra_rolling_resume (restart_nodes' only: see the table).
+    ring_addresses: {host: the address the ring knows it by}; force: cassandra_force (goes on with nodes down
+    that the run does not act on, or the replication not read; a node the ring does not have never does); reboot:
+    cassandra_reboot; seeds: the seeds' hosts; hosts: every node of the cluster; names: {address: host};
+    command_args, limit: the run's command and --limit (the way outs); resume: cassandra_rolling_resume
+    (restart_nodes' only: see the table).
     -> {"refusal": [lines], "batches": [[hosts]] (stop: the nodes already down left out), "skipped": [hosts
     already down], "down": [addresses down before the run it does not act on: its health checks expect them
-    down], "screen": the cassandra_screen spec, "question": "" (asked only with parallel all)}.
+    down], "resumed": [a resume's hosts the interrupted run left down: its first batch's], "resumed_down": [their
+    addresses: that batch's health checks expect them down], "screen": the cassandra_screen spec, "question": ""
+    (the danger tier's: see the module's table)}.
 
       found                                      outcome
       no node answered nodetool status           REFUSED (never forced)
       a target not in the ring                   REFUSED (never forced)
       a target joining, leaving or moving        REFUSED (never forced)
       restart: a target DN                       REFUSED: start_nodes (a resume: the DN targets of its first
-                                                   batch that has one are the interrupted run's, restarted
-                                                   first, not counted against the later batches)
-      a resume with cassandra_parallel not one   REFUSED: one node at a time (the runtime resumes one node)
+                                                   batch that has one are the interrupted run's: that batch
+                                                   first, as cassandra_parallel made it, those nodes counted
+                                                   in it, not against the later batches)
       stop: a target DN                          left out, said (nothing to stop)
-      the replication not read (cqlsh)           REFUSED, cassandra_force goes on
-      a batch (stop: every target) more          REFUSED, cassandra_force goes on (cassandra_can_go_down:
-        replicas down than LOCAL_QUORUM allows     the nodes already down counted)
+      another node DN or D? (stop: its own        REFUSED, cassandra_force goes on (those nodes counted
+        targets aside, left out)                   down by each batch's judgement)
+      the replication not read (cqlsh)           REFUSED, cassandra_force goes on (then a WARNING and the
+                                                   question: the impact not known)
+      a batch (stop: every target) more          a WARNING says the impact, then the question
+        replicas down than LOCAL_QUORUM allows,
+        a single replica of RF 1 or 2, or
+        parallel dc or all
     """
     stop = operation == "stop_nodes"
     entries = _ring_entries(ring)
@@ -273,8 +299,9 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     # a resume: the nodes found DN of the first batch that has one are the interrupted run's, restarted first
     down_targets = [[h for h in b if _state(entries.get(addresses.get(h), {})) in ("DN", "D?")] for b in batches or []]
     resumed = next((d for d in down_targets if d), []) if resume else []
-    result = {"refusal": [], "batches": [], "skipped": [], "down": [], "screen": {}, "question": ""}
-    hard, problems, warnings, skipped, rows = [], [], [], [], []
+    result = {"refusal": [], "batches": [], "skipped": [], "down": [], "resumed": [], "resumed_down": [], "screen": {},
+              "question": ""}
+    hard, risks, warnings, skipped, rows = [], [], [], [], []
     way_out = []
 
     def leave_out(step, host):
@@ -283,10 +310,6 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
         if [t for t in targets if t != host] and not resume:
             way_out.append((step, _command(operation, dict(args, limit=_without(limit, host)), again)))
 
-    if resume and parallel != "one":
-        # (the resume restarts one node, the one the interrupted run stopped at: one at a time from there)
-        hard.append("cassandra_rolling_resume resumes one node at a time, not cassandra_parallel=%s" % parallel)
-        way_out.append(("resume one node at a time:", _command(operation, run, dict(again, cassandra_parallel="one"))))
     if not entries:
         hard.append("the ring is not read: nodetool status answered on none of %s" % out.nodes(asked or [])
                     if asked else "the ring is not read: no node to read it from")
@@ -317,8 +340,10 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
             hard.append("%s is %s: an operation runs on it (joining, leaving or moving)" % (host, state))
             way_out.append(("%s: wait until it ends, then run again:" % host, _command(operation, run, again)))
     batches = [[h for h in b if h not in skipped] for b in batches or []]
-    # (a resume: its node first, the one the runtime resumes, node_operation.yml)
-    batches = [[h] for h in resumed] + [b for b in ([h for h in b if h not in resumed] for b in batches) if b]
+    # (a resume: the interrupted batch first, whole, its down nodes the ones the runtime resumes, node_operation.yml)
+    batches = [b for b in batches if set(b) & set(resumed)] + [b for b in batches if not set(b) & set(resumed)]
+    batches = [b for b in batches if b]
+    result.update(resumed=list(resumed), resumed_down=[addresses[h] for h in resumed if h in addresses])
     acted = [addresses.get(h) for b in batches for h in b]
     # the nodes down before the run that it does not act on: counted by each batch's judgement, expected down by
     # the health checks (a resume's own down nodes are acted on: restarted first, not counted for the later batches)
@@ -326,58 +351,61 @@ def cassandra_down_plan(batches, keyspaces, ring, ring_addresses, operation="res
     result["down"] = down_before
     seed_addresses = [addresses[h] for h in seeds or [] if h in addresses]
     judged = [[h for h in targets if h not in skipped]] if stop else batches
-    if entries and not hard and not keyspaces_read:
-        problems.append("the keyspaces' replication is not read (cqlsh on %s failed): whether these nodes can go"
-                        " down is not known" % (seen_from or "the nodes"))
+    # an unhealthy cluster: a node down before the run that the run does not act on (stop_nodes' own targets
+    # already down: its run again; a resume's interrupted batch: acted on); stopped unless cassandra_force
+    unhealthy = [a for a in down_before if a not in [addresses.get(h) for h in skipped]]
+    if entries and not hard and not force and (unhealthy or not keyspaces_read):
+        hard += ["%s (%s) is %s: the cluster is not healthy" % (names.get(a, a), a, _state(entries[a]))
+                 for a in unhealthy]
+        down_names = [names.get(a, a) for a in unhealthy]
+        if down_names and set(down_names) <= set(hosts):
+            way_out += [("start %s first:" % ("it" if len(down_names) == 1 else "them"),
+                         _command("start_nodes", dict(args, limit=",".join(down_names)), {})),
+                        ("then run again:", _command(operation, run, again))]
+        elif down_names:
+            way_out.append(("start %s first, then run again:" % ", ".join(down_names), _command(operation, run, again)))
+        if not keyspaces_read:
+            hard.append(_NOT_READ % (seen_from or "the nodes"))
+            way_out.append(("check cqlsh on %s, then run again:" % (seen_from or "the nodes"),
+                            _command(operation, run, again)))
+        way_out.append(("or go on%s:" % ((" with it down" if len(unhealthy) == 1 else " with them down")
+                                         if unhealthy else ""),
+                        _command(operation, run, dict(again, cassandra_force="true"))))
+    elif entries and not hard and not keyspaces_read:
+        risks.append(_NOT_READ % (seen_from or "the nodes"))
     elif entries and not hard:
         for batch in judged:
             verdict = _can_go_down(keyspaces or {}, ring, [addresses[h] for h in batch if h in addresses],
                                    down=down_before, seeds=seed_addresses if seeds is not None else None, names=names)
-            problems += [p for p in verdict["problems"] if p not in problems]
             hard += [p for p in verdict["hard"] if p not in hard]
-            warnings += [w for w in verdict["warnings"] if w not in warnings]
-    if hard or (problems and not force):
-        why = hard + (problems if not hard else [])
-        if problems and not hard:
-            forced = dict({"cassandra_parallel": parallel} if parallel != "one" else {}, cassandra_force="true")
-            forced.update(again)
-            # (the nodes down before the run, not its own targets: brought back first, the safe way, when the run
-            # would pass without them; start_nodes' command when the inventory has them all)
-            targets_down = [addresses.get(h) for h in skipped]
-            others = [a for a in down_before if a not in targets_down]
-            passes = keyspaces_read and others and all(
-                not _can_go_down(keyspaces or {}, ring, [addresses[h] for h in batch if h in addresses],
-                                 down=targets_down, names=names)["problems"] for batch in judged)
-            # (one node at a time offered only when each node alone may go down)
-            alone = not stop and parallel != "one" and keyspaces_read and all(
-                not _can_go_down(keyspaces or {}, ring, [addresses[h]], down=down_before, names=names)["problems"]
-                for batch in judged for h in batch if h in addresses)
-            before = [names.get(a, a) for a in others] if passes else []
-            back = [("start the nodes down before this run first:",
-                     _command("start_nodes", dict(args, limit=",".join(before)), {})),
-                    ("then run again:", _command(operation, run, again))] if before and set(before) <= set(hosts) else [
-                ("start the nodes down before this run first (%s), then run again:" % ", ".join(before),
-                 _command(operation, run, again))] if before else []
-            smaller = [] if not alone else [
-                ("%sfewer nodes at once:" % ("or " if back else ""),
-                 _command(operation, run, dict(again, cassandra_parallel="one")))]
-            whole = _impact(judged, entries, addresses, hosts, down_before)
-            way_out += back + smaller + [("%sgo on at the risk of failed reads and writes%s:" % (
-                "or " if back or smaller else "", " (%s)" % whole if whole else ""), _command(operation, run, forced))]
-        result["refusal"] = _refusal(operation, cluster, why, _way_out_lines(way_out))
+            # (more replicas down than LOCAL_QUORUM can lose, or the single replica of RF 1 or 2: the danger tier;
+            # a stock SimpleStrategy keyspace, a seed: a note)
+            risky = verdict["problems"] + [r["text"] for r in verdict["rows"]
+                                           if r["outcome"] == "warning" and r["keyspace"] not in SOFT_SIMPLE]
+            risks += [r for r in risky if r not in risks]
+            warnings += [w for w in verdict["warnings"] if w not in warnings and w not in risks]
+    if hard:
+        result["refusal"] = _refusal(operation, cluster, hard, _way_out_lines(way_out))
         return result
 
     result.update(batches=batches, skipped=skipped)
+    acting = [h for b in batches for h in b]
     shown = []
-    if force and problems:
-        shown.append({"label": "cassandra_force", "text": ["goes on although:"] + problems})
+    if force and unhealthy:
+        shown.append({"label": "cassandra_force", "text": "goes on with %s down" % ", ".join(
+            names.get(a, a) for a in unhealthy)})
     shown += [{"label": "replicas", "each": warnings}] if warnings else []
-    if parallel == "all" and batches:
-        whole = _impact(batches[:1], entries, addresses, hosts, down_before)
-        shown.append({"label": "every node at once", "text": "%d node(s) %s at the same time%s" % (
-            len(batches[0]), "stop" if stop else "go down", (": " + whole) if whole else "")})
-        result["question"] = "%s %s, every node at once?" % (
-            "Stop" if stop else "Restart" if not reboot else "Reboot", out.nodes(batches[0]))
+    # the danger tier: a batch that takes LOCAL_QUORUM away, a datacenter or every node at once -> a WARNING that
+    # says it, then the question (cassandra_operation_confirm: false goes on)
+    if acting and (risks or parallel in ("dc", "all")):
+        whole = _impact(judged, entries, addresses, hosts, down_before)
+        size = max(len(b) for b in judged)
+        already = ", %s down already" % ", ".join(names.get(a, a) for a in down_before) if down_before else ""
+        shown.append({"label": "quorum", "text": ["%d node(s) %s at once%s: %s" % (
+            size, "stopped" if stop else "down", already, whole or "reads and writes at LOCAL_QUORUM can fail")]
+            + risks})
+        result["question"] = "%s %s, %s?" % (
+            "Stop" if stop else "Restart" if not reboot else "Reboot", out.nodes(acting), how or _HOW[parallel])
     what = ("Drains each node, stops Cassandra%s; they stay down until start_nodes" % (
         ", then reboots the host (Cassandra kept from starting at boot)" if reboot else "") if stop else
         "Drains each node, %s, waits until it is UN; the cluster checked before and after each batch; stops at"
@@ -721,7 +749,8 @@ def cassandra_start_plan(targets, diagnoses, ring, ring_addresses, hint_window=1
                          operation="start_nodes", cluster="", scope="", how="", extra=None, command_args=None,
                          limit="",
                          seen_from="", names=None, gc_grace_tables=None, gc_grace_read=True, gc_grace_checked=None,
-                         ring_text="", asked=None, all_addresses=None, hosts=None, gc_grace_zero=None, seeds=None):
+                         ring_text="", asked=None, all_addresses=None, hosts=None, gc_grace_zero=None, seeds=None,
+                         force=False):
     """What start_nodes does. targets: the hosts (in order); hosts: every node of the cluster; diagnoses: {host:
     cassandra_start_diagnosis}; ring: cassandra_status's cluster_status, read from seen_from ({} when no node
     answered; ring_text: its nodetool status output; asked: the nodes asked); ring_addresses: {host: the address the
@@ -730,7 +759,7 @@ def cassandra_start_plan(targets, diagnoses, ring, ring_addresses, hint_window=1
     gc_grace_tables: [[seconds, table]], gc_grace_zero: the tables at 0, gc_grace_read: false: the default);
     crash_checked, gc_grace_checked: the targets the operator read the crash of, or accepts past gc_grace (names or
     addresses); unreached: targets not reached over ssh; batches: the targets' batches (cassandra_node_batches);
-    names: {address: host}.
+    names: {address: host}; force: cassandra_force (goes on with other nodes down).
 
     Past gc_grace is judged on the lag: how long before the latest node to serve this one last served. A node up
     (UN in the ring, or a target whose JVM runs) serves now: the lag is the node's down time. No node up and every
@@ -916,6 +945,21 @@ def cassandra_start_plan(targets, diagnoses, ring, ring_addresses, hint_window=1
               if not entries else sorted(entries),
               "batches": [[h for h in b if h in start] for b in batches or [[h] for h in start]]}
     result["batches"] = [b for b in result["batches"] if b]
+    # an unhealthy cluster: a node down that this run does not start; stopped unless cassandra_force
+    force = boolean(force if force not in (None, "") else False, strict=False)
+    down_others = [a for a, e in sorted(entries.items()) if _state(e).startswith("D") and a not in mine]
+    if down_others and not force and (start or why):
+        others_names = [names.get(a, a) for a in down_others]
+        why += ["%s (%s) is %s: the cluster is not healthy" % (names.get(a, a), a, _state(entries[a]))
+                for a in down_others]
+        if set(others_names) <= set(hosts or []):
+            way_out += [("start %s first:" % ("it" if len(others_names) == 1 else "them"),
+                         _command(operation, dict(args, limit=",".join(others_names)), {})),
+                        ("then run again:", again)]
+        else:
+            way_out.append(("start %s first, then run again:" % ", ".join(others_names), again))
+        way_out.append(("or go on with %s down:" % ("it" if len(others_names) == 1 else "them"),
+                        _command(operation, run, dict(extra, cassandra_force="true"))))
     if why:
         way_out += _replace_steps(past_gc, seeds, operation, args, extra, run)
         if crashed:
@@ -940,6 +984,9 @@ def cassandra_start_plan(targets, diagnoses, ring, ring_addresses, hint_window=1
             result["down_hosts"].append(host)
             others.append("%s (%s, %s / %s) is %s" % (host, address, entry.get("dc"), entry.get("rack"),
                                                       _state(entry)))
+    if force and down_others:
+        warnings.append({"label": "cassandra_force", "text": "goes on with %s down" % ", ".join(
+            names.get(a, a) for a in down_others)})
     if others:
         warnings.append({"label": "not started by this run", "each": others})
     warnings = _merged_warnings(warnings)
@@ -960,8 +1007,8 @@ def cassandra_start_plan(targets, diagnoses, ring, ring_addresses, hint_window=1
     result["screen"] = {
         "operation": operation,
         "summary": "%s of %s" % (out.nodes(start), cluster),
-        "intro": ["%s: starts each node, waits until it is UN, then checks the cluster; the other nodes are only"
-                  " reported" % at_once.capitalize(), "target: %s" % scope, read],
+        "intro": ["%s: starts each node, waits until it is UN, then checks the cluster" % at_once.capitalize(),
+                  "target: %s" % scope, read],
         "blocks": rows,
         "warnings": warnings,
     }

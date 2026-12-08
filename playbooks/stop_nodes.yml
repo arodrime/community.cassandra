@@ -5,11 +5,11 @@
 #
 # The cluster's nodes --limit keeps (every node without --limit).
 # -e cassandra_parallel=one (the default), rack, dc, all, node_per_dc or
-# rack_per_dc: how many stop at once. Refused before any change when the nodes
-# down together would take down more replicas of some data than LOCAL_QUORUM
-# can lose (cassandra_force goes on). Each node drained, then stopped
+# rack_per_dc: how many stop at once. Another node down: refused
+# (cassandra_force goes on). dc, all or nodes that take LOCAL_QUORUM away
+# together: a WARNING, then a question. Each node drained, then stopped
 # (cassandra_reboot: kept from starting at boot, its host rebooted); a node
-# already down is left out. A question only with cassandra_parallel=all.
+# of the run already down is left out.
 # The rules: plugins/filter/cassandra_node_ops.py.
 #
 # Options and defaults: ansible-playbook community.cassandra.help -e help_topic=stop_nodes

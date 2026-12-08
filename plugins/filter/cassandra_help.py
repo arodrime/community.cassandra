@@ -174,27 +174,27 @@ OPERATIONS = [
      "example": CHECK},
     {"name": "start_nodes", "theme": "nodes", "guide": "Starting nodes",
      "summary": "Starts the nodes that are down (--limit; none: every node), each once, after reading why it went"
-                " down; waits until it is UN, then checks the cluster; another node down is only reported.",
+                " down; waits until it is UN, then checks the cluster; refused while another node is down.",
      "options": [PARALLEL,
                  ("-e cassandra_crash_checked=NODE", "starts it once its crash is read", "no node"),
                  ("-e cassandra_gc_grace_checked=NODE", "starts it past gc_grace_seconds", "no node"),
+                 ("-e cassandra_force=true", "goes on with other nodes down", "false"),
                  RESUME],
      "example": CHECK},
     {"name": "stop_nodes", "theme": "nodes", "cql": True, "guide": "Stopping and restarting nodes",
-     "summary": "Drains and stops nodes (--limit; none: every node) for maintenance; refused when the nodes down"
-                " together would take more replicas of some data down than LOCAL_QUORUM can lose. start_nodes"
-                " starts them again.",
+     "summary": "Drains and stops nodes (--limit; none: every node) for maintenance; refused while another node is"
+                " down; asks when the nodes down together take LOCAL_QUORUM away. start_nodes starts them again.",
      "options": [PARALLEL,
                  ("-e cassandra_reboot=true", "reboots the hosts too", "false"),
-                 ("-e cassandra_force=true", "goes on with too many replicas down", "false")],
+                 ("-e cassandra_force=true", "goes on with other nodes down", "false")],
      "example": CHECK},
     {"name": "restart_nodes", "theme": "nodes", "cql": True, "guide": "Stopping and restarting nodes",
      "summary": "Drains and restarts nodes (--limit; none: every node), a batch at a time, each batch UN before the"
-                " next, the cluster checked before and after each; refused when a batch would take more replicas"
-                " of some data down than LOCAL_QUORUM can lose.",
+                " next, the cluster checked before and after each; refused while another node is down; asks when a"
+                " batch takes LOCAL_QUORUM away.",
      "options": [PARALLEL,
                  ("-e cassandra_reboot=true", "reboots the hosts instead", "false"),
-                 ("-e cassandra_force=true", "goes on with too many replicas down", "false"),
+                 ("-e cassandra_force=true", "goes on with other nodes down", "false"),
                  RESUME],
      "example": ("a rack at a time", ["-e cassandra_parallel=rack"])},
     {"name": "apply_config", "theme": "cluster", "guide": "Changing the configuration",

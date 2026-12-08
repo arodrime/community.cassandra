@@ -791,6 +791,9 @@ nodes of a rack together, rack by rack), ``dc`` (the nodes of a datacenter), ``a
 ``node_per_dc`` (one node of each datacenter together) or ``rack_per_dc`` (one rack of each datacenter). One node of
 each rack together is not offered: with RF 3 on three racks, two replicas of a range down. The run asks a question
 only with ``all``, its plan saying how many nodes start at once; with any other parallelism the checks below decide.
+Another node of the cluster down (``DN``, or a state not known), one the run does not start, refuses the run: the
+cluster is not healthy. The refusal names those nodes; the ways out: start them first (``start_nodes --limit`` them),
+or ``-e cassandra_force=true`` to go on with them down (said on the plan).
 
 Before the plan, each target is read, nothing changed: its unit as systemd last saw it (how it ended: stopped,
 killed by a signal, the OOM killer, an exit status), whether a Cassandra JVM still runs (its pid and uptime), and its
@@ -836,8 +839,9 @@ A target already UN with its JVM running is said (``UN: nothing to start``); wit
 ``NOTHING TO DO`` and the warnings about the other nodes. A node down longer than ``max_hint_window``
 (``max_hint_window_in_ms`` on 4.0), or since a time not read, is a warning in the plan and, once the run is done, a
 ``NEXT`` with the repair to run on it (``nodetool repair --full``) and how long is left before ``gc_grace_seconds``:
-the run never repairs. Another node of the cluster down is only a warning (in the plan, and with the ``start_nodes``
-command for it at the end): it is not this run's business. The same warning for several nodes is said once.
+the run never repairs. Another node of the cluster joining, leaving or moving is only a warning; one down refuses the
+run (above), forced: a warning, and the ``start_nodes`` command for it at the end. The same warning for several nodes
+is said once.
 
 The plan names each node with its address, datacenter and rack, how long it has been down and how it ended, after
 the run's root on the nodes to start was checked. Each batch is started once (a failed start is never tried again:
@@ -865,26 +869,35 @@ Before anything changes, the ring and the keyspaces' replication are read once (
 ``cassandra_cql_username``), and each batch is judged with ``cassandra_can_go_down``
 (``plugins/filter/cassandra_can_go_down.py``): per keyspace and datacenter, the batch plus the nodes already down
 against what ``LOCAL_QUORUM`` can lose (``min(RF, nodes) - (RF // 2 + 1)``). ``stop_nodes`` judges its whole target
-at once, as its nodes stay down. More replicas of a range down than that is refused, with the ways out that would
-pass: start the nodes down before the run first (``start_nodes``), then run again, when the run passes with them up;
-``restart_nodes`` fewer nodes at once (``-e cassandra_parallel=one``), when each node alone passes; and
-``-e cassandra_force=true`` at the risk of failed reads and writes, with the datacenters (or the cluster) it leaves
-with no node up (``cassandra_rack_force``, ``rolling_restart``'s name, is read the same). The nodes down
-before the run are counted, and the health checks between batches expect them to stay down (not waited for). The
-seeds are judged (every seed down at once is a warning) only when the run holds every node (no ``--limit``). One replica down with RF 1 or 2 is a
-warning. Refused whatever ``cassandra_force``: the ring not read, a node of the run not in the ring, or joining,
-leaving or moving; a node down is left out by ``stop_nodes`` (nothing to stop) and refused by ``restart_nodes``
-(``start_nodes`` for it, or leave it out with ``--limit``).
+at once, as its nodes stay down. The cluster's health and that judgement decide:
 
-The run asks a question only with ``-e cassandra_parallel=all``, its plan warning how many nodes go down at once and
-what that takes out (the whole cluster, or a datacenter); ``-e cassandra_operation_confirm=false`` skips it. With
-any other parallelism, a run the checks let through asks nothing.
+- every node UN and each batch within what ``LOCAL_QUORUM`` can lose (``one``, ``rack``, ``node_per_dc``,
+  ``rack_per_dc`` when the replicas allow it): the run goes on, no question;
+- every node UN and a run that takes ``LOCAL_QUORUM`` away: ``dc``, ``all``, or a batch with more replicas of a range
+  down than that (RF 1 or 2: a single replica down). The plan's ``WARNING`` says how many nodes go down at once and
+  what that takes out (a datacenter, the whole cluster, or the keyspaces whose ``LOCAL_QUORUM`` fails), then the run
+  asks; ``-e cassandra_operation_confirm=false`` skips the question. ``system_traces`` and ``system_distributed`` in
+  ``SimpleStrategy`` are only a warning (stock keyspaces);
+- another node down (``DN``, or a state not known), one the run does not act on: refused, the cluster is not healthy,
+  even when the run would add no risk. The refusal names those nodes; the ways out: start them first
+  (``start_nodes --limit`` them), then run again, or ``-e cassandra_force=true`` to go on with them down
+  (``cassandra_rack_force``, ``rolling_restart``'s name, is read the same). Forced, those nodes are counted down by
+  each batch's judgement (the question above when the run then takes ``LOCAL_QUORUM`` away), and the health checks
+  between batches expect them to stay down (not waited for).
+
+The keyspaces' replication not read (cqlsh) is refused the same way (``cassandra_force`` goes on, and asks). The seeds
+are judged (every seed down at once is a warning) only when the run holds every node (no ``--limit``). Refused
+whatever ``cassandra_force``: the ring not read, a node of the run not in the ring, or joining, leaving or moving; a
+node of the run down is left out by ``stop_nodes`` (nothing to stop: a stop run again) and refused by
+``restart_nodes`` (``start_nodes`` for it, or leave it out with ``--limit``).
 
 ``-e cassandra_reboot=true`` reboots the hosts: ``restart_nodes`` drains each node and reboots its host (as
 ``rolling_reboot``), ``stop_nodes`` stops Cassandra, keeps it from starting at boot, then reboots the host and checks
 Cassandra stayed down (``start_nodes`` enables it at boot again). A stop of ``restart_nodes`` resumes with
-``-e cassandra_rolling_resume=true`` and the same ``--limit``, one node at a time: the node the interrupted run
-stopped at first; ``stop_nodes`` runs again, the nodes already down left out.
+``-e cassandra_rolling_resume=true``, the same ``--limit`` and the same ``cassandra_parallel``: the batch the
+interrupted run stopped in first, whole, its nodes left down counted in it (a batch that takes ``LOCAL_QUORUM`` away
+asks, as in any run), the cluster checked before and after each batch; ``stop_nodes`` runs again, the
+nodes already down left out.
 
 .. code-block:: console
 

@@ -1,9 +1,9 @@
 ---
 # The plan of stop_nodes and restart_nodes, on the play's nodes (the cluster's nodes --limit keeps), after the
 # preflight: the batches (cassandra_parallel), the ring and the keyspaces' replication read once, whether each batch
-# may go down (stop_nodes: the whole target, its nodes staying down), refused before anything changes unless
-# cassandra_force; then the screen, a question only with cassandra_parallel=all, and the group the next play runs on,
-# in the batches' order. _cassandra_node_ops_operation: stop_nodes or restart_nodes. The rules:
+# may go down (stop_nodes: the whole target, its nodes staying down); another node down refused before anything
+# changes unless cassandra_force; then the screen, a question when the run takes LOCAL_QUORUM away (dc, all, or a
+# batch the replicas cannot take), and the group the next play runs on, in the batches' order. _cassandra_node_ops_operation: stop_nodes or restart_nodes. The rules:
 # plugins/filter/cassandra_node_ops.py.
 - name: Work out the batches
   ansible.builtin.set_fact:
@@ -108,7 +108,7 @@
     _cluster: "{{ hostvars['localhost']._cassandra_cluster_shown | default(cassandra_cluster_name | default('')) }}"
     _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
 
-# asks only with cassandra_parallel=all (cassandra_operation_confirm: false, or --check, asks nothing)
+# asks only when the run takes LOCAL_QUORUM away (cassandra_operation_confirm: false, or --check, asks nothing)
 - name: Show the plan and confirm the run
   ansible.builtin.include_tasks: screen.yml
   when: _cassandra_node_ops_plan.batches | length > 0

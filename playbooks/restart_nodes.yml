@@ -5,13 +5,12 @@
 #
 # The cluster's nodes --limit keeps (every node without --limit).
 # -e cassandra_parallel=one (the default), rack, dc, all, node_per_dc or
-# rack_per_dc: how many go down at once. Refused before any change when a
-# batch would take down more replicas of some data than LOCAL_QUORUM can lose
-# (cassandra_force goes on). Each batch drained, restarted (cassandra_reboot:
-# its hosts rebooted), waited for until UN, the cluster checked around it. A
-# question only with cassandra_parallel=all. cassandra_rolling_resume=true
-# resumes one node at a time, the node it stopped at first. The rules:
-# plugins/filter/cassandra_node_ops.py.
+# rack_per_dc: how many go down at once. Another node down: refused
+# (cassandra_force goes on). dc, all or a batch that takes LOCAL_QUORUM away:
+# a WARNING, then a question. Each batch drained, restarted (cassandra_reboot:
+# its hosts rebooted), waited for until UN, the cluster checked around it.
+# cassandra_rolling_resume=true resumes with the same cassandra_parallel, the
+# interrupted batch first. The rules: plugins/filter/cassandra_node_ops.py.
 #
 # Options and defaults: ansible-playbook community.cassandra.help -e help_topic=restart_nodes
 - name: Preflight
@@ -89,11 +88,16 @@
     cassandra_service_node_action: "{{ 'reboot' if cassandra_reboot | default(false) | bool else 'restart' }}"
     cassandra_service_summary_operation: restart_nodes
     cassandra_service_node_batch: "{{ cassandra_parallel | default('one') != 'one' }}"
-    # the resume's command: the run's options again, one node at a time (a resume restarts one node)
-    cassandra_service_resume_extra: >-
-      {{ _cassandra_node_ops_extra | combine({'cassandra_parallel': 'one'} if 'cassandra_parallel' in _cassandra_node_ops_extra else {}) }}
-    # the nodes down before the run that it does not restart (the plan counted them): expected down
-    cassandra_service_health_down_ok: "{{ _first._cassandra_node_ops_plan.down | default([]) }}"
+    # the resume's command: the run's options again (its cassandra_parallel kept)
+    cassandra_service_resume_extra: "{{ _cassandra_node_ops_extra }}"
+    # a resume: the nodes the interrupted run left down, its first batch's (node_operation.yml resumes them)
+    cassandra_service_resume_hosts: "{{ _first._cassandra_node_ops_plan.resumed | default([]) }}"
+    # the nodes down before the run that it does not restart (the plan counted them): expected down; in the
+    # batch a resume starts with, the ones the interrupted run left down too
+    cassandra_service_health_down_ok: >-
+      {{ _plan.down | default([]) + (_plan.resumed_down | default([])
+                                     if ansible_play_batch | select('in', _plan.resumed | default([])) | list else []) }}
+    _plan: "{{ _first._cassandra_node_ops_plan | default({}) }}"
   tasks:
     # first: each node its own facts before any run_once task (ansible/ansible#87148)
     - name: Give each node its own facts

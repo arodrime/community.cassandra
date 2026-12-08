@@ -114,7 +114,7 @@ def cassandra_can_go_down(keyspaces, ring, batch, down=None, force=False, seeds=
     seeds' addresses (None: not checked); names: {address: inventory name} for the texts.
     -> {"ok": bool, "problems": [...] (refused, force may change them), "hard": [...] (never forced),
         "warnings": [...], "forced": [...] (the nodes down not counted), "rows": [{keyspace, dc, rf, down,
-        tolerated, outcome}]}.
+        tolerated, outcome, text}]}.
     e.g. ks RF 3 in dc1 of 3 racks, batch a node of rack r1, a node of rack r2 already down -> problems
     ["ks: RF 3 in dc1, up to 2 replicas of a range down (n1, n4); LOCAL_QUORUM needs 2 of 3 up"]."""
     nodes = _ring_nodes(ring)
@@ -149,7 +149,7 @@ def cassandra_can_go_down(keyspaces, ring, batch, down=None, force=False, seeds=
             size = len(by_address) if simple else len(dc_nodes)
             outcome, text = _verdict(name, rf, worst, simple, where, _names(gone, names), size)
             rows.append({"keyspace": name, "dc": where, "rf": rf, "down": worst, "tolerated": tolerated(rf, size),
-                         "outcome": outcome or "ok"})
+                         "outcome": outcome or "ok", "text": text})
             (problems if outcome == "problem" else warnings if outcome == "warning" else []).append(text)
     if seeds is not None:
         gone_all = set(batch) | set(down)  # (force never hides a seed down)

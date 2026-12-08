@@ -11,7 +11,8 @@
 # cassandra_service_joining_before/after: addresses expected UJ (add_node),
 # cassandra_service_leaving_before: UL (decommission_node resuming).
 # A resumed run (cassandra_rolling_resume) of an operation that drains a node
-# and restarts it may find the node it stopped at (the first one not done)
+# and restarts it may find the node it stopped at (the first one not done; the
+# playbook's cassandra_service_resume_hosts, restart_nodes' batch: each of them)
 # drained or stopped, DN for the others: when its own netstats says so (Mode
 # DRAINED, or JMX refusing the connection), it is checked from another node
 # only and may be down, and its action brings it back. Any other node down,
@@ -36,7 +37,9 @@
     _cassandra_resume_candidate: >-
       {{ cassandra_rolling_resume | default(false) | bool
          and cassandra_service_node_action in ['restart', 'reboot', 'apply_config', 'update_java', 'sync_clock']
-         and inventory_hostname == ansible_play_hosts_all | reject('in', cassandra_progress_done | default([])) | first | default('') }}
+         and inventory_hostname in (cassandra_service_resume_hosts | default([], true) or [_cassandra_first_not_done]) }}
+    _cassandra_first_not_done: >-
+      {{ ansible_play_hosts_all | reject('in', cassandra_progress_done | default([])) | first | default('') }}
     _cassandra_resumed_node: >-
       {{ _cassandra_resume_candidate | bool
          and (cassandra_service_resume_state.mode | default('') == 'DRAINED'

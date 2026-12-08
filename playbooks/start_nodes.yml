@@ -8,9 +8,10 @@
 # rack_per_dc: how many start at once. Each node's unit, logs and disks say
 # first why it went down: a cause that would come back refuses it until read
 # (cassandra_crash_checked), down past gc_grace_seconds refuses it
-# (cassandra_gc_grace_checked). Each node started once, waited for until UN;
-# another node down is only reported. A question only with
-# cassandra_parallel=all. The rules: plugins/filter/cassandra_node_ops.py.
+# (cassandra_gc_grace_checked). Each node started once, waited for until UN.
+# A node down that the run does not start: refused (cassandra_force goes on).
+# A question only with cassandra_parallel=all. The rules:
+# plugins/filter/cassandra_node_ops.py.
 #
 # Options and defaults: ansible-playbook community.cassandra.help -e help_topic=start_nodes
 - name: Check the cluster's group
@@ -243,6 +244,7 @@
                | map(attribute='inventory_hostname') | list }}
           gc_grace_checked: "{{ cassandra_gc_grace_checked | default('') }}"
           crash_checked: "{{ cassandra_crash_checked | default('') }}"
+          force: "{{ cassandra_force | default(false) }}"
           unreached: >-
             {%- set out = [] -%}
             {%- for h in _t.targets if (hostvars[h]._cassandra_start_ssh | default({})).unreachable | default(false) -%}

@@ -1262,6 +1262,7 @@ cassandra_service_restart	both
 cassandra_service_restart_on_change	both
 cassandra_service_resume_extra	both
 cassandra_service_resume_hint	both
+cassandra_service_resume_hosts	both
 cassandra_service_resume_state	both
 cassandra_service_seeds_up	both
 cassandra_service_snapshot	both

@@ -30,7 +30,7 @@ def test_tolerated(rf, tol):
 def test_one_node_rf3_ok():
     out = check(NTS3, SIX, ["a1"])
     assert out["ok"] and out["problems"] == [] and out["warnings"] == [] and out["hard"] == []
-    assert out["rows"] == [{"keyspace": "ks", "dc": "dc1", "rf": 3, "down": 1, "tolerated": 1, "outcome": "ok"}]
+    assert out["rows"] == [{"keyspace": "ks", "dc": "dc1", "rf": 3, "down": 1, "tolerated": 1, "outcome": "ok", "text": ""}]
 
 
 def test_whole_rack_rf3_three_racks_ok():

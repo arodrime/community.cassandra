@@ -158,33 +158,34 @@ Cluster 'Orders' (inventory group orders): 4 nodes, 1 more marked absent
 
   ● start_nodes        Starts the nodes that are down (--limit; none: every node), each once, after
                        reading why it went down; waits until it is UN, then checks the cluster;
-                       another node down is only reported.
+                       refused while another node is down.
       $ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.start_nodes
         -e cassandra_parallel=rack            at once: one/rack/dc/all/... (default: one)
         -e cassandra_crash_checked=NODE       starts it once its crash is read (default: no node)
         -e cassandra_gc_grace_checked=NODE    starts it past gc_grace_seconds (default: no node)
+        -e cassandra_force=true               goes on with other nodes down (default: false)
         -e cassandra_rolling_resume=true      resumes an interrupted run (default: false)
       Example (changing nothing):
       $ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.start_nodes --check
 
   ● stop_nodes         Drains and stops nodes (--limit; none: every node) for maintenance; refused
-                       when the nodes down together would take more replicas of some data down than
-                       LOCAL_QUORUM can lose. start_nodes starts them again.
+                       while another node is down; asks when the nodes down together take
+                       LOCAL_QUORUM away. start_nodes starts them again.
       $ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.stop_nodes
         -e cassandra_parallel=rack            at once: one/rack/dc/all/... (default: one)
         -e cassandra_reboot=true              reboots the hosts too (default: false)
-        -e cassandra_force=true               goes on with too many replicas down (default: false)
+        -e cassandra_force=true               goes on with other nodes down (default: false)
       Example (changing nothing):
       $ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.stop_nodes --check
 
   ● restart_nodes      Drains and restarts nodes (--limit; none: every node), a batch at a time,
                        each batch UN before the next, the cluster checked before and after each;
-                       refused when a batch would take more replicas of some data down than
-                       LOCAL_QUORUM can lose.
+                       refused while another node is down; asks when a batch takes LOCAL_QUORUM
+                       away.
       $ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.restart_nodes
         -e cassandra_parallel=rack            at once: one/rack/dc/all/... (default: one)
         -e cassandra_reboot=true              reboots the hosts instead (default: false)
-        -e cassandra_force=true               goes on with too many replicas down (default: false)
+        -e cassandra_force=true               goes on with other nodes down (default: false)
         -e cassandra_rolling_resume=true      resumes an interrupted run (default: false)
       Example (a rack at a time):
       $ ansible-playbook -i inventories/orders/hosts.yml community.cassandra.restart_nodes \

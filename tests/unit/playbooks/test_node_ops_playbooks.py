@@ -97,7 +97,7 @@ def test_stop_expects_the_nodes_it_stopped_down():
     # (a run again: the nodes down before it, left out of its batches, expected down too)
     assert down_ok({"_cassandra_node_ops_plan": {"down": ["10.0.0.9"]}}) == ["10.0.0.1", "10.0.0.2", "10.0.0.9"]
     restart = plays("restart_nodes")[2]["vars"]["cassandra_service_health_down_ok"]
-    assert render(restart, _first={"_cassandra_node_ops_plan": {"down": ["10.0.0.9"]}}) == ["10.0.0.9"]
+    assert render(restart, _plan={"down": ["10.0.0.9"]}, ansible_play_batch=["n2"]) == ["10.0.0.9"]
     assert run["vars"]["cassandra_service_node_checks_after"] is False
     assert "cassandra_service_resume_hint" in run["vars"]  # (nothing to resume: run again)
 
@@ -245,11 +245,32 @@ def test_nothing_to_do_says_each_node_on_its_line():
                                  "  node4  already down, nothing to stop"]
 
 
-def test_restart_nodes_resumes_one_node_at_a_time():
-    extra = plays("restart_nodes")[2]["vars"]["cassandra_service_resume_extra"]
-    got = render(extra, _cassandra_node_ops_extra={"cassandra_parallel": "rack", "cassandra_reboot": "true"})
-    assert got == {"cassandra_parallel": "one", "cassandra_reboot": "true"}
-    assert render(extra, _cassandra_node_ops_extra={}) == {}
+def test_restart_nodes_resumes_with_its_parallelism():
+    # (owner, 2026-12-08: the resume's command keeps cassandra_parallel)
+    run = plays("restart_nodes")[2]["vars"]
+    got = render(run["cassandra_service_resume_extra"],
+                 _cassandra_node_ops_extra={"cassandra_parallel": "rack", "cassandra_reboot": "true"})
+    assert got == {"cassandra_parallel": "rack", "cassandra_reboot": "true"}
+    # the batch a resume starts with expects its nodes left down down; the later batches do not
+    plan = {"down": ["10.0.0.9"], "resumed": ["node3", "node4"], "resumed_down": ["10.0.0.3", "10.0.0.4"]}
+    first = render(run["cassandra_service_health_down_ok"], _plan=plan, ansible_play_batch=["node3", "node4"])
+    later = render(run["cassandra_service_health_down_ok"], _plan=plan, ansible_play_batch=["node1", "node2"])
+    assert first == ["10.0.0.9", "10.0.0.3", "10.0.0.4"] and later == ["10.0.0.9"]
+    assert render(run["cassandra_service_resume_hosts"], _first={"_cassandra_node_ops_plan": plan}) == ["node3", "node4"]
+
+
+def test_the_engine_resumes_each_node_the_playbook_names():
+    tasks = load("roles", "cassandra_operation", "tasks", "node_operation.yml")
+    block_vars = [t for t in tasks if "block" in t][0]["vars"]
+    candidate = block_vars["_cassandra_resume_candidate"]
+    first = render(block_vars["_cassandra_first_not_done"], ansible_play_hosts_all=["node3", "node4", "node1"],
+                   cassandra_progress_done=[])
+    base = dict(cassandra_rolling_resume=True, cassandra_service_node_action="restart", _cassandra_first_not_done=first)
+    assert render(candidate, inventory_hostname="node4", cassandra_service_resume_hosts=["node3", "node4"], **base)
+    assert not render(candidate, inventory_hostname="node1", cassandra_service_resume_hosts=["node3", "node4"], **base)
+    # (none named: the first node not done, as rolling_restart resumes)
+    assert render(candidate, inventory_hostname="node3", **base)
+    assert not render(candidate, inventory_hostname="node4", **base)
 
 
 def test_a_failed_start_said_once_by_its_rescue():

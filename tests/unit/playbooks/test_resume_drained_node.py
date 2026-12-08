@@ -43,6 +43,7 @@ HOSTS = ["n1", "n2", "n3"]
 def test_only_the_node_the_run_stopped_at(resume, action, host, done, candidate):
     variables = dict(cassandra_rolling_resume=resume, cassandra_service_node_action=action, inventory_hostname=host,
                      ansible_play_hosts_all=HOSTS, cassandra_progress_done=done)
+    variables["_cassandra_first_not_done"] = render(OPERATION["vars"]["_cassandra_first_not_done"], **variables)
     assert render(OPERATION["vars"]["_cassandra_resume_candidate"], **variables) is candidate
 
 
