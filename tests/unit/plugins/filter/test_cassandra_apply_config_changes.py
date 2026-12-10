@@ -965,3 +965,22 @@ def test_the_audit_file_s_compression_is_said_by_its_variable(tmp_path):
     dir_only = rendered("logback.xml", cassandra_log_audit_file=True, cassandra_log_audit_dir="/data/audit")
     rows = rows_of(tmp_path, "logback.xml", on, dir_only)
     assert [r[:3] for r in rows] == [("cassandra_log_audit_dir", "${cassandra.logdir}/audit", "/data/audit")] * 2
+
+
+def test_an_audit_appender_indented_otherwise_says_its_compression_by_its_variable(tmp_path):
+    # (owner's case, rc6) the node's AUDIT appender 2 spaces further in than the role's, compression on, 50MB; the
+    # inventory: compression off, 500MB. Before: the whole appender "(no variable)", its lines twice
+    audit = dict(cassandra_log_audit_file=True, cassandra_log_audit_dir="/var/log/cassandra/audit")
+    now = rendered("logback.xml", cassandra_log_audit_max_file_size="50MB", **audit).split("\n")
+    target = rendered("logback.xml", cassandra_log_audit_compress=False, cassandra_log_audit_max_file_size="500MB",
+                      **audit)
+    start = next(i for i, line in enumerate(now) if '<appender name="AUDIT"' in line)
+    end = next(i for i in range(start, len(now)) if "</appender>" in now[i])
+    live = "\n".join("  " + line if start < i < end else line for i, line in enumerate(now))
+    assert rows_of(tmp_path, "logback.xml", live, target) == [
+        ("cassandra_log_audit_compress", "true", "false",
+         ["- <fileNamePattern>/var/log/cassandra/audit/audit.log.%d{yyyy-MM-dd}.%i.zip</fileNamePattern>",
+          "+ <fileNamePattern>/var/log/cassandra/audit/audit.log.%d{yyyy-MM-dd}.%i</fileNamePattern>"]),
+        ("cassandra_log_audit_max_file_size", "50MB", "500MB",
+         ["- <maxFileSize>50MB</maxFileSize>", "+ <maxFileSize>500MB</maxFileSize>"]),
+        ("(comments, layout)", "", "", [])]
