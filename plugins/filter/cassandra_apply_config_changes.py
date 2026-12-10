@@ -220,34 +220,38 @@ def _said(w, groups, active):
 
 def _pair_row(w, before, after):
     """A line of the file and the line the inventory writes there (before, after: (text, active text, the text the
-    template line matches) or None), both from the same template line w -> (variable, now, inventory, lines);
-    LOOSE when the variable is not certain; None when the change is in comments."""
+    template line matches) or None), both from the same template line w -> [(variable, now, inventory, lines)]: a
+    row per value that changes in the line, each of its own variable (its value, or the condition that writes it:
+    "'.zip' if x | bool else ''"), the lines under the last; LOOSE when a variable is not certain; [] when the
+    change is in comments."""
     if not (before and before[1]) and not (after and after[1]):
-        return None
+        return []
     lines = [(mark, side[0].strip(" \t\r")) for mark, side in (("-", before), ("+", after)) if side]
-    sides = [side for side in (before, after) if side]
     if before and after and before[1] and after[1]:
         groups = [w.pattern.match(side[2]).groups() for side in (before, after)]
         changed = [i for i in range(len(groups[0])) if groups[0][i] != groups[1][i]]
         # (each changed value's variable: the one an expression writes the value of, else all of its own)
         names = set(_value_variable(w.expressions[i]) for i in changed)
         if before[2] == after[2] and ac.MASK in before[2]:  # (a secret the inventory changes: masked both sides)
-            return w.variables[0], ac.MASK, ac.OTHER_SECRET, lines
-        if len(names) != 1 or None in names:
-            return LOOSE, "", "", lines  # (no change of a value, of several, or not certain: the lines as they are)
-        i = changed[0]
-        flags = [changes.switched(w.expressions[i], g[i]) for g in groups]
-        if all(flags):
-            return flags[0][0], flags[0][1], flags[1][1], lines
-        values = [g[i] or "(empty)" for g in groups]
-        return names.pop(), values[0], values[1], lines
+            return [(w.variables[0], ac.MASK, ac.OTHER_SECRET, lines)]
+        if not names or None in names or len(names) != len(changed):
+            return [(LOOSE, "", "", lines)]  # (no change of a value, or a variable not certain: the lines as they are)
+        rows = []
+        for i in changed:
+            flags = [changes.switched(w.expressions[i], g[i]) for g in groups]
+            if all(flags):
+                rows.append((flags[0][0], flags[0][1], flags[1][1], []))
+            else:
+                values = [g[i] or "(empty)" for g in groups]
+                rows.append((_value_variable(w.expressions[i]), values[0], values[1], []))
+        return rows[:-1] + [rows[-1][:3] + (lines,)]
     variable = w.switch[0] if w.switch and not w.group else _value_variable(w.expressions[w.group - 1]) \
         if w.group else w.variables[0]
     if variable is None:
-        return LOOSE, "", "", lines
+        return [(LOOSE, "", "", lines)]
     groups = [w.pattern.match(side[2]).groups() if side else () for side in (before, after)]
     said = [_said(w, g, bool(side and side[1])) for side, g in zip((before, after), groups)]
-    return variable, said[0], said[1], lines
+    return [(variable, said[0], said[1], lines)]
 
 
 def _bare(live, new, removed, added):
@@ -260,6 +264,19 @@ def _bare(live, new, removed, added):
         else:
             left.remove(j)
     return kept, left
+
+
+def _reindented(name, active, removed, added):
+    """A run's removed and added lines without the XML lines that are the same once their comments and the spaces
+    and tabs around them are left out, each paired with the one at its place (as many lines removed as added); only a
+    line with a tag at both ends (no text of an element around it: logback reads that) -> (removed, added, whether
+    some were left out: LAYOUT)."""
+    if not name.endswith(".xml") or len(removed) != len(added):
+        return removed, added, False
+    pairs = list(zip(removed, added))
+    kept = [(i, j) for i, j in pairs
+            if not (active[0][i] == active[1][j] and active[0][i][:1] == "<" and active[0][i][-1:] == ">")]
+    return [i for i, j in kept], [j for i, j in kept], len(kept) < len(pairs)
 
 
 def _read(name, line, active, context):
@@ -294,7 +311,8 @@ def _text_rows(name, live, new, diff):
     # (a line the diff keeps, put in or out of an XML comment around it: a change of its own)
     blocks += [([i], [j]) for i, j in kept if j < len(new) and active[0][i] != active[1][j]]
     for removed, added in blocks:
-        removed, added = _bare(live, new, removed, added)
+        removed, added, moved = _reindented(name, active, *_bare(live, new, removed, added))
+        quiet = quiet or moved
         sides = [[(i, (lines[i], active[k][i], text), w) for i in indexes
                   for w, text in [_read(name, lines[i], active[k][i], places[k][i])]]
                  for k, (lines, indexes) in enumerate(((live, removed), (new, added)))]
@@ -314,20 +332,22 @@ def _text_rows(name, live, new, diff):
                 # (a line there paired with a line there first: "-Xmx8G" with "-Xmx8G", not with "#-Xmx8G")
                 after = next((p for p in same if bool(p[1][1]) == bool(before[1])), same[0] if same else None)
                 used.update([after[0]] if after else [])
-                row = _pair_row(w, before, after[1] if after else None)
-                loose += row[3] if row and row[0] == LOOSE else []
-                rows += [row] if row and row[0] != LOOSE else []
-                quiet = quiet or row is None
+                found = _pair_row(w, before, after[1] if after else None)
+                loose += [line for row in found if row[0] == LOOSE for line in row[3]]
+                rows += [row for row in found if row[0] != LOOSE]
+                quiet = quiet or not found
             for j, after, x in sides[1]:
                 if j not in used:
-                    row = _pair_row(x, None, after)
-                    loose += row[3] if row and row[0] == LOOSE else []
-                    rows += [row] if row and row[0] != LOOSE else []
-                    quiet = quiet or row is None
+                    found = _pair_row(x, None, after)
+                    loose += [line for row in found if row[0] == LOOSE for line in row[3]]
+                    rows += [row for row in found if row[0] != LOOSE]
+                    quiet = quiet or not found
         if loose:  # (a secret the inventory changes: the same **** both sides, said so)
             masked = ac.MASK in " ".join(t for m, t in loose if m == "-") and \
                 sorted(t for m, t in loose if m == "-") == sorted(t for m, t in loose if m == "+")
             rows.append((LOOSE, ac.MASK if masked else "", ac.OTHER_SECRET if masked else "", loose))
+    said = set(row[:3] for row in rows if row[3])  # (a value said with its lines elsewhere: not twice)
+    rows = [row for row in rows if row[3] or row[:3] not in said]
     return rows + _endings(live, new) + ([(LAYOUT, "", "", [])] if quiet or not rows else [])
 
 

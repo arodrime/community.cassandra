@@ -921,3 +921,47 @@ def test_a_secret_the_node_used_to_leave_never_reaches_the_real_run_s_screen(tmp
     assert "same diff on" in text
     for secret in ("OLDAPIKEY", "NEWAPIKEY", "OLDPHRASE", "NEWPHRASE"):
         assert secret not in text, text
+
+
+# --- (rc6 screen polish) layout and conditional lines -------------------------------------------------------------
+
+def test_an_xml_line_indented_otherwise_is_layout_not_two_same_lines(tmp_path):
+    # (owner, rc6) "- <maxHistory>7</maxHistory>" over "+ <maxHistory>7</maxHistory>": the same text twice; logback
+    # reads no spaces around a tag: (comments, layout), as a comment changed on the line
+    stock = rendered("logback.xml")
+    assert rows_of(tmp_path, "logback.xml", stock.replace("    <maxHistory>", "      <maxHistory>"), stock) == [
+        ("(comments, layout)", "", "", [])]
+    live = stock.replace("<maxHistory>7</maxHistory>", "<maxHistory>7</maxHistory> <!-- a week -->", 1)
+    assert rows_of(tmp_path, "logback.xml", live, stock) == [("(comments, layout)", "", "", [])]
+    # a value changed with it: said by its variable, the other line's indentation layout
+    live = stock.replace("    <maxHistory>", "      <maxHistory>").replace("<maxFileSize>50MB", "<maxFileSize>9MB", 1)
+    rows = rows_of(tmp_path, "logback.xml", live, stock)
+    assert [r[:3] for r in rows] == [("cassandra_log_system_max_file_size", "9MB", "50MB"),
+                                     ("(comments, layout)", "", "")], rows
+    # text of an element over lines: its spaces are its text (said as they are); a JVM options line indented is one
+    # bin/cassandra leaves out (test_an_indentation_only_change_is_seen)
+    live = "<configuration>\n  <pattern>\n    %msg%n\n  </pattern>\n</configuration>\n"
+    rows = rows_of(tmp_path, "logback.xml", live, live.replace("    %msg", "  %msg"))
+    assert rows[0][0] == "(no variable)" and rows[0][3] == ["-     %msg%n", "+   %msg%n"], rows
+
+
+def test_the_audit_file_s_compression_is_said_by_its_variable(tmp_path):
+    # (owner, rc6) <fileNamePattern> of the AUDIT appender, ".zip" written when cassandra_log_audit_compress is true
+    on = rendered("logback.xml", cassandra_log_audit_file=True)
+    off = rendered("logback.xml", cassandra_log_audit_file=True, cassandra_log_audit_compress=False)
+    assert [r[:3] for r in rows_of(tmp_path, "logback.xml", on, off)] == [
+        ("cassandra_log_audit_compress", "true", "false")]
+    # with its dir changed too: a row per value, the lines under the last (before rc6: "(no variable)"); the dir's
+    # row once, with the <file> line that says it
+    moved = rendered("logback.xml", cassandra_log_audit_file=True, cassandra_log_audit_compress=False,
+                     cassandra_log_audit_dir="/data/audit")
+    assert rows_of(tmp_path, "logback.xml", on, moved) == [
+        ("cassandra_log_audit_dir", "${cassandra.logdir}/audit", "/data/audit",
+         ["- <file>${cassandra.logdir}/audit/audit.log</file>", "+ <file>/data/audit/audit.log</file>"]),
+        ("cassandra_log_audit_compress", "true", "false",
+         ["- <fileNamePattern>${cassandra.logdir}/audit/audit.log.%d{yyyy-MM-dd}.%i.zip</fileNamePattern>",
+          "+ <fileNamePattern>/data/audit/audit.log.%d{yyyy-MM-dd}.%i</fileNamePattern>"])]
+    # the dir alone on that line: its row, its lines (no other line says it then)
+    dir_only = rendered("logback.xml", cassandra_log_audit_file=True, cassandra_log_audit_dir="/data/audit")
+    rows = rows_of(tmp_path, "logback.xml", on, dir_only)
+    assert [r[:3] for r in rows] == [("cassandra_log_audit_dir", "${cassandra.logdir}/audit", "/data/audit")] * 2
