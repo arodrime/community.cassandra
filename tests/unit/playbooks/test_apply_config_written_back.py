@@ -330,8 +330,6 @@ def test_the_series_of_a_node_is_the_one_preflight_recorded():
     variables = {"ansible_play_hosts": ["node1"], "_owned": {}, "_ring_unread": True,
                  "hostvars": {"node1": {"_cassandra_preflight": {"cassandra_version": "50x"}}}}
     assert render(stops["vars"]["_nodes"], variables)[0]["series"] == "50x"
-    variables["hostvars"]["node1"] = {"cassandra_version": "41x"}  # (no preflight record: the inventory's)
-    assert render(stops["vars"]["_nodes"], variables)[0]["series"] == "41x"
 
 
 def test_the_way_out_of_the_jump_guard_and_apply_config_converge():

@@ -296,7 +296,7 @@
           {%- for h in ansible_play_hosts -%}
           {%-   set v = hostvars[h] -%}
           {%-   set p = v._cassandra_preflight | default({}) -%}
-          {%-   set _ = out.append({'name': h, 'series': p.cassandra_version | default(v.cassandra_version | default('')),
+          {%-   set _ = out.append({'name': h, 'series': p.cassandra_version | default(''),
                                     'version': v.cassandra_apply_config_version | default({}),
                                     'token': p.cassandra_initial_token | default('')
                                              | community.cassandra.cassandra_apply_config_token(
