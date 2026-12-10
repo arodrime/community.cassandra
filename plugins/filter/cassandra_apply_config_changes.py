@@ -790,36 +790,28 @@ def cassandra_apply_config_diff_text(nodes, cluster="", check=False, asked=True,
     return "\n".join(text)
 
 
-def _live_logback(mine):
-    """A node's logback.xml as it is now, from the compare (a file that differs: its text; one the run leaves as it
-    is: the role's); None when not known."""
-    compared = mine.get("_cassandra_config_compared") or {}
-    if compared.get("logback.xml"):
-        return base64.b64decode(compared["logback.xml"]).decode("utf-8", "replace")
-    if "logback.xml" not in compared and "logback.xml" not in (mine.get("_cassandra_config_changes") or []):
-        return (mine.get("_cassandra_config_new") or {}).get("logback.xml")
-    return None
-
-
 def _written_after(node, mine):
     """A node's files written after Cassandra started, with no record of the ones it started with
-    (cassandra_config_unknown_files), but the ones that need no warning: logback.xml with scan="true" (logback
-    rereads it; the stock file and the role's scan: so did the one it started with); 5.0's cassandra.yaml when
-    Cassandra runs an earlier storage_compatibility_mode than it has (restarted)."""
+    (cassandra_config_unknown_files), but 5.0's cassandra.yaml when Cassandra runs an earlier
+    storage_compatibility_mode than it has (restarted). Its series as preflight recorded it (_cassandra_preflight: a
+    role default is not in hostvars)."""
     files = [str(f) for f in mine.get("cassandra_config_unknown_files") or []]
-    if mine.get("cassandra_version") == "50x" and storage_mode.cassandra_storage_mode_ahead({
+    series = (mine.get("_cassandra_preflight") or {}).get("cassandra_version") or mine.get("cassandra_version")
+    if series == "50x" and storage_mode.cassandra_storage_mode_ahead({
             "inventory_hostname": node,
             "cassandra_storage_mode_read": mine.get("cassandra_storage_mode_read") or {},
             "cassandra_storage_mode_cql": mine.get("cassandra_storage_mode_cql") or {},
             "cassandra_storage_mode_running": mine.get("cassandra_storage_mode_running") or ""}):
         files = [f for f in files if f != "cassandra.yaml"]
-    return [f for f in files if f != "logback.xml" or not ac._scans(_live_logback(mine))]
+    return files
 
 
 def cassandra_apply_config_written_after(nodes, hostvars, width=WIDTH):
     """The nodes, their hostvars -> the lines of one WARNING for the run of the files written after Cassandra started,
     with no record of the ones it started with (_written_after): a row per file with its nodes (a group of
-    changes.Groups, "all"), the groups, what applies them; width: the groups' lines fit in it. [] when none."""
+    changes.Groups, "all"), logback.xml's condition (logback rereads it only if the file Cassandra started with had
+    scan="true", not known here), the groups, what applies them; width: the groups' lines fit in it. [] when
+    none."""
     found, every = {}, [str(n) for n in nodes or []]
     for node in every:
         for name in _written_after(node, (hostvars or {}).get(node) or {}):
@@ -829,9 +821,12 @@ def cassandra_apply_config_written_after(nodes, hostvars, width=WIDTH):
     groups = changes.Groups(every, _places(hostvars, every))
     room = max(len(name) for name in found)
     rows = ["    %s   %s" % (name.ljust(room), groups.label(found[name])) for name in sorted(found)]
+    if "logback.xml" in found:
+        rows.append('  logback.xml: logback rereads it if Cassandra started with scan="true"')
     block = groups.lines(int(width), "  ")
     return (["WARNING  files written after Cassandra started, not by the roles",
-             "  (they record the files it starts with): it may not run what they say"]
+             "  no record of the files Cassandra started with: it may run other",
+             "  settings"]
             + rows + ([" "] + block + [" "] if block else [])
             + ["  No restart is planned for them alone; rolling_restart applies them."])
 

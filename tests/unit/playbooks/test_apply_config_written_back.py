@@ -252,11 +252,12 @@ def test_a_storage_mode_written_ahead_of_the_node_is_restarted_without_a_record(
                  dict(cassandra_version="41x")):
         assert needs(**_but(ahead, **case)) == ("none", []), case
     # the note of the files written after its start with no record leaves out cassandra.yaml then (it is restarted)
-    base = {"cassandra_version": "50x"}
-    for read, said in ((_mode_read("UPGRADING", logged="CASSANDRA_4"), []),
-                       (_mode_read("UPGRADING", logged="UPGRADING"), ["    cassandra.yaml   group 1"])):
-        lines = written_after(n1=(["cassandra.yaml"], dict(base, cassandra_storage_mode_read=read)))
-        assert lines[2:3] == said, lines
+    # (the series as preflight recorded it: a cassandra_version left to its role default is not in hostvars)
+    for base in ({"cassandra_version": "50x"}, {"_cassandra_preflight": {"cassandra_version": "50x"}}):
+        for read, said in ((_mode_read("UPGRADING", logged="CASSANDRA_4"), []),
+                           (_mode_read("UPGRADING", logged="UPGRADING"), ["    cassandra.yaml   group 1"])):
+            lines = written_after(n1=(["cassandra.yaml"], dict(base, cassandra_storage_mode_read=read)))
+            assert lines[3:4] == said, (base, lines)
 
 
 def written_after(**nodes):
@@ -280,7 +281,8 @@ def test_the_files_written_after_the_start_said_once_for_the_run():
     lines = written_after(**nodes)
     assert lines == [
         "WARNING  files written after Cassandra started, not by the roles",
-        "  (they record the files it starts with): it may not run what they say",
+        "  no record of the files Cassandra started with: it may run other",
+        "  settings",
         "    cassandra.yaml         group 1",
         "    jvm-server.options     all",
         "    jvm17-server.options   group 1",
@@ -297,33 +299,39 @@ def test_the_files_written_after_the_start_said_once_for_the_run():
     # every node with the same files: one row each, "all", no group to list
     assert written_after(node1=["cassandra-env.sh"], node2=["cassandra-env.sh"]) == [
         "WARNING  files written after Cassandra started, not by the roles",
-        "  (they record the files it starts with): it may not run what they say",
+        "  no record of the files Cassandra started with: it may run other",
+        "  settings",
         "    cassandra-env.sh   all",
         "  No restart is planned for them alone; rolling_restart applies them."]
     assert written_after(node1=[], node2=[]) == []
 
 
-def _logback(scan):
-    return '<configuration%s>\n  <root level="INFO"/>\n</configuration>\n' % (' scan="true"' if scan else "")
+def test_logback_xml_is_said_with_its_condition():
+    # (audit, rc6) logback rereads logback.xml only if the file Cassandra started with had scan="true": with no
+    # record of that file, not known; listed, its condition said once
+    nodes = dict(("node%d" % i, ["cassandra-env.sh", "logback.xml"]) for i in range(1, 13))
+    lines = written_after(**nodes)
+    assert lines == [
+        "WARNING  files written after Cassandra started, not by the roles",
+        "  no record of the files Cassandra started with: it may run other",
+        "  settings",
+        "    cassandra-env.sh   all",
+        "    logback.xml        all",
+        '  logback.xml: logback rereads it if Cassandra started with scan="true"',
+        "  No restart is planned for them alone; rolling_restart applies them.",
+    ], lines
+    assert "logback.xml:" not in " ".join(written_after(node1=["cassandra-env.sh"], node2=["cassandra-env.sh"]))
 
 
-def test_a_logback_xml_that_scans_is_no_file_written_after_the_start():
-    # logback rereads a logback.xml with scan="true" (the stock file and the role's): written after the start, it is
-    # applied with no restart (apply_config's own proof, LOGBACK_SCANS); said only when the node's file does not
-    # scan, or is not known
-    differs = {"_cassandra_config_compared": {"logback.xml": base64.b64encode(_logback(True).encode()).decode()}}
-    same = {"_cassandra_config_compared": {}, "_cassandra_config_changes": [],
-            "_cassandra_config_new": {"logback.xml": _logback(True)}}
-    for kept in (differs, same):
-        assert written_after(node1=(["logback.xml"], kept)) == []
-        assert "    cassandra-env.sh   all" in written_after(node1=(["logback.xml", "cassandra-env.sh"], kept),
-                                                             node2=["cassandra-env.sh"])
-    no_scan = {"_cassandra_config_compared": {"logback.xml": base64.b64encode(_logback(False).encode()).decode()}}
-    unknown = {"_cassandra_config_compared": {"logback.xml": None}}
-    changed = dict(same, _cassandra_config_changes=["logback.xml"])  # (its owner or mode: its text not compared)
-    for node in (no_scan, unknown, changed, {}):
-        lines = written_after(node1=(["logback.xml"], node), node2=(["logback.xml"], node))
-        assert "    logback.xml   all" in lines, (node, lines)
+def test_the_series_of_a_node_is_the_one_preflight_recorded():
+    # (audit, rc6) a cassandra_version left to its role default is not in hostvars: the series of the plan's nodes
+    # is _cassandra_preflight's, else the stop of a release newer than the notes says "up to ?"
+    stops = find(FIND["tasks"], "Note what stops the run before any change")
+    variables = {"ansible_play_hosts": ["node1"], "_owned": {}, "_ring_unread": True,
+                 "hostvars": {"node1": {"_cassandra_preflight": {"cassandra_version": "50x"}}}}
+    assert render(stops["vars"]["_nodes"], variables)[0]["series"] == "50x"
+    variables["hostvars"]["node1"] = {"cassandra_version": "41x"}  # (no preflight record: the inventory's)
+    assert render(stops["vars"]["_nodes"], variables)[0]["series"] == "41x"
 
 
 def test_the_way_out_of_the_jump_guard_and_apply_config_converge():

@@ -296,7 +296,7 @@
           {%- for h in ansible_play_hosts -%}
           {%-   set v = hostvars[h] -%}
           {%-   set p = v._cassandra_preflight | default({}) -%}
-          {%-   set _ = out.append({'name': h, 'series': v.cassandra_version | default(''),
+          {%-   set _ = out.append({'name': h, 'series': p.cassandra_version | default(v.cassandra_version | default('')),
                                     'version': v.cassandra_apply_config_version | default({}),
                                     'token': p.cassandra_initial_token | default('')
                                              | community.cassandra.cassandra_apply_config_token(
@@ -647,8 +647,8 @@
 
     # no record of the files it started with: an edit made since may be applied or not; said once for the run, each
     # file with its nodes ("not restarted for them" read as a contradiction when the plan restarts the node for the
-    # inventory's changes); not logback.xml with scan="true" (logback rereads it), nor 5.0's cassandra.yaml when
-    # Cassandra runs an earlier storage_compatibility_mode than it has (restarted)
+    # inventory's changes); not 5.0's cassandra.yaml when Cassandra runs an earlier storage_compatibility_mode than
+    # it has (restarted)
     - name: Say which files changed since Cassandra started, with no record of the ones it started with
       ansible.builtin.debug:
         msg: "{{ _said | join(_nl) }}"
