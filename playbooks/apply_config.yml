@@ -645,30 +645,19 @@
           {{ _target | length > 0 and _target | regex_replace('/+$', '')
              != cassandra_rpm_conf_alternative | default(_target) | regex_replace('/+$', '') }}
 
-    # no record of the files it started with: an edit made since may be applied or not
+    # no record of the files it started with: an edit made since may be applied or not; said once for the run, each
+    # file with its nodes ("not restarted for them" read as a contradiction when the plan restarts the node for the
+    # inventory's changes); not logback.xml with scan="true" (logback rereads it), nor 5.0's cassandra.yaml when
+    # Cassandra runs an earlier storage_compatibility_mode than it has (restarted)
     - name: Say which files changed since Cassandra started, with no record of the ones it started with
       ansible.builtin.debug:
-        msg: >-
-          {{ (inventory_hostname ~ ': ' ~ _unknown | join(', ') ~ ' written after Cassandra started, not by the roles'
-              ~ ' (they record the files it starts with): it may not run what they say. No restart is planned for'
-              ~ ' them alone; rolling_restart applies them.')
-             | wordwrap(77, break_long_words=false, wrapstring=_nl ~ '  ', break_on_hyphens=false) }}
+        msg: "{{ _said | join(_nl) }}"
+      run_once: true
+      when: _said | length > 0
       vars:
-        cassandra_output: true
+        cassandra_output: true  # an operator message: its msg as is (ops callback)
         _nl: "\n"  # a newline (Jinja keeps a backslash in its string literals here)
-        # (77 columns: the next lines are 2 in. "not restarted for them" read as a contradiction when
-        # the plan restarts the node for the inventory's changes; one line of ~240 columns per node)
-        # (5.0: not cassandra.yaml when Cassandra runs an earlier storage_compatibility_mode than it has: restarted)
-        _unknown: >-
-          {{ cassandra_config_unknown_files | reject('equalto', 'cassandra.yaml') | list
-             if cassandra_version | default('') == '50x'
-                and {'inventory_hostname': inventory_hostname,
-                     'cassandra_storage_mode_read': cassandra_storage_mode_read | default({}),
-                     'cassandra_storage_mode_cql': cassandra_storage_mode_cql | default({}),
-                     'cassandra_storage_mode_running': cassandra_storage_mode_running | default('')}
-                    | community.cassandra.cassandra_storage_mode_ahead
-             else cassandra_config_unknown_files }}
-      when: _unknown | length > 0
+        _said: "{{ ansible_play_hosts | community.cassandra.cassandra_apply_config_written_after(hostvars) }}"
 
     # its unit not running: a JVM started another way (cassandra_jvm, read on every node by java_plan.yml above)
     # still runs the config it read; outside the control group of its unit (started by hand, or by a script of its

@@ -252,28 +252,78 @@ def test_a_storage_mode_written_ahead_of_the_node_is_restarted_without_a_record(
                  dict(cassandra_version="41x")):
         assert needs(**_but(ahead, **case)) == ("none", []), case
     # the note of the files written after its start with no record leaves out cassandra.yaml then (it is restarted)
-    say = find(FIND["tasks"], "Say which files changed since Cassandra started, with no record of the ones it started with")
-    base = {"inventory_hostname": "n1", "cassandra_version": "50x", "cassandra_config_unknown_files": ["cassandra.yaml"]}
+    base = {"cassandra_version": "50x"}
     for read, said in ((_mode_read("UPGRADING", logged="CASSANDRA_4"), []),
-                       (_mode_read("UPGRADING", logged="UPGRADING"), ["cassandra.yaml"])):
-        variables = with_task_vars(say, dict(base, cassandra_storage_mode_read=read))
-        assert variables["_unknown"] == said
+                       (_mode_read("UPGRADING", logged="UPGRADING"), ["    cassandra.yaml   group 1"])):
+        lines = written_after(n1=(["cassandra.yaml"], dict(base, cassandra_storage_mode_read=read)))
+        assert lines[2:3] == said, lines
 
 
-def test_the_note_of_files_written_after_the_start_fits_and_promises_no_restart():
-    # "not restarted for them" above a plan that restarts the node for the inventory's changes read as a
-    # contradiction; one line of ~240 columns per node
+def written_after(**nodes):
+    """The WARNING of the files written after the start for nodes {name: their files or (files, hostvars)}, in the
+    order given, with the task's own rendering."""
     say = find(FIND["tasks"], "Say which files changed since Cassandra started, with no record of the ones it started with")
-    variables = with_task_vars(say, {"inventory_hostname": "h-n1", "cassandra_version": "41x",
-                                     "cassandra_config_unknown_files": ["cassandra.yaml", "jvm-server.options",
-                                                                        "jvm17-server.options"]})
-    lines = render(say["ansible.builtin.debug"]["msg"], variables).split("\n")
+    hostvars = {}
+    for name, files in nodes.items():
+        files, more = files if isinstance(files, tuple) else (files, {})
+        hostvars[name] = dict(more, cassandra_config_unknown_files=list(files))
+    variables = with_task_vars(say, {"ansible_play_hosts": list(nodes), "hostvars": hostvars})
+    assert say["run_once"] is True
+    return render(say["ansible.builtin.debug"]["msg"], variables).split("\n") if variables["_said"] else []
+
+
+def test_the_files_written_after_the_start_said_once_for_the_run():
+    # (12 near-identical blocks on a 12-node cluster, one per node, before rc6) one WARNING, a row per file, the
+    # nodes in groups; "not restarted for them" read as a contradiction above a plan that restarts the node
+    files = ["cassandra.yaml", "jvm-server.options", "jvm17-server.options"]
+    nodes = dict(("node%d" % i, files if i < 11 else ["jvm-server.options"]) for i in range(1, 13))
+    lines = written_after(**nodes)
+    assert lines == [
+        "WARNING  files written after Cassandra started, not by the roles",
+        "  (they record the files it starts with): it may not run what they say",
+        "    cassandra.yaml         group 1",
+        "    jvm-server.options     all",
+        "    jvm17-server.options   group 1",
+        " ",
+        "  group 1 (10)   node1   node2   node3   node4",
+        "                 node5   node6   node7   node8",
+        "                 node9   node10",
+        " ",
+        "  No restart is planned for them alone; rolling_restart applies them.",
+    ], lines
     assert all(len(line) <= 79 for line in lines), lines
-    assert lines[0].startswith("h-n1: cassandra.yaml, jvm-server.options, jvm17-server.options written after")
-    assert all(line.startswith("  ") for line in lines[1:])
     text = " ".join(line.strip() for line in lines)
     assert "not restarted for them" not in text
-    assert text.endswith("No restart is planned for them alone; rolling_restart applies them.")
+    # every node with the same files: one row each, "all", no group to list
+    assert written_after(node1=["cassandra-env.sh"], node2=["cassandra-env.sh"]) == [
+        "WARNING  files written after Cassandra started, not by the roles",
+        "  (they record the files it starts with): it may not run what they say",
+        "    cassandra-env.sh   all",
+        "  No restart is planned for them alone; rolling_restart applies them."]
+    assert written_after(node1=[], node2=[]) == []
+
+
+def _logback(scan):
+    return '<configuration%s>\n  <root level="INFO"/>\n</configuration>\n' % (' scan="true"' if scan else "")
+
+
+def test_a_logback_xml_that_scans_is_no_file_written_after_the_start():
+    # logback rereads a logback.xml with scan="true" (the stock file and the role's): written after the start, it is
+    # applied with no restart (apply_config's own proof, LOGBACK_SCANS); said only when the node's file does not
+    # scan, or is not known
+    differs = {"_cassandra_config_compared": {"logback.xml": base64.b64encode(_logback(True).encode()).decode()}}
+    same = {"_cassandra_config_compared": {}, "_cassandra_config_changes": [],
+            "_cassandra_config_new": {"logback.xml": _logback(True)}}
+    for kept in (differs, same):
+        assert written_after(node1=(["logback.xml"], kept)) == []
+        assert "    cassandra-env.sh   all" in written_after(node1=(["logback.xml", "cassandra-env.sh"], kept),
+                                                             node2=["cassandra-env.sh"])
+    no_scan = {"_cassandra_config_compared": {"logback.xml": base64.b64encode(_logback(False).encode()).decode()}}
+    unknown = {"_cassandra_config_compared": {"logback.xml": None}}
+    changed = dict(same, _cassandra_config_changes=["logback.xml"])  # (its owner or mode: its text not compared)
+    for node in (no_scan, unknown, changed, {}):
+        lines = written_after(node1=(["logback.xml"], node), node2=(["logback.xml"], node))
+        assert "    logback.xml   all" in lines, (node, lines)
 
 
 def test_the_way_out_of_the_jump_guard_and_apply_config_converge():

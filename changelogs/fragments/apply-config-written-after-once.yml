@@ -1,0 +1,3 @@
+---
+trivial:
+- "apply_config - the files written after Cassandra started with no record of the ones it started with are said in one WARNING for the run, a row per file with its nodes (``group N`` listed below, ``all``), instead of one block per node; a ``logback.xml`` with ``scan=\"true\"`` is no longer listed (logback rereads it, as the plan's ``logback rereads logback.xml: its scan`` says)."

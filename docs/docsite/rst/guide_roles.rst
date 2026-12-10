@@ -1207,8 +1207,9 @@ of the files Cassandra reads (``cassandra.yaml``, ``cassandra-env.sh``, the jvm 
 systemd unit at each start, and before the roles first change the config or the unit of a node started another way
 (e.g. imported). Other files of the conf dir
 (keystores, backups) do not count. A node with no record, whose files were written after Cassandra started by
-something else, is not restarted by ``apply_config``, which names those files: run ``rolling_restart`` if they
-changed a setting.
+something else, is not restarted by ``apply_config``, which names those files once for the run, with their nodes:
+run ``rolling_restart`` if they changed a setting. A ``logback.xml`` with ``scan="true"`` is not named: logback rereads
+it.
 
 To change the configuration of a running cluster, use ``apply_config`` instead of running the role: it shows the
 settings that differ, asks once, then writes at once the nodes it does not restart (the cluster checked before and
