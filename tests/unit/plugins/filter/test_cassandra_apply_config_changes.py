@@ -1002,3 +1002,15 @@ def test_an_audit_appender_indented_otherwise_says_its_compression_by_its_variab
         ("cassandra_log_audit_max_file_size", "50MB", "500MB",
          ["- <maxFileSize>50MB</maxFileSize>", "+ <maxFileSize>500MB</maxFileSize>"]),
         ("(comments, layout)", "", "", [])]
+
+
+def test_one_line_indented_otherwise_beside_a_change_adds_the_layout_row(tmp_path):
+    # (audit, rc6) the run of changed lines with the indentation alone left out: said, as (comments, layout)
+    stock = rendered("logback.xml")
+    lines = stock.split("\n")
+    at = next(i for i, line in enumerate(lines) if "<maxHistory>" in line)
+    lines[at] = "  " + lines[at]
+    live = "\n".join(lines).replace("<maxFileSize>50MB", "<maxFileSize>9MB", 1)
+    rows = rows_of(tmp_path, "logback.xml", live, stock)
+    assert [r[:3] for r in rows] == [("cassandra_log_system_max_file_size", "9MB", "50MB"),
+                                     ("(comments, layout)", "", "")], rows

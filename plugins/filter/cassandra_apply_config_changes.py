@@ -269,8 +269,8 @@ def _bare(live, new, removed, added):
 def _reindented(active, removed, added):
     """A run's removed and added lines without the ones whose active text (_active: an XML line's without its
     comments and the spaces and tabs around it; any other line's as it is) is the same, each paired with the one at
-    its place (as many lines removed as added); only a line with a tag at both ends (no text of an element around
-    it: logback reads that) -> (removed, added, whether some were left out: LAYOUT)."""
+    its place (as many lines removed as added); only when that text starts with "<" and ends with ">" (a line of
+    element text: logback reads its spaces) -> (removed, added, whether some were left out: LAYOUT)."""
     if len(removed) != len(added):
         return removed, added, False
     pairs = list(zip(removed, added))
