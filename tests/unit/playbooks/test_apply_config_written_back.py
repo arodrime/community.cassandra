@@ -257,7 +257,7 @@ def test_a_storage_mode_written_ahead_of_the_node_is_restarted_without_a_record(
         for read, said in ((_mode_read("UPGRADING", logged="CASSANDRA_4"), []),
                            (_mode_read("UPGRADING", logged="UPGRADING"), ["    cassandra.yaml   group 1"])):
             lines = written_after(n1=(["cassandra.yaml"], dict(base, cassandra_storage_mode_read=read)))
-            assert lines[3:4] == said, (base, lines)
+            assert lines[2:3] == said, (base, lines)
 
 
 def written_after(**nodes):
@@ -281,8 +281,7 @@ def test_the_files_written_after_the_start_said_once_for_the_run():
     lines = written_after(**nodes)
     assert lines == [
         "WARNING  files written after Cassandra started, not by the roles",
-        "  no record of the files Cassandra started with: it may run other",
-        "  settings",
+        "  no record of the files Cassandra started with: it may run other settings",
         "    cassandra.yaml         group 1",
         "    jvm-server.options     all",
         "    jvm17-server.options   group 1",
@@ -299,8 +298,7 @@ def test_the_files_written_after_the_start_said_once_for_the_run():
     # every node with the same files: one row each, "all", no group to list
     assert written_after(node1=["cassandra-env.sh"], node2=["cassandra-env.sh"]) == [
         "WARNING  files written after Cassandra started, not by the roles",
-        "  no record of the files Cassandra started with: it may run other",
-        "  settings",
+        "  no record of the files Cassandra started with: it may run other settings",
         "    cassandra-env.sh   all",
         "  No restart is planned for them alone; rolling_restart applies them."]
     assert written_after(node1=[], node2=[]) == []
@@ -313,8 +311,7 @@ def test_logback_xml_is_said_with_its_condition():
     lines = written_after(**nodes)
     assert lines == [
         "WARNING  files written after Cassandra started, not by the roles",
-        "  no record of the files Cassandra started with: it may run other",
-        "  settings",
+        "  no record of the files Cassandra started with: it may run other settings",
         "    cassandra-env.sh   all",
         "    logback.xml        all",
         '  logback.xml: logback rereads it if Cassandra started with scan="true"',

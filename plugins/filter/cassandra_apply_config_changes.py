@@ -836,8 +836,7 @@ def cassandra_apply_config_written_after(nodes, hostvars, width=WIDTH):
         rows.append('  logback.xml: logback rereads it if Cassandra started with scan="true"')
     block = groups.lines(int(width), "  ")
     return (["WARNING  files written after Cassandra started, not by the roles",
-             "  no record of the files Cassandra started with: it may run other",
-             "  settings"]
+             "  no record of the files Cassandra started with: it may run other settings"]
             + rows + ([" "] + block + [" "] if block else [])
             + ["  No restart is planned for them alone; rolling_restart applies them."])
 
