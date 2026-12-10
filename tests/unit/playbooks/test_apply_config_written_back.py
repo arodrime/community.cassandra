@@ -255,7 +255,7 @@ def test_a_storage_mode_written_ahead_of_the_node_is_restarted_without_a_record(
     # (the series as preflight recorded it: a cassandra_version left to its role default is not in hostvars)
     for base in ({"cassandra_version": "50x"}, {"_cassandra_preflight": {"cassandra_version": "50x"}}):
         for read, said in ((_mode_read("UPGRADING", logged="CASSANDRA_4"), []),
-                           (_mode_read("UPGRADING", logged="UPGRADING"), ["    cassandra.yaml   group 1"])):
+                           (_mode_read("UPGRADING", logged="UPGRADING"), ["    cassandra.yaml   1 node"])):
             lines = written_after(n1=(["cassandra.yaml"], dict(base, cassandra_storage_mode_read=read)))
             assert lines[2:3] == said, (base, lines)
 
@@ -274,24 +274,25 @@ def written_after(**nodes):
 
 
 def test_the_files_written_after_the_start_said_once_for_the_run():
-    # (12 near-identical blocks on a 12-node cluster, one per node, before rc6) one WARNING, a row per file, the
-    # nodes in groups; "not restarted for them" read as a contradiction above a plan that restarts the node
+    # (12 near-identical blocks on a 12-node cluster, one per node, before rc6) one WARNING, a row per file, its
+    # nodes named under it (no "group N": the plan's change table numbers its own groups, other nodes); "not
+    # restarted for them" read as a contradiction above a plan that restarts the node
     files = ["cassandra.yaml", "jvm-server.options", "jvm17-server.options"]
-    nodes = dict(("node%d" % i, files if i < 11 else ["jvm-server.options"]) for i in range(1, 13))
+    nodes = dict(("node%d" % i, files if i != 7 else ["jvm-server.options"]) for i in range(1, 13))
     lines = written_after(**nodes)
     assert lines == [
         "WARNING  files written after Cassandra started, not by the roles",
         "  no record of the files Cassandra started with: it may run other settings",
-        "    cassandra.yaml         group 1",
+        "    cassandra.yaml         11 nodes",
+        "      node1..node6",
+        "      node8..node12",
         "    jvm-server.options     all",
-        "    jvm17-server.options   group 1",
-        " ",
-        "  group 1 (10)   node1   node2   node3   node4",
-        "                 node5   node6   node7   node8",
-        "                 node9   node10",
-        " ",
+        "    jvm17-server.options   11 nodes",
+        "      node1..node6",
+        "      node8..node12",
         "  No restart is planned for them alone; rolling_restart applies them.",
     ], lines
+    assert "group" not in " ".join(lines)
     assert all(len(line) <= 79 for line in lines), lines
     text = " ".join(line.strip() for line in lines)
     assert "not restarted for them" not in text

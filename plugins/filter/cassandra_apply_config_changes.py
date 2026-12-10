@@ -817,28 +817,31 @@ def _written_after(node, mine):
     return files
 
 
-def cassandra_apply_config_written_after(nodes, hostvars, width=WIDTH):
+def cassandra_apply_config_written_after(nodes, hostvars):
     """The nodes, their hostvars -> the lines of one WARNING for the run of the files written after Cassandra started,
-    with no record of the ones it started with (_written_after): a row per file with its nodes (a group of
-    changes.Groups, "all"), logback.xml's condition (logback rereads it only if the file Cassandra started with had
-    scan="true", not known here), the groups, what applies them; width: the groups' lines fit in it. [] when
-    none."""
+    with no record of the ones it started with (_written_after): a row per file, "all" when every node of the run has
+    it, else its nodes counted, then their names a row each (node1..node6: a range); logback.xml's condition
+    (logback rereads it only if the file Cassandra started with had scan="true", not known here); what applies them.
+    No "group N": the plan's change table numbers its own groups. [] when none."""
     found, every = {}, [str(n) for n in nodes or []]
     for node in every:
         for name in _written_after(node, (hostvars or {}).get(node) or {}):
             found.setdefault(name, []).append(node)
     if not found:
         return []
-    groups = changes.Groups(every, _places(hostvars, every))
     room = max(len(name) for name in found)
-    rows = ["    %s   %s" % (name.ljust(room), groups.label(found[name])) for name in sorted(found)]
+    rows = []
+    for name in sorted(found):
+        if len(every) > 1 and set(found[name]) == set(every):
+            rows.append("    %s   all" % name.ljust(room))
+        else:
+            rows.append("    %s   %s" % (name.ljust(room), out.plural(len(found[name]), "node")))
+            rows += ["      " + row for row in out.range_rows(found[name])]
     if "logback.xml" in found:
         rows.append('  logback.xml: logback rereads it if Cassandra started with scan="true"')
-    block = groups.lines(int(width), "  ")
     return (["WARNING  files written after Cassandra started, not by the roles",
              "  no record of the files Cassandra started with: it may run other settings"]
-            + rows + ([" "] + block + [" "] if block else [])
-            + ["  No restart is planned for them alone; rolling_restart applies them."])
+            + rows + ["  No restart is planned for them alone; rolling_restart applies them."])
 
 
 class FilterModule(object):
