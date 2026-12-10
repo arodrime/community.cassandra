@@ -961,10 +961,28 @@ def test_the_audit_file_s_compression_is_said_by_its_variable(tmp_path):
         ("cassandra_log_audit_compress", "true", "false",
          ["- <fileNamePattern>${cassandra.logdir}/audit/audit.log.%d{yyyy-MM-dd}.%i.zip</fileNamePattern>",
           "+ <fileNamePattern>/data/audit/audit.log.%d{yyyy-MM-dd}.%i</fileNamePattern>"])]
-    # the dir alone on that line: its row, its lines (no other line says it then)
+    # the dir alone changed: one row, its two lines under it (before: a row per line, the same values twice)
     dir_only = rendered("logback.xml", cassandra_log_audit_file=True, cassandra_log_audit_dir="/data/audit")
-    rows = rows_of(tmp_path, "logback.xml", on, dir_only)
-    assert [r[:3] for r in rows] == [("cassandra_log_audit_dir", "${cassandra.logdir}/audit", "/data/audit")] * 2
+    assert rows_of(tmp_path, "logback.xml", on, dir_only) == [
+        ("cassandra_log_audit_dir", "${cassandra.logdir}/audit", "/data/audit",
+         ["- <file>${cassandra.logdir}/audit/audit.log</file>", "+ <file>/data/audit/audit.log</file>",
+          "- <fileNamePattern>${cassandra.logdir}/audit/audit.log.%d{yyyy-MM-dd}.%i.zip</fileNamePattern>",
+          "+ <fileNamePattern>/data/audit/audit.log.%d{yyyy-MM-dd}.%i.zip</fileNamePattern>"])]
+
+
+def test_a_variable_written_twice_in_a_line_is_said_once():
+    # (audit, rc6) the same variable in two places of one line: its row, its value once; two values for it in the
+    # line (not the template's writing): the line as it is
+    from ansible_collections.community.cassandra.plugins.filter.cassandra_apply_config_changes import _pair_row
+    from ansible_collections.community.cassandra.plugins.plugin_utils.cassandra_changes import Written
+    w = Written("<x>{{ cassandra_x_dir }}/a:{{ cassandra_x_dir }}/b</x>", ["cassandra_x_dir"], None, None)
+
+    def side(text):
+        return (text, text, text)
+
+    assert _pair_row(w, side("<x>/d1/a:/d1/b</x>"), side("<x>/d2/a:/d2/b</x>")) == [
+        ("cassandra_x_dir", "/d1", "/d2", [("-", "<x>/d1/a:/d1/b</x>"), ("+", "<x>/d2/a:/d2/b</x>")])]
+    assert _pair_row(w, side("<x>/d1/a:/d1/b</x>"), side("<x>/d2/a:/d3/b</x>"))[0][0] == "(no variable)"
 
 
 def test_an_audit_appender_indented_otherwise_says_its_compression_by_its_variable(tmp_path):
